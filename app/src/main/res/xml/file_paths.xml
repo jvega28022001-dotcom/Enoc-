@@ -3,6 +3,9 @@
     <files-path
         name="enoc_artifacts"
         path="enoc_artifacts/" />
+    <files-path
+        name="enoc_projects"
+        path="enoc_projects/" />
     <cache-path
         name="enoc_cache"
         path="." />

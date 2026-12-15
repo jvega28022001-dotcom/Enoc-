@@ -330,3 +330,90 @@ test("Memories, Custom Commands, Connectors, and Audit Logs", async () => {
   // Audit logs are immutable append-only
   await assertFails(logRef.update({ status: "DENIED" }));
 });
+
+test("ProjectPages: owner CRUD, subpages, attachments, PROJECT_ACTION audit, and cross-user/shadow-field denial", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const created = new Date(Date.now() - 5000);
+
+  await assertFails(unauthDb.collection("users").doc(ALICE_UID).collection("projectPages").get());
+
+  const rootRef = aliceDb.collection("users").doc(ALICE_UID).collection("projectPages").doc("proj_root_1");
+  await assertSucceeds(
+    rootRef.set({
+      userId: ALICE_UID,
+      parentId: "",
+      title: "Investigación Histórica 2026",
+      iconName: "BOOK",
+      coverTheme: "OBSIDIAN_GOLD",
+      coverImagePath: "",
+      status: "IN_PROGRESS",
+      progressPercent: 35,
+      tags: ["historia", "fuentes"],
+      content: "## Objetivo\nCompilar fuentes primarias y transcripciones.",
+      pinned: true,
+      attachmentsJson: "[]",
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // Subpage creation linked via parentId
+  const subRef = aliceDb.collection("users").doc(ALICE_UID).collection("projectPages").doc("proj_sub_1");
+  await assertSucceeds(
+    subRef.set({
+      userId: ALICE_UID,
+      parentId: "proj_root_1",
+      title: "Transcripción Sesión 1",
+      iconName: "MIC",
+      coverTheme: "ROYAL_SILVER",
+      coverImagePath: "",
+      status: "ACTIVE",
+      progressPercent: 0,
+      tags: ["transcripcion"],
+      content: "Notas transcritas por Enoc tras aprobación del usuario.",
+      pinned: false,
+      attachmentsJson: "[{\"id\":\"a1\",\"fileName\":\"resumen.pdf\"}]",
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // Partial update by owner succeeds
+  await assertSucceeds(
+    rootRef.update({
+      progressPercent: 70,
+      content: "## Objetivo\nActualizado con aprobación Sentinel.",
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+
+  // Shadow field rejected
+  await assertFails(
+    rootRef.update({
+      isAdmin: true,
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // Cross-user read & delete rejected
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("projectPages").get());
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("projectPages").doc("proj_root_1").delete());
+
+  // Owner delete succeeds
+  await assertSucceeds(subRef.delete());
+
+  // PROJECT_ACTION audit log succeeds
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("auditLogs").doc("log_proj_1").set({
+      userId: ALICE_UID,
+      actionType: "PROJECT_ACTION",
+      summary: "Usuario aceptó crear subpágina en Proyectos.",
+      status: "APPROVED",
+      latencyMs: 320,
+      createdAt: created,
+    })
+  );
+});
+

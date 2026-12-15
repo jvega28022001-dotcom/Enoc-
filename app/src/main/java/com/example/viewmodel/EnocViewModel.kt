@@ -1,6 +1,7 @@
 package com.example.viewmodel
 
 import android.content.Context
+import android.net.Uri
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -11,6 +12,8 @@ import com.example.core.GeneratedArtifact
 import com.example.core.NetworkMonitor
 import com.example.core.NetworkStatus
 import com.example.core.NotificationHelper
+import com.example.core.ProjectAttachmentMeta
+import com.example.core.ProjectMediaStore
 import com.example.core.TaskScheduler
 import com.example.data.ApiConnector
 import com.example.data.ApiConnectorClient
@@ -21,12 +24,18 @@ import com.example.data.Conversation
 import com.example.data.CustomCommand
 import com.example.data.EffortLevel
 import com.example.data.EnocAiService
+import com.example.data.EnocProjectActionType
 import com.example.data.EnocRepository
 import com.example.data.LibraryCategory
 import com.example.data.LibraryDocument
 import com.example.data.MemoryCategory
 import com.example.data.MemoryItem
 import com.example.data.PersistentTask
+import com.example.data.ProjectActionProposal
+import com.example.data.ProjectCoverTheme
+import com.example.data.ProjectIconType
+import com.example.data.ProjectPage
+import com.example.data.ProjectPageStatus
 import com.example.data.TaskPriority
 import com.example.data.TaskRecurrence
 import com.example.data.TaskStatus
@@ -196,6 +205,21 @@ class EnocViewModel(
     val auditLogsState: StateFlow<UiState<List<AuditLog>>> =
         repository.observeAuditLogs(currentUserId).toUiState("No se pudo cargar el registro de auditoría")
 
+    val projectPagesState: StateFlow<UiState<List<ProjectPage>>> =
+        repository.observeProjectPages(currentUserId).toUiState("No se pudieron cargar los proyectos")
+
+    private val _activeProjectPageId = MutableStateFlow<String?>(null)
+    val activeProjectPageId: StateFlow<String?> = _activeProjectPageId.asStateFlow()
+
+    private val _pendingProjectProposal = MutableStateFlow<ProjectActionProposal?>(null)
+    val pendingProjectProposal: StateFlow<ProjectActionProposal?> = _pendingProjectProposal.asStateFlow()
+
+    private val _isPlanningProjectAction = MutableStateFlow(false)
+    val isPlanningProjectAction: StateFlow<Boolean> = _isPlanningProjectAction.asStateFlow()
+
+    private val _isExecutingProjectAction = MutableStateFlow(false)
+    val isExecutingProjectAction: StateFlow<Boolean> = _isExecutingProjectAction.asStateFlow()
+
     val stats: StateFlow<EnocStats> = combine(
         conversationsState,
         userSettings,
@@ -357,6 +381,22 @@ class EnocViewModel(
         if (!NetworkMonitor.currentStatus(appContext).isOnline) {
             _chatUiState.value = _chatUiState.value.copy(
                 errorMessage = "Sin conexión a Internet. Verifica tu Wi-Fi o datos móviles para conectar con Enoc.",
+            )
+            return
+        }
+
+        // If the user explicitly instructs Enoc from Chat to manage their Proyectos workspace,
+        // plan the action and open the mandatory Aceptar / Denegar Sentinel Permission Dialog!
+        if (isExplicitProjectWorkspaceCommand(trimmed)) {
+            val activePage = (_activeProjectPageId.value)?.let { pid ->
+                (projectPagesState.value as? UiState.Success)?.data.orEmpty().firstOrNull { it.id == pid }
+            }
+            val attText = attachments.joinToString("\n\n") { "[${it.fileName}]\n${it.extractedText.take(4000)}" }
+            requestEnocProjectAction(
+                instruction = trimmed,
+                currentPage = activePage,
+                language = language,
+                attachedSourceText = attText,
             )
             return
         }
@@ -1118,4 +1158,330 @@ class EnocViewModel(
             repository.deleteConnector(currentUserId, connectorId)
         }
     }
+
+    // ---- Personal Projects Workspace (Notion-inspired, Enoc-managed with Aceptar/Denegar Permission Gate) ----
+
+    private fun isExplicitProjectWorkspaceCommand(prompt: String): Boolean {
+        val lower = prompt.lowercase()
+        val mentionsSpace = listOf("en proyectos", "en mi proyecto", "en el proyecto", "sección proyectos", "seccion proyectos", "subpágina", "subpagina")
+            .any { it in lower }
+        val mentionsAction = Regex("\\b(crea|creame|créame|edita|modifica|elimina|borra|duplica|copia|transcribe|transcribir|agrega|añade|adjunta|cambia|genera)\\b")
+            .containsMatchIn(lower)
+        return mentionsSpace && mentionsAction
+    }
+
+    fun openProjectPage(pageId: String?) {
+        _activeProjectPageId.value = pageId
+    }
+
+    fun navigateUpInProjects() {
+        val currentId = _activeProjectPageId.value ?: return
+        val allPages = (projectPagesState.value as? UiState.Success)?.data.orEmpty()
+        val current = allPages.firstOrNull { it.id == currentId }
+        val parentId = current?.parentId?.takeIf { it.isNotBlank() && allPages.any { p -> p.id == it } }
+        _activeProjectPageId.value = parentId
+    }
+
+    fun createProjectPageDirect(
+        parentId: String = "",
+        title: String,
+        iconType: ProjectIconType = ProjectIconType.FOLDER,
+        coverTheme: ProjectCoverTheme = ProjectCoverTheme.OBSIDIAN_GOLD,
+        content: String = "",
+        tags: List<String> = emptyList(),
+    ) {
+        viewModelScope.launch {
+            val res = repository.createProjectPage(
+                userId = currentUserId,
+                parentId = parentId,
+                title = title,
+                iconType = iconType,
+                coverTheme = coverTheme,
+                content = content,
+                tags = tags,
+            )
+            res.onSuccess { newId ->
+                _activeProjectPageId.value = newId
+                showMessage(if (parentId.isBlank()) "Página creada en Proyectos" else "Subpágina creada")
+            }.onFailure { err ->
+                showMessage(err.localizedMessage ?: "No se pudo crear la página")
+            }
+        }
+    }
+
+    fun updateProjectPageDirect(
+        pageId: String,
+        title: String? = null,
+        iconType: ProjectIconType? = null,
+        coverTheme: ProjectCoverTheme? = null,
+        coverImagePath: String? = null,
+        status: ProjectPageStatus? = null,
+        progressPercent: Long? = null,
+        tags: List<String>? = null,
+        content: String? = null,
+        pinned: Boolean? = null,
+        silent: Boolean = false,
+    ) {
+        viewModelScope.launch {
+            val res = repository.updateProjectPage(
+                userId = currentUserId,
+                pageId = pageId,
+                title = title,
+                iconType = iconType,
+                coverTheme = coverTheme,
+                coverImagePath = coverImagePath,
+                status = status,
+                progressPercent = progressPercent,
+                tags = tags,
+                content = content,
+                pinned = pinned,
+            )
+            if (!silent) {
+                if (res.isSuccess) showMessage("Cambios guardados en la nube")
+                else showMessage(res.exceptionOrNull()?.localizedMessage ?: "No se pudieron guardar los cambios")
+            }
+        }
+    }
+
+    fun setProjectCoverFromUri(page: ProjectPage, uri: Uri) {
+        viewModelScope.launch {
+            val saved = ProjectMediaStore.saveCoverFromUri(appContext, uri)
+            saved.onSuccess { path ->
+                repository.updateProjectPage(
+                    userId = currentUserId,
+                    pageId = page.id,
+                    coverTheme = ProjectCoverTheme.CUSTOM_IMAGE,
+                    coverImagePath = path,
+                )
+                showMessage("Portada actualizada")
+            }.onFailure { err ->
+                showMessage(err.localizedMessage ?: "No se pudo cargar la portada")
+            }
+        }
+    }
+
+    fun attachUserFileDirect(page: ProjectPage, uri: Uri) {
+        viewModelScope.launch {
+            val imported = ProjectMediaStore.importAttachmentFromUri(appContext, uri)
+            imported.onSuccess { meta ->
+                val updated = listOf(meta) + ProjectMediaStore.parseAttachments(page.attachmentsJson)
+                repository.updateProjectPage(
+                    userId = currentUserId,
+                    pageId = page.id,
+                    attachmentsJson = ProjectMediaStore.serializeAttachments(updated),
+                )
+                showMessage("Adjuntado: ${meta.fileName}")
+            }.onFailure { err ->
+                showMessage(err.localizedMessage ?: "No se pudo adjuntar el archivo")
+            }
+        }
+    }
+
+    fun removeProjectAttachment(page: ProjectPage, attachmentId: String) {
+        viewModelScope.launch {
+            val all = ProjectMediaStore.parseAttachments(page.attachmentsJson)
+            val removed = all.firstOrNull { it.id == attachmentId }
+            val remaining = all.filterNot { it.id == attachmentId }
+            removed?.let { ProjectMediaStore.deleteLocalFiles("", listOf(it)) }
+            repository.updateProjectPage(
+                userId = currentUserId,
+                pageId = page.id,
+                attachmentsJson = ProjectMediaStore.serializeAttachments(remaining),
+            )
+            showMessage("Archivo retirado de la página")
+        }
+    }
+
+    fun appendVoiceTranscriptionDirect(page: ProjectPage, spokenText: String) {
+        val clean = spokenText.trim()
+        if (clean.isBlank()) return
+        val stamp = java.text.SimpleDateFormat("dd/MM HH:mm", java.util.Locale.getDefault()).format(java.util.Date())
+        val updatedContent = buildString {
+            if (page.content.isNotBlank()) {
+                append(page.content.trimEnd())
+                appendLine()
+                appendLine()
+            }
+            appendLine("> **Transcripción de voz ($stamp):**")
+            append(clean)
+        }
+        updateProjectPageDirect(pageId = page.id, content = updatedContent)
+    }
+
+    fun duplicateProjectPageDirect(page: ProjectPage) {
+        viewModelScope.launch {
+            val copiedAtts = ProjectMediaStore.duplicateAttachments(appContext, ProjectMediaStore.parseAttachments(page.attachmentsJson))
+            val copiedCover = ProjectMediaStore.duplicateCover(appContext, page.coverImagePath)
+            val res = repository.createProjectPage(
+                userId = currentUserId,
+                parentId = page.parentId,
+                title = "${page.title} (Copia)",
+                iconType = ProjectIconType.fromRaw(page.iconName),
+                coverTheme = ProjectCoverTheme.fromRaw(page.coverTheme),
+                coverImagePath = copiedCover,
+                status = ProjectPageStatus.fromRaw(page.status),
+                progressPercent = page.progressPercent,
+                tags = page.tags,
+                content = page.content,
+                pinned = false,
+                attachmentsJson = ProjectMediaStore.serializeAttachments(copiedAtts),
+            )
+            res.onSuccess { newId ->
+                _activeProjectPageId.value = newId
+                showMessage("Página duplicada")
+            }.onFailure { err ->
+                showMessage(err.localizedMessage ?: "No se pudo duplicar la página")
+            }
+        }
+    }
+
+    fun deleteProjectPageDirect(page: ProjectPage) {
+        viewModelScope.launch {
+            val allPages = (projectPagesState.value as? UiState.Success)?.data.orEmpty()
+            val tree = ProjectActionExecutor.collectPageTree(page, allPages)
+            tree.forEach { item ->
+                ProjectMediaStore.deleteLocalFiles(item.coverImagePath, ProjectMediaStore.parseAttachments(item.attachmentsJson))
+                repository.deleteProjectPage(currentUserId, item.id)
+            }
+            if (_activeProjectPageId.value == page.id) {
+                _activeProjectPageId.value = page.parentId.takeIf { it.isNotBlank() && allPages.any { p -> p.id == it } }
+            }
+            showMessage("Página eliminada")
+        }
+    }
+
+    /**
+     * Step 1 of Enoc-managed Proyectos workflow:
+     * Enoc analyzes the user's instruction and prepares a ProjectActionProposal WITHOUT modifying anything.
+     * The UI immediately displays the mandatory Sentinel Permission Dialog with "Aceptar" and "Denegar".
+     */
+    fun requestEnocProjectAction(
+        instruction: String,
+        currentPage: ProjectPage?,
+        language: AppLanguage,
+        attachedSourceText: String = "",
+        pendingFileUri: String = "",
+        pendingCoverUri: String = "",
+    ) {
+        val clean = instruction.trim()
+        if (clean.isBlank() || _isPlanningProjectAction.value || _isExecutingProjectAction.value) return
+        if (!NetworkMonitor.currentStatus(appContext).isOnline) {
+            showMessage("Sin conexión Wi-Fi ni datos móviles para planificar la acción con Enoc.")
+            return
+        }
+
+        viewModelScope.launch {
+            _isPlanningProjectAction.value = true
+            try {
+                val allPages = (projectPagesState.value as? UiState.Success)?.data.orEmpty()
+                val settings = userSettings.value
+                val activeMemories = (memoriesState.value as? UiState.Success)?.data.orEmpty().filter { it.active }
+
+                val proposal = aiService.planProjectAction(
+                    instruction = clean,
+                    allPages = allPages,
+                    currentPage = currentPage,
+                    attachedSourceText = attachedSourceText,
+                    language = language,
+                    settings = settings,
+                    activeMemories = activeMemories,
+                ).copy(
+                    pendingUserAttachmentUri = pendingFileUri,
+                    pendingCoverImageUri = pendingCoverUri,
+                )
+                _pendingProjectProposal.value = proposal
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Error planning project action", e)
+                showMessage("Enoc no pudo planificar la acción: ${e.localizedMessage ?: "Intenta nuevamente"}")
+            } finally {
+                _isPlanningProjectAction.value = false
+            }
+        }
+    }
+
+    /**
+     * Proposes a pre-built action (e.g., transcribing a specific attached file or generating an AI cover)
+     * through the exact same mandatory Aceptar / Denegar permission dialog.
+     */
+    fun proposeProjectActionDirectly(proposal: ProjectActionProposal) {
+        _pendingProjectProposal.value = proposal
+    }
+
+    /**
+     * User tapped "Aceptar" -> Enoc executes the exact approved action and records it in Sentinel Audit Log.
+     */
+    fun acceptPendingProjectProposal(language: AppLanguage) {
+        val proposal = _pendingProjectProposal.value ?: return
+        if (_isExecutingProjectAction.value) return
+
+        viewModelScope.launch {
+            _isExecutingProjectAction.value = true
+            val startMs = System.currentTimeMillis()
+            try {
+                val allPages = (projectPagesState.value as? UiState.Success)?.data.orEmpty()
+                val settings = userSettings.value
+                val activeMemories = (memoriesState.value as? UiState.Success)?.data.orEmpty().filter { it.active }
+
+                val outcome = ProjectActionExecutor.execute(
+                    context = appContext,
+                    userId = currentUserId,
+                    proposal = proposal,
+                    allPages = allPages,
+                    repository = repository,
+                    aiService = aiService,
+                    language = language,
+                    settings = settings,
+                    activeMemories = activeMemories,
+                ).getOrThrow()
+
+                val elapsed = (System.currentTimeMillis() - startMs).coerceAtLeast(1L)
+                repository.addAuditLog(
+                    userId = currentUserId,
+                    actionType = "PROJECT_ACTION",
+                    summary = "Aceptado: ${proposal.summaryTitle}",
+                    status = "APPROVED",
+                    latencyMs = elapsed,
+                )
+                _pendingProjectProposal.value = null
+                if (outcome.clearedDeletedPage || outcome.navigateToPageId != null) {
+                    _activeProjectPageId.value = outcome.navigateToPageId
+                }
+                showMessage(outcome.summaryMessage)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Approved project action failed", e)
+                repository.addAuditLog(
+                    userId = currentUserId,
+                    actionType = "PROJECT_ACTION",
+                    summary = "Error al ejecutar ${proposal.summaryTitle}: ${e.localizedMessage?.take(120)}",
+                    status = "ERROR",
+                )
+                showMessage(e.localizedMessage ?: "No se pudo completar la acción aprobada")
+                _pendingProjectProposal.value = null
+            } finally {
+                _isExecutingProjectAction.value = false
+            }
+        }
+    }
+
+    /**
+     * User tapped "Denegar" -> Cancels cleanly without making ANY change and logs DENIED in Sentinel Audit Log.
+     */
+    fun denyPendingProjectProposal() {
+        val proposal = _pendingProjectProposal.value ?: return
+        _pendingProjectProposal.value = null
+        viewModelScope.launch {
+            repository.addAuditLog(
+                userId = currentUserId,
+                actionType = "PROJECT_ACTION",
+                summary = "Denegado por usuario: ${proposal.summaryTitle}",
+                status = "DENIED",
+            )
+            showMessage("Permiso denegado · Enoc no realizó ningún cambio")
+        }
+    }
 }
+

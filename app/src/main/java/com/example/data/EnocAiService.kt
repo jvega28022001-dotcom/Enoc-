@@ -748,4 +748,241 @@ class EnocAiService(
             consultedLibraryDocIds = consultedDocs.map { it.id }.filter { it.isNotBlank() },
         )
     }
+
+    /**
+     * Plans a structured action on the user's Proyectos workspace WITHOUT executing it.
+     * Always returns a ProjectActionProposal that MUST be shown in the Sentinel Permission Dialog
+     * (Aceptar / Denegar) before any mutation is performed.
+     */
+    suspend fun planProjectAction(
+        instruction: String,
+        allPages: List<ProjectPage>,
+        currentPage: ProjectPage?,
+        attachedSourceText: String = "",
+        language: AppLanguage,
+        settings: UserSettings,
+        activeMemories: List<MemoryItem>,
+    ): ProjectActionProposal {
+        val pagesSummary = if (allPages.isEmpty()) {
+            "(Espacio de Proyectos actualmente vacío)"
+        } else {
+            allPages.take(35).joinToString("\n") { p ->
+                val parentNote = if (p.parentId.isBlank()) "Raíz" else "Subpágina de ${p.parentId}"
+                "- id=${p.id} | título=\"${p.title}\" | $parentNote | estado=${p.status} | progreso=${p.progressPercent}%"
+            }
+        }
+
+        val currentContext = if (currentPage != null) {
+            """
+            [Página actualmente abierta por el usuario]
+            id=${currentPage.id}
+            título="${currentPage.title}"
+            parentId="${currentPage.parentId}"
+            estado=${currentPage.status} | progreso=${currentPage.progressPercent}%
+            contenido actual (extracto):
+            ${currentPage.content.take(3_500)}
+            """.trimIndent()
+        } else {
+            "[El usuario está en la vista general de Proyectos]"
+        }
+
+        val sysPrompt = buildString {
+            appendLine("Eres Enoc, el gestor inteligente integrado del espacio personal Proyectos.")
+            appendLine("Tu tarea es analizar la instrucción del usuario y devolver EXCLUSIVAMENTE un objeto JSON válido que describa la acción exacta a proponerle al usuario para su aprobación previa (Aceptar / Denegar).")
+            appendLine(language.aiLanguageInstruction)
+            if (settings.responseStyle.isNotBlank()) appendLine(settings.responseStyle.take(500))
+            if (activeMemories.isNotEmpty()) {
+                appendLine("Preferencias del usuario: " + activeMemories.take(5).joinToString("; ") { "${it.title}: ${it.content}" })
+            }
+            appendLine()
+            appendLine("Tipos de actionType permitidos:")
+            appendLine("- CREATE_PAGE: crear nueva página raíz o subpágina (usa parentPageId = id de la página padre si pide subpágina).")
+            appendLine("- EDIT_PAGE: editar, actualizar, mejorar o reescribir contenido/título/estado/progreso de una página existente.")
+            appendLine("- APPEND_TRANSCRIPTION: transcribir, limpiar y anexar información o dictado al final de una página existente (o crear nueva si no hay página abierta).")
+            appendLine("- DUPLICATE_PAGE: duplicar una página existente.")
+            appendLine("- DELETE_PAGE: eliminar una página existente (y sus subpáginas si existen).")
+            appendLine("- UPDATE_COVER: cambiar la portada temática o generar una portada visual IA (pon imagePrompt si pide generar imagen de portada).")
+            appendLine("- ATTACH_GENERATED_FILE: elaborar y adjuntar un archivo (artifactFormat: PDF, DOCUMENT, ZIP o IMAGE) a una página.")
+            appendLine()
+            appendLine("Valores permitidos:")
+            appendLine("- iconName: FOLDER, BOOK, ROCKET, LIGHTBULB, CODE, DOCUMENT, STAR, ARCHIVE, MIC, TARGET")
+            appendLine("- coverTheme: OBSIDIAN_GOLD, ROYAL_SILVER, EMERALD_INK, CRIMSON_BRONZE, MIDNIGHT_SLATE, CUSTOM_IMAGE")
+            appendLine("- status: ACTIVE, IN_PROGRESS, COMPLETED, ARCHIVED")
+        }
+
+        val plannerPrompt = buildString {
+            appendLine("Páginas existentes en Proyectos:")
+            appendLine(pagesSummary)
+            appendLine()
+            appendLine(currentContext)
+            if (attachedSourceText.isNotBlank()) {
+                appendLine()
+                appendLine("[Material o archivo proporcionado para transcribir/analizar]")
+                appendLine(attachedSourceText.take(6_000))
+            }
+            appendLine()
+            appendLine("Instrucción del usuario: \"$instruction\"")
+            appendLine()
+            appendLine("Responde ÚNICAMENTE con un objeto JSON válido con estas claves exactas:")
+            appendLine(
+                """{"actionType":"CREATE_PAGE|EDIT_PAGE|APPEND_TRANSCRIPTION|DUPLICATE_PAGE|DELETE_PAGE|UPDATE_COVER|ATTACH_GENERATED_FILE","summaryTitle":"Resumen breve de la acción","humanExplanation":"Explicación clara en 1-2 frases de qué cambiará exactamente si el usuario pulsa Aceptar","targetPageId":"id de página objetivo o vacío","parentPageId":"id de página padre si es subpágina o vacío","proposedTitle":"título de la página","proposedContent":"contenido Markdown rico, claro y completo (o texto transcrito estructurado)","iconName":"FOLDER","coverTheme":"OBSIDIAN_GOLD","status":"ACTIVE","progressPercent":0,"tags":["tag1","tag2"],"artifactFormat":"PDF|DOCUMENT|ZIP|IMAGE o vacío","imagePrompt":"descripción detallada si pide generar imagen o portada IA"}"""
+            )
+        }
+
+        val rawJson = try {
+            val candidates = candidateCascadeFor(EffortLevel.FAST)
+            runAcrossGeminiPool(
+                candidates = candidates,
+                modelFactory = { cand -> buildFreeTierModel(cand.modelName, cand.thinkingLevel, sysPrompt) },
+            ) { model, modelName ->
+                val buf = StringBuilder()
+                model.generateContentStream(plannerPrompt).collect { chunk ->
+                    buf.append(chunk.text.orEmpty())
+                }
+                buf.toString() to modelName
+            }.first
+        } catch (geminiErr: Exception) {
+            if (geminiErr is CancellationException && geminiErr !is TimeoutCancellationException) {
+                throw geminiErr
+            }
+            externalAiClient.generateWithRotation(
+                systemPrompt = sysPrompt,
+                historyMessages = emptyList(),
+                userPrompt = plannerPrompt,
+                attachments = emptyList(),
+                effortLevel = EffortLevel.FAST,
+                onDelta = {},
+            ).first
+        }
+
+        return parseProposalJson(
+            rawJson = rawJson,
+            instruction = instruction,
+            allPages = allPages,
+            currentPage = currentPage,
+        )
+    }
+
+    private fun parseProposalJson(
+        rawJson: String,
+        instruction: String,
+        allPages: List<ProjectPage>,
+        currentPage: ProjectPage?,
+    ): ProjectActionProposal {
+        val cleaned = extractJsonObject(rawJson)
+        val obj = runCatching { JSONObject(cleaned) }.getOrNull()
+
+        val rawType = obj?.optString("actionType").orEmpty().uppercase(Locale.ROOT)
+        val lowerInstr = instruction.lowercase(Locale.ROOT)
+
+        val actionType = EnocProjectActionType.entries.firstOrNull { it.name == rawType } ?: when {
+            Regex("\\b(elimina|borra|quitar|delete|remove)\\b").containsMatchIn(lowerInstr) -> EnocProjectActionType.DELETE_PAGE
+            Regex("\\b(duplica|copia|clona|duplicate|clone)\\b").containsMatchIn(lowerInstr) -> EnocProjectActionType.DUPLICATE_PAGE
+            Regex("\\b(transcribe|transcribir|transcripción|dicta|anota)\\b").containsMatchIn(lowerInstr) -> EnocProjectActionType.APPEND_TRANSCRIPTION
+            Regex("\\b(portada|cover|banner)\\b").containsMatchIn(lowerInstr) -> EnocProjectActionType.UPDATE_COVER
+            Regex("\\b(adjunta|genera|crea|elabora)\\b.{0,24}\\b(pdf|zip|imagen|image|documento|archivo)\\b").containsMatchIn(lowerInstr) -> EnocProjectActionType.ATTACH_GENERATED_FILE
+            Regex("\\b(edita|actualiza|modifica|mejora|añade|agrega|reescribe|edit|update)\\b").containsMatchIn(lowerInstr) && currentPage != null -> EnocProjectActionType.EDIT_PAGE
+            else -> EnocProjectActionType.CREATE_PAGE
+        }
+
+        val rawTargetId = obj?.optString("targetPageId").orEmpty().trim()
+        val resolvedTarget = allPages.firstOrNull { it.id == rawTargetId }
+            ?: currentPage
+            ?: allPages.firstOrNull { page -> page.title.isNotBlank() && lowerInstr.contains(page.title.lowercase(Locale.ROOT)) }
+
+        val rawParentId = obj?.optString("parentPageId").orEmpty().trim()
+        val wantsSubpage = lowerInstr.contains("subpágina") || lowerInstr.contains("subpagina") || lowerInstr.contains("subpage")
+        val resolvedParentId = when {
+            allPages.any { it.id == rawParentId } -> rawParentId
+            wantsSubpage && currentPage != null -> currentPage.id
+            else -> ""
+        }
+
+        val proposedTitle = obj?.optString("proposedTitle").orEmpty().trim().ifBlank {
+            when (actionType) {
+                EnocProjectActionType.DUPLICATE_PAGE -> "${resolvedTarget?.title ?: "Proyecto"} (Copia)"
+                EnocProjectActionType.DELETE_PAGE -> resolvedTarget?.title ?: "Página"
+                EnocProjectActionType.EDIT_PAGE, EnocProjectActionType.APPEND_TRANSCRIPTION,
+                EnocProjectActionType.UPDATE_COVER, EnocProjectActionType.ATTACH_GENERATED_FILE ->
+                    resolvedTarget?.title ?: instruction.take(60)
+                else -> instruction.take(64).ifBlank { "Nuevo Proyecto" }
+            }
+        }
+
+        val proposedContent = obj?.optString("proposedContent").orEmpty().trim().ifBlank {
+            if (actionType == EnocProjectActionType.CREATE_PAGE || actionType == EnocProjectActionType.EDIT_PAGE || actionType == EnocProjectActionType.APPEND_TRANSCRIPTION) {
+                "## $proposedTitle\n\n$instruction"
+            } else ""
+        }
+
+        val tagsArr = obj?.optJSONArray("tags")
+        val proposedTags = buildList {
+            if (tagsArr != null) {
+                for (i in 0 until tagsArr.length()) {
+                    val t = tagsArr.optString(i).trim()
+                    if (t.isNotBlank()) add(t.take(24))
+                }
+            }
+        }.take(6)
+
+        val artifactFormat = obj?.optString("artifactFormat").orEmpty().uppercase(Locale.ROOT).ifBlank {
+            when {
+                lowerInstr.contains("zip") -> "ZIP"
+                lowerInstr.contains("imagen") || lowerInstr.contains("image") || lowerInstr.contains("foto") -> "IMAGE"
+                lowerInstr.contains("pdf") -> "PDF"
+                lowerInstr.contains("doc") || lowerInstr.contains("markdown") || lowerInstr.contains("archivo") -> "DOCUMENT"
+                else -> ""
+            }
+        }
+
+        val summaryTitle = obj?.optString("summaryTitle").orEmpty().trim().ifBlank {
+            "${actionType.labelEs}: $proposedTitle"
+        }
+
+        val explanation = obj?.optString("humanExplanation").orEmpty().trim().ifBlank {
+            when (actionType) {
+                EnocProjectActionType.CREATE_PAGE ->
+                    if (resolvedParentId.isNotBlank()) "Enoc creará la subpágina \"$proposedTitle\" dentro del proyecto actual."
+                    else "Enoc creará la nueva página de proyecto \"$proposedTitle\" con estructura inicial."
+                EnocProjectActionType.EDIT_PAGE ->
+                    "Enoc actualizará el contenido y propiedades de \"${resolvedTarget?.title ?: proposedTitle}\"."
+                EnocProjectActionType.APPEND_TRANSCRIPTION ->
+                    "Enoc transcribirá y anexará la información organizada dentro de \"${resolvedTarget?.title ?: proposedTitle}\"."
+                EnocProjectActionType.DUPLICATE_PAGE ->
+                    "Enoc creará una copia independiente de \"${resolvedTarget?.title ?: proposedTitle}\" con su contenido y adjuntos."
+                EnocProjectActionType.DELETE_PAGE ->
+                    "Enoc eliminará permanentemente \"${resolvedTarget?.title ?: proposedTitle}\" y sus subpáginas asociadas."
+                EnocProjectActionType.UPDATE_COVER ->
+                    "Enoc actualizará la portada visual de \"${resolvedTarget?.title ?: proposedTitle}\"."
+                EnocProjectActionType.ATTACH_GENERATED_FILE ->
+                    "Enoc elaborará un archivo ($artifactFormat) y lo adjuntará a \"${resolvedTarget?.title ?: proposedTitle}\"."
+                EnocProjectActionType.ATTACH_USER_FILE ->
+                    "Enoc adjuntará el archivo seleccionado a \"${resolvedTarget?.title ?: proposedTitle}\"."
+            }
+        }
+
+        return ProjectActionProposal(
+            actionType = actionType,
+            summaryTitle = summaryTitle.take(120),
+            humanExplanation = explanation.take(360),
+            originalInstruction = instruction,
+            targetPageId = resolvedTarget?.id.orEmpty(),
+            targetPageTitle = resolvedTarget?.title.orEmpty(),
+            parentPageId = resolvedParentId,
+            proposedTitle = proposedTitle.take(160),
+            proposedContent = proposedContent.take(80_000),
+            proposedIcon = ProjectIconType.fromRaw(obj?.optString("iconName")),
+            proposedCoverTheme = ProjectCoverTheme.fromRaw(obj?.optString("coverTheme")),
+            proposedStatus = ProjectPageStatus.fromRaw(obj?.optString("status")),
+            proposedProgress = (obj?.optLong("progressPercent", resolvedTarget?.progressPercent ?: 0L) ?: 0L).coerceIn(0L, 100L),
+            proposedTags = proposedTags.ifEmpty { resolvedTarget?.tags.orEmpty() },
+            artifactFormat = artifactFormat,
+            imagePrompt = obj?.optString("imagePrompt").orEmpty().trim().ifBlank {
+                if (actionType == EnocProjectActionType.UPDATE_COVER || artifactFormat == "IMAGE") {
+                    "Editorial minimalist cover art in antique gold and obsidian dark aesthetic for: $proposedTitle"
+                } else ""
+            },
+        )
+    }
 }
+

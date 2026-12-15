@@ -136,11 +136,29 @@ service cloud.firestore {
 
     function isValidAuditLog(data, userId) {
       return data.userId == userId &&
-             data.actionType in ['CHAT', 'WEB_SEARCH', 'LIBRARY_QUERY', 'TASK_RUN', 'SENTINEL_APPROVAL', 'API_CONNECTOR'] &&
+             data.actionType in ['CHAT', 'WEB_SEARCH', 'LIBRARY_QUERY', 'TASK_RUN', 'SENTINEL_APPROVAL', 'API_CONNECTOR', 'PROJECT_ACTION'] &&
              data.summary is string && data.summary.size() >= 1 && data.summary.size() <= 400 &&
              data.status in ['ALLOWED', 'APPROVED', 'DENIED', 'COMPLETED', 'ERROR'] &&
              data.latencyMs is int && data.latencyMs >= 0 &&
              isValidTimestamp(data.createdAt);
+    }
+
+    function isValidProjectPage(data, userId) {
+      return data.userId == userId &&
+             data.parentId is string && data.parentId.size() <= 128 &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 160 &&
+             data.iconName in ['FOLDER', 'BOOK', 'ROCKET', 'LIGHTBULB', 'CODE', 'DOCUMENT', 'STAR', 'ARCHIVE', 'MIC', 'TARGET'] &&
+             data.coverTheme in ['OBSIDIAN_GOLD', 'ROYAL_SILVER', 'EMERALD_INK', 'CRIMSON_BRONZE', 'MIDNIGHT_SLATE', 'CUSTOM_IMAGE'] &&
+             data.coverImagePath is string && data.coverImagePath.size() <= 500 &&
+             data.status in ['ACTIVE', 'IN_PROGRESS', 'COMPLETED', 'ARCHIVED'] &&
+             data.progressPercent is int && data.progressPercent >= 0 && data.progressPercent <= 100 &&
+             data.tags is list && data.tags.size() <= 10 &&
+             (data.tags.size() == 0 || data.tags[0] is string) &&
+             data.content is string && data.content.size() <= 100000 &&
+             data.pinned is bool &&
+             data.attachmentsJson is string && data.attachmentsJson.size() <= 50000 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
     }
 
     // 1. User Profile / Personalization Settings
@@ -319,6 +337,24 @@ service cloud.firestore {
                        isValidAuditLog(incoming(), userId);
       allow update: if false;
       allow delete: if isOwner(userId) && isValidId(logId);
+    }
+
+    // 9. Personal Projects Workspace (Pages, Subpages, Covers, Transcriptions & Attachments)
+    match /users/{userId}/projectPages/{pageId} {
+      allow get: if isOwner(userId) && isValidId(pageId);
+      allow list: if isOwner(userId);
+      allow create: if isOwner(userId) &&
+                       isValidId(pageId) &&
+                       incoming().keys().hasAll(['userId', 'parentId', 'title', 'iconName', 'coverTheme', 'coverImagePath', 'status', 'progressPercent', 'tags', 'content', 'pinned', 'attachmentsJson', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'parentId', 'title', 'iconName', 'coverTheme', 'coverImagePath', 'status', 'progressPercent', 'tags', 'content', 'pinned', 'attachmentsJson', 'createdAt', 'updatedAt']) &&
+                       isValidProjectPage(incoming(), userId);
+      allow update: if isOwner(userId) &&
+                       isValidId(pageId) &&
+                       isValidProjectPage(incoming(), userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['parentId', 'title', 'iconName', 'coverTheme', 'coverImagePath', 'status', 'progressPercent', 'tags', 'content', 'pinned', 'attachmentsJson', 'updatedAt']);
+      allow delete: if isOwner(userId) && isValidId(pageId);
     }
   }
 }

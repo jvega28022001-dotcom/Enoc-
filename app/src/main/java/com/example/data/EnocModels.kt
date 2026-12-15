@@ -242,3 +242,102 @@ data class AuditLog(
     val latencyMs: Long = 0L,
     @ServerTimestamp val createdAt: Timestamp? = null,
 )
+
+enum class ProjectPageStatus(val labelEs: String) {
+    ACTIVE("Activo"),
+    IN_PROGRESS("En progreso"),
+    COMPLETED("Completado"),
+    ARCHIVED("Archivado");
+
+    companion object {
+        fun fromRaw(raw: String?): ProjectPageStatus =
+            entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } ?: ACTIVE
+    }
+}
+
+enum class ProjectCoverTheme(val labelEs: String) {
+    OBSIDIAN_GOLD("Oro Antiguo"),
+    ROYAL_SILVER("Plata Antigua"),
+    EMERALD_INK("Esmeralda"),
+    CRIMSON_BRONZE("Bronce Carmesí"),
+    MIDNIGHT_SLATE("Pizarra Nocturna"),
+    CUSTOM_IMAGE("Imagen Propia");
+
+    companion object {
+        fun fromRaw(raw: String?): ProjectCoverTheme =
+            entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } ?: OBSIDIAN_GOLD
+    }
+}
+
+enum class ProjectIconType(val labelEs: String) {
+    FOLDER("Proyecto"),
+    BOOK("Investigación"),
+    ROCKET("Lanzamiento"),
+    LIGHTBULB("Ideas"),
+    CODE("Desarrollo"),
+    DOCUMENT("Documento"),
+    STAR("Destacado"),
+    ARCHIVE("Archivo"),
+    MIC("Transcripción"),
+    TARGET("Meta");
+
+    companion object {
+        fun fromRaw(raw: String?): ProjectIconType =
+            entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } ?: FOLDER
+    }
+}
+
+@Keep
+@IgnoreExtraProperties
+data class ProjectPage(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val parentId: String = "",
+    val title: String = "",
+    val iconName: String = ProjectIconType.FOLDER.name,
+    val coverTheme: String = ProjectCoverTheme.OBSIDIAN_GOLD.name,
+    val coverImagePath: String = "",
+    val status: String = ProjectPageStatus.ACTIVE.name,
+    val progressPercent: Long = 0L,
+    val tags: List<String> = emptyList(),
+    val content: String = "",
+    val pinned: Boolean = false,
+    val attachmentsJson: String = "[]",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null,
+)
+
+enum class EnocProjectActionType(val labelEs: String, val isDestructive: Boolean = false) {
+    CREATE_PAGE("Crear página / subpágina"),
+    EDIT_PAGE("Editar página"),
+    APPEND_TRANSCRIPTION("Transcribir en página"),
+    DUPLICATE_PAGE("Duplicar página"),
+    DELETE_PAGE("Eliminar página", isDestructive = true),
+    UPDATE_COVER("Cambiar / generar portada"),
+    ATTACH_GENERATED_FILE("Elaborar y adjuntar archivo"),
+    ATTACH_USER_FILE("Adjuntar archivo a página"),
+}
+
+data class ProjectActionProposal(
+    val id: String = java.util.UUID.randomUUID().toString(),
+    val actionType: EnocProjectActionType,
+    val summaryTitle: String,
+    val humanExplanation: String,
+    val originalInstruction: String,
+    val targetPageId: String = "",
+    val targetPageTitle: String = "",
+    val parentPageId: String = "",
+    val proposedTitle: String = "",
+    val proposedContent: String = "",
+    val proposedIcon: ProjectIconType = ProjectIconType.FOLDER,
+    val proposedCoverTheme: ProjectCoverTheme = ProjectCoverTheme.OBSIDIAN_GOLD,
+    val proposedStatus: ProjectPageStatus = ProjectPageStatus.ACTIVE,
+    val proposedProgress: Long = 0L,
+    val proposedTags: List<String> = emptyList(),
+    val artifactFormat: String = "", // PDF, DOCUMENT, ZIP, IMAGE
+    val imagePrompt: String = "",
+    val pendingUserAttachmentUri: String = "",
+    val pendingCoverImageUri: String = "",
+    val includeSubpagesOnDelete: Boolean = true,
+)
+

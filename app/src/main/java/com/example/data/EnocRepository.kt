@@ -875,4 +875,134 @@ class EnocRepository(
             Result.failure(e)
         }
     }
+
+    // ---- 9. Personal Projects Workspace (Notion-inspired Pages & Subpages) ----
+
+    fun observeProjectPages(userId: String): Flow<List<ProjectPage>> {
+        val path = "users/$userId/projectPages"
+        return db.collection("users").document(userId)
+            .collection("projectPages")
+            .snapshots()
+            .map { snapshot ->
+                snapshot.toObjects(ProjectPage::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    .sortedWith(
+                        compareByDescending<ProjectPage> { it.pinned }
+                            .thenByDescending { it.updatedAt ?: it.createdAt ?: Timestamp(0, 0) }
+                    )
+            }
+            .logFirestoreErrors(userId, OperationType.LIST, path)
+    }
+
+    suspend fun createProjectPage(
+        userId: String,
+        parentId: String = "",
+        title: String,
+        iconType: ProjectIconType = ProjectIconType.FOLDER,
+        coverTheme: ProjectCoverTheme = ProjectCoverTheme.OBSIDIAN_GOLD,
+        coverImagePath: String = "",
+        status: ProjectPageStatus = ProjectPageStatus.ACTIVE,
+        progressPercent: Long = 0L,
+        tags: List<String> = emptyList(),
+        content: String = "",
+        pinned: Boolean = false,
+        attachmentsJson: String = "[]",
+    ): Result<String> {
+        val path = "users/$userId/projectPages"
+        return try {
+            requireMatchingUid(userId)
+            val safeTitle = title.trim().ifBlank { "Página sin título" }.take(160)
+            val safeTags = tags.map { it.trim().take(28) }.filter { it.isNotBlank() }.distinct().take(10)
+            val ref = db.collection("users").document(userId).collection("projectPages").document()
+            ref.set(
+                mapOf(
+                    "userId" to userId,
+                    "parentId" to parentId.trim().take(128),
+                    "title" to safeTitle,
+                    "iconName" to iconType.name,
+                    "coverTheme" to coverTheme.name,
+                    "coverImagePath" to coverImagePath.trim().take(500),
+                    "status" to status.name,
+                    "progressPercent" to progressPercent.coerceIn(0L, 100L),
+                    "tags" to safeTags,
+                    "content" to content.take(100_000),
+                    "pinned" to pinned,
+                    "attachmentsJson" to attachmentsJson.ifBlank { "[]" }.take(50_000),
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                )
+            ).await()
+            Result.success(ref.id)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateProjectPage(
+        userId: String,
+        pageId: String,
+        parentId: String? = null,
+        title: String? = null,
+        iconType: ProjectIconType? = null,
+        coverTheme: ProjectCoverTheme? = null,
+        coverImagePath: String? = null,
+        status: ProjectPageStatus? = null,
+        progressPercent: Long? = null,
+        tags: List<String>? = null,
+        content: String? = null,
+        pinned: Boolean? = null,
+        attachmentsJson: String? = null,
+    ): Result<Unit> {
+        val path = "users/$userId/projectPages/$pageId"
+        return try {
+            requireMatchingUid(userId)
+            val updates = mutableMapOf<String, Any>("updatedAt" to FieldValue.serverTimestamp())
+            parentId?.let { updates["parentId"] = it.trim().take(128) }
+            title?.let {
+                val safe = it.trim().ifBlank { "Página sin título" }.take(160)
+                updates["title"] = safe
+            }
+            iconType?.let { updates["iconName"] = it.name }
+            coverTheme?.let { updates["coverTheme"] = it.name }
+            coverImagePath?.let { updates["coverImagePath"] = it.trim().take(500) }
+            status?.let { updates["status"] = it.name }
+            progressPercent?.let { updates["progressPercent"] = it.coerceIn(0L, 100L) }
+            tags?.let { raw ->
+                updates["tags"] = raw.map { t -> t.trim().take(28) }.filter { t -> t.isNotBlank() }.distinct().take(10)
+            }
+            content?.let { updates["content"] = it.take(100_000) }
+            pinned?.let { updates["pinned"] = it }
+            attachmentsJson?.let { updates["attachmentsJson"] = it.ifBlank { "[]" }.take(50_000) }
+
+            db.collection("users").document(userId)
+                .collection("projectPages").document(pageId)
+                .update(updates)
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteProjectPage(userId: String, pageId: String): Result<Unit> {
+        val path = "users/$userId/projectPages/$pageId"
+        return try {
+            requireMatchingUid(userId)
+            db.collection("users").document(userId)
+                .collection("projectPages").document(pageId)
+                .delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
 }
+

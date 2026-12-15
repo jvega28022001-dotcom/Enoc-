@@ -146,13 +146,35 @@
       "type": "object",
       "properties": {
         "userId": { "type": "string" },
-        "actionType": { "type": "string", "enum": ["CHAT", "WEB_SEARCH", "LIBRARY_QUERY", "TASK_RUN", "SENTINEL_APPROVAL", "API_CONNECTOR"] },
+        "actionType": { "type": "string", "enum": ["CHAT", "WEB_SEARCH", "LIBRARY_QUERY", "TASK_RUN", "SENTINEL_APPROVAL", "API_CONNECTOR", "PROJECT_ACTION"] },
         "summary": { "type": "string" },
         "status": { "type": "string", "enum": ["ALLOWED", "APPROVED", "DENIED", "COMPLETED", "ERROR"] },
         "latencyMs": { "type": "integer" },
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["userId", "actionType", "summary", "status", "latencyMs", "createdAt"]
+    },
+    "ProjectPage": {
+      "title": "ProjectPage",
+      "description": "Notion-inspired hierarchical project page or subpage with covers, notes, transcriptions, and attachments.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "parentId": { "type": "string" },
+        "title": { "type": "string" },
+        "iconName": { "type": "string", "enum": ["FOLDER", "BOOK", "ROCKET", "LIGHTBULB", "CODE", "DOCUMENT", "STAR", "ARCHIVE", "MIC", "TARGET"] },
+        "coverTheme": { "type": "string", "enum": ["OBSIDIAN_GOLD", "ROYAL_SILVER", "EMERALD_INK", "CRIMSON_BRONZE", "MIDNIGHT_SLATE", "CUSTOM_IMAGE"] },
+        "coverImagePath": { "type": "string" },
+        "status": { "type": "string", "enum": ["ACTIVE", "IN_PROGRESS", "COMPLETED", "ARCHIVED"] },
+        "progressPercent": { "type": "integer" },
+        "tags": { "type": "array" },
+        "content": { "type": "string" },
+        "pinned": { "type": "boolean" },
+        "attachmentsJson": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "parentId", "title", "iconName", "coverTheme", "coverImagePath", "status", "progressPercent", "tags", "content", "pinned", "attachmentsJson", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -191,6 +213,10 @@
     "/users/{userId}/auditLogs/{logId}": {
       "schema": { "$ref": "#/entities/AuditLog" },
       "description": "Sentinel activity and audit log entries."
+    },
+    "/users/{userId}/projectPages/{pageId}": {
+      "schema": { "$ref": "#/entities/ProjectPage" },
+      "description": "Hierarchical personal project pages and subpages managed with user and Enoc Sentinel approvals."
     }
   }
 }
