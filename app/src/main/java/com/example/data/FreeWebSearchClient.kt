@@ -1,76 +1,582 @@
 package com.example.data
 
 import android.util.Log
+import com.example.core.SecretKeyResolver
 import com.example.i18n.AppLanguage
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
 import java.net.URLDecoder
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
 private const val TAG = "FreeWebSearchClient"
+private val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
 
 data class WebSearchHit(
     val title: String,
     val url: String,
     val snippet: String,
+    val engine: String = "Web",
+)
+
+data class WebSearchOutcome(
+    val queryUsed: String,
+    val hits: List<WebSearchHit>,
+    val enginesUsed: List<String>,
 )
 
 /**
- * Zero-cost, zero-quota live web search client using public web endpoints over Wi-Fi / Mobile Data.
- * Avoids paid/quota-restricted Google Search Grounding billing errors on free-tier Firebase plans.
+ * Unified Multi-Source Web Search Engine for Enoc:
+ * 1) Extracts 3-5 clean high-signal keywords from any natural prompt + attachment hints.
+ * 2) Runs optional free-tier Web Search APIs (Tavily, Brave Search, Serper) when configured via AI Studio Secrets.
+ * 3) Runs a zero-key, zero-quota open cascade in parallel:
+ *    Google News RSS + Wikipedia + Wikidata + DuckDuckGo Lite/HTML + Public SearXNG instances + arXiv + Semantic Scholar.
+ * 4) Merges, deduplicates, and ranks hits seamlessly over Wi-Fi or Mobile Data without ever throwing quota walls.
  */
 class FreeWebSearchClient {
 
     private val client = OkHttpClient.Builder()
-        .connectTimeout(10, TimeUnit.SECONDS)
-        .readTimeout(12, TimeUnit.SECONDS)
+        .connectTimeout(7, TimeUnit.SECONDS)
+        .readTimeout(9, TimeUnit.SECONDS)
+        .writeTimeout(7, TimeUnit.SECONDS)
         .retryOnConnectionFailure(true)
         .followRedirects(true)
         .followSslRedirects(true)
         .build()
 
+    // Per-engine / per-instance cooldown map so busy or blocked sources are skipped immediately
+    private val cooldownUntil = ConcurrentHashMap<String, Long>()
+
+    private val searxngInstances = listOf(
+        "https://searx.be",
+        "https://searx.tiekoetter.com",
+        "https://priv.au",
+        "https://paulgo.io",
+        "https://search.sapti.me",
+    )
+
+    private val stopWords = setOf(
+        // Spanish conversational / filler words
+        "el", "la", "los", "las", "un", "una", "unos", "unas", "de", "del", "al", "en", "con", "sin",
+        "por", "para", "sobre", "acerca", "entre", "hacia", "desde", "hasta", "como", "cual", "cuales",
+        "donde", "cuando", "quien", "quienes", "que", "cuyo", "este", "esta", "estos", "estas", "ese",
+        "esa", "esos", "esas", "aquel", "aquella", "todo", "toda", "todos", "todas", "mas", "menos",
+        "muy", "tambien", "pero", "sino", "porque", "aunque", "mientras", "durante", "segun", "favor",
+        "hola", "enoc", "dime", "dame", "puedes", "puede", "quiero", "necesito", "buscame", "busca",
+        "buscar", "investiga", "investigar", "analiza", "analizame", "analizar", "crea", "creame",
+        "genera", "generame", "elabora", "hazme", "redacta", "resume", "resumen", "explica", "explicame",
+        "compara", "comparar", "comparacion", "comparaciones", "documento", "archivo", "informe",
+        "reporte", "tema", "texto", "pdf", "zip", "imagen", "tus", "mis", "sus", "nos", "les", "me",
+        "te", "se", "lo", "le", "si", "no", "ya", "aun", "hoy", "ahora", "aqui", "alli", "ser", "estar",
+        "tener", "hacer", "hay", "son", "fue", "fueron", "sea", "sido", "tiene", "tienen", "nuevo",
+        // English filler words
+        "the", "and", "for", "with", "from", "about", "into", "that", "this", "these", "those", "what",
+        "which", "where", "when", "who", "how", "why", "please", "tell", "give", "find", "search",
+        "analyze", "analyse", "create", "generate", "make", "write", "summarize", "explain", "compare",
+        "comparison", "document", "report", "file", "topic", "your", "have", "has", "been", "will",
+        // Portuguese / French common stop words
+        "com", "sem", "uma", "uns", "umas", "dos", "das", "nos", "nas", "pelo", "pela", "mais",
+        "les", "des", "une", "dans", "pour", "avec", "sur", "par", "plus", "vous", "nous", "cette",
+    )
+
+    /**
+     * Converts any natural user question (and optional attached filenames) into 3-5 clean,
+     * high-signal search keywords suitable for web, news, encyclopedic, and academic engines.
+     */
+    fun extractSmartKeywords(
+        rawPrompt: String,
+        attachmentHints: List<String> = emptyList(),
+        maxKeywords: Int = 5,
+    ): String {
+        val hintText = attachmentHints.joinToString(" ") { raw ->
+            raw.substringBeforeLast('.')
+                .replace('_', ' ')
+                .replace('-', ' ')
+        }
+
+        // Remove URLs and file bracket prefixes before tokenizing
+        val stripped = "$hintText $rawPrompt"
+            .replace(Regex("https?://\\S+"), " ")
+            .replace(Regex("\\[(PDF|ZIP|IMAGE|DOCUMENT):[^]]*]", RegexOption.IGNORE_CASE), " ")
+            .replace(Regex("[^\\p{L}\\p{N}\\s#+]"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+
+        if (stripped.isBlank()) return rawPrompt.trim().take(60)
+
+        data class ScoredToken(val original: String, val norm: String, val score: Int, val order: Int)
+
+        val seen = linkedMapOf<String, ScoredToken>()
+        stripped.split(" ").forEachIndexed { idx, token ->
+            val clean = token.trim()
+            if (clean.length < 2) return@forEachIndexed
+            val norm = normalizeForStopWord(clean)
+            if (norm.length < 2 || norm in stopWords) return@forEachIndexed
+
+            val isYear = Regex("^20\\d{2}$").matches(clean)
+            val isAcronym = clean.length in 2..6 && clean.all { it.isUpperCase() || it.isDigit() }
+            val isCapitalized = clean.first().isUpperCase() && idx > 0
+            val fromHint = idx < hintText.split(Regex("\\s+")).count { it.isNotBlank() }
+
+            var score = clean.length.coerceAtMost(10)
+            if (isYear) score += 6
+            if (isAcronym) score += 9
+            if (isCapitalized) score += 7
+            if (fromHint) score += 4
+
+            val existing = seen[norm]
+            if (existing == null) {
+                seen[norm] = ScoredToken(clean, norm, score, idx)
+            } else {
+                // Repeated topical term gets boosted
+                seen[norm] = existing.copy(score = existing.score + 5)
+            }
+        }
+
+        val picked = seen.values
+            .sortedWith(compareByDescending<ScoredToken> { it.score }.thenBy { it.order })
+            .take(maxKeywords.coerceIn(3, 5))
+            .sortedBy { it.order }
+            .map { it.original }
+
+        return if (picked.isNotEmpty()) {
+            picked.joinToString(" ")
+        } else {
+            stripped.split(" ").filter { it.length >= 3 }.take(4).joinToString(" ").ifBlank { rawPrompt.take(60) }
+        }
+    }
+
+    private fun normalizeForStopWord(word: String): String = word
+        .lowercase()
+        .replace('á', 'a')
+        .replace('é', 'e')
+        .replace('í', 'i')
+        .replace('ó', 'o')
+        .replace('ú', 'u')
+        .replace('ü', 'u')
+        .replace('ñ', 'n')
+        .replace('ç', 'c')
+        .replace('à', 'a')
+        .replace('è', 'e')
+        .replace('ê', 'e')
+        .replace('ô', 'o')
+        .replace('ã', 'a')
+        .replace('õ', 'o')
+
+    private fun isCooledDown(key: String): Boolean =
+        (cooldownUntil[key] ?: 0L) > System.currentTimeMillis()
+
+    private fun markCooldown(key: String, durationMs: Long = 120_000L) {
+        cooldownUntil[key] = System.currentTimeMillis() + durationMs
+    }
+
+    /**
+     * Unified search entry point: fuses configured free-tier APIs (Tavily, Brave, Serper) with
+     * the keyless zero-cost open cascade (Google News RSS, Wikipedia/Wikidata, DuckDuckGo, SearXNG, arXiv, Semantic Scholar).
+     */
+    suspend fun searchUnified(
+        rawQuery: String,
+        language: AppLanguage,
+        attachmentHints: List<String> = emptyList(),
+        maxResults: Int = 8,
+    ): WebSearchOutcome = withContext(Dispatchers.IO) {
+        val compactQuery = extractSmartKeywords(rawQuery, attachmentHints, maxKeywords = 5)
+        if (compactQuery.length < 2) {
+            return@withContext WebSearchOutcome(compactQuery, emptyList(), emptyList())
+        }
+
+        val mergedHits = linkedMapOf<String, WebSearchHit>()
+        val enginesUsed = linkedSetOf<String>()
+
+        fun ingest(hits: List<WebSearchHit>) {
+            hits.forEach { hit ->
+                val normUrl = hit.url.trim().trimEnd('/').lowercase()
+                if (normUrl.startsWith("http") && !mergedHits.containsKey(normUrl)) {
+                    mergedHits[normUrl] = hit
+                    enginesUsed.add(hit.engine)
+                }
+            }
+        }
+
+        coroutineScope {
+            // Layer 1: Optional Free-Tier Web Search APIs (ultra-reliable when keys exist in AI Studio Secrets)
+            val apiJobs = buildList {
+                SecretKeyResolver.tavilyApiKey?.let { key ->
+                    if (!isCooledDown("tavily")) {
+                        add(async {
+                            withTimeoutOrNull(7_000L) {
+                                runCatching { searchTavily(compactQuery, key, 4) }
+                                    .onFailure { Log.w(TAG, "Tavily skipped: ${it.localizedMessage}") }
+                                    .getOrDefault(emptyList())
+                            }.orEmpty()
+                        })
+                    }
+                }
+                SecretKeyResolver.braveSearchApiKey?.let { key ->
+                    if (!isCooledDown("brave")) {
+                        add(async {
+                            withTimeoutOrNull(7_000L) {
+                                runCatching { searchBrave(compactQuery, key, language, 4) }
+                                    .onFailure { Log.w(TAG, "Brave skipped: ${it.localizedMessage}") }
+                                    .getOrDefault(emptyList())
+                            }.orEmpty()
+                        })
+                    }
+                }
+                SecretKeyResolver.serperApiKey?.let { key ->
+                    if (!isCooledDown("serper")) {
+                        add(async {
+                            withTimeoutOrNull(7_000L) {
+                                runCatching { searchSerper(compactQuery, key, language, 4) }
+                                    .onFailure { Log.w(TAG, "Serper skipped: ${it.localizedMessage}") }
+                                    .getOrDefault(emptyList())
+                            }.orEmpty()
+                        })
+                    }
+                }
+            }
+
+            // Layer 2: Zero-Key, Zero-Quota Open Web Cascade (runs in parallel with fast per-source timeouts)
+            val newsJob = async {
+                withTimeoutOrNull(5_500L) {
+                    runCatching { searchGoogleNewsRss(compactQuery, language, 3) }
+                        .onFailure { Log.w(TAG, "Google News RSS skipped: ${it.localizedMessage}") }
+                        .getOrDefault(emptyList())
+                }.orEmpty()
+            }
+            val wikiJob = async {
+                withTimeoutOrNull(5_500L) {
+                    val wiki = runCatching { searchWikipedia(compactQuery, language, 3) }
+                        .onFailure { Log.w(TAG, "Wikipedia skipped: ${it.localizedMessage}") }
+                        .getOrDefault(emptyList())
+                    val wikidata = if (wiki.size < 2) {
+                        runCatching { searchWikidata(compactQuery, language, 2) }
+                            .onFailure { Log.w(TAG, "Wikidata skipped: ${it.localizedMessage}") }
+                            .getOrDefault(emptyList())
+                    } else emptyList()
+                    wiki + wikidata
+                }.orEmpty()
+            }
+            val ddgJob = async {
+                withTimeoutOrNull(6_000L) {
+                    runCatching { searchDuckDuckGoCascade(compactQuery, 3) }
+                        .onFailure { Log.w(TAG, "DuckDuckGo skipped: ${it.localizedMessage}") }
+                        .getOrDefault(emptyList())
+                }.orEmpty()
+            }
+            val searxJob = async {
+                withTimeoutOrNull(6_000L) {
+                    runCatching { searchSearxngCascade(compactQuery, 3) }
+                        .onFailure { Log.w(TAG, "SearXNG skipped: ${it.localizedMessage}") }
+                        .getOrDefault(emptyList())
+                }.orEmpty()
+            }
+            val academicJob = async {
+                withTimeoutOrNull(5_500L) {
+                    val arxiv = runCatching { searchArxiv(compactQuery, 2) }
+                        .onFailure { Log.w(TAG, "arXiv skipped: ${it.localizedMessage}") }
+                        .getOrDefault(emptyList())
+                    val scholar = if (arxiv.size < 2) {
+                        runCatching { searchSemanticScholar(compactQuery, 2) }
+                            .onFailure { Log.w(TAG, "Semantic Scholar skipped: ${it.localizedMessage}") }
+                            .getOrDefault(emptyList())
+                    } else emptyList()
+                    arxiv + scholar
+                }.orEmpty()
+            }
+
+            // Priority ingestion: Free-tier APIs first (highest relevance), then SearXNG/DDG, News, Wiki, Academic
+            apiJobs.awaitAll().forEach { ingest(it) }
+            ingest(searxJob.await())
+            ingest(ddgJob.await())
+            ingest(newsJob.await())
+            ingest(wikiJob.await())
+            ingest(academicJob.await())
+        }
+
+        // If 5-keyword query returned nothing at all, do a quick 3-keyword Wikipedia + Google News fallback
+        if (mergedHits.isEmpty()) {
+            val shorter = extractSmartKeywords(rawQuery, attachmentHints, maxKeywords = 3)
+            if (shorter != compactQuery && shorter.length >= 2) {
+                runCatching { searchGoogleNewsRss(shorter, language, 3) }.getOrNull()?.let { ingest(it) }
+                runCatching { searchWikipedia(shorter, language, 3) }.getOrNull()?.let { ingest(it) }
+            }
+        }
+
+        WebSearchOutcome(
+            queryUsed = compactQuery,
+            hits = mergedHits.values.take(maxResults),
+            enginesUsed = enginesUsed.toList(),
+        )
+    }
+
+    // Backwards-compatible helper
     suspend fun search(
         query: String,
         language: AppLanguage,
         maxResults: Int = 6,
-    ): List<WebSearchHit> = withContext(Dispatchers.IO) {
-        val cleanQuery = query
-            .replace(Regex("\\s+"), " ")
-            .trim()
-            .take(180)
-        if (cleanQuery.length < 3) return@withContext emptyList()
+    ): List<WebSearchHit> = searchUnified(query, language, emptyList(), maxResults).hits
 
-        val hits = linkedMapOf<String, WebSearchHit>()
+    // ==================== TIER 1: FREE-TIER SEARCH APIs ====================
 
-        // 1. Live web search via DuckDuckGo HTML endpoint (no API key, no quota)
-        runCatching { searchDuckDuckGoHtml(cleanQuery, maxResults) }
-            .onFailure { Log.w(TAG, "DDG search skipped: ${it.localizedMessage}") }
-            .getOrDefault(emptyList())
-            .forEach { hit -> hits.putIfAbsent(hit.url, hit) }
+    private fun searchTavily(query: String, apiKey: String, limit: Int): List<WebSearchHit> {
+        val payload = JSONObject()
+            .put("api_key", apiKey)
+            .put("query", query)
+            .put("search_depth", "basic")
+            .put("max_results", limit.coerceIn(1, 6))
+            .put("include_answer", false)
 
-        // 2. Supplementary encyclopedic / reference lookup via Wikipedia OpenSearch + Summary API
-        if (hits.size < maxResults) {
-            runCatching { searchWikipedia(cleanQuery, language, maxResults - hits.size) }
-                .onFailure { Log.w(TAG, "Wikipedia search skipped: ${it.localizedMessage}") }
-                .getOrDefault(emptyList())
-                .forEach { hit -> hits.putIfAbsent(hit.url, hit) }
+        val req = Request.Builder()
+            .url("https://api.tavily.com/search")
+            .post(payload.toString().toRequestBody(JSON_MEDIA))
+            .build()
+
+        client.newCall(req).execute().use { resp ->
+            if (resp.code in listOf(401, 403, 429)) {
+                markCooldown("tavily", 180_000L)
+                return emptyList()
+            }
+            if (!resp.isSuccessful) return emptyList()
+            val body = resp.body?.string().orEmpty()
+            val arr = JSONObject(body).optJSONArray("results") ?: return emptyList()
+            return buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val title = obj.optString("title").trim()
+                    val url = obj.optString("url").trim()
+                    val snippet = obj.optString("content").trim()
+                    if (title.isNotBlank() && url.startsWith("http")) {
+                        add(WebSearchHit(title.take(140), url, snippet.take(360), "Tavily"))
+                    }
+                }
+            }
         }
-
-        hits.values.take(maxResults)
     }
 
-    private fun searchDuckDuckGoHtml(query: String, limit: Int): List<WebSearchHit> {
+    private fun searchBrave(query: String, apiKey: String, language: AppLanguage, limit: Int): List<WebSearchHit> {
+        val encoded = URLEncoder.encode(query, StandardCharsets.UTF_8.name())
+        val langCode = language.code.lowercase()
+        val req = Request.Builder()
+            .url("https://api.search.brave.com/res/v1/web/search?q=$encoded&count=${limit.coerceIn(1, 6)}&search_lang=$langCode")
+            .header("Accept", "application/json")
+            .header("X-Subscription-Token", apiKey)
+            .get()
+            .build()
+
+        client.newCall(req).execute().use { resp ->
+            if (resp.code in listOf(401, 403, 429)) {
+                markCooldown("brave", 180_000L)
+                return emptyList()
+            }
+            if (!resp.isSuccessful) return emptyList()
+            val body = resp.body?.string().orEmpty()
+            val arr = JSONObject(body).optJSONObject("web")?.optJSONArray("results") ?: return emptyList()
+            return buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val title = obj.optString("title").trim()
+                    val url = obj.optString("url").trim()
+                    val snippet = cleanHtmlText(obj.optString("description"))
+                    if (title.isNotBlank() && url.startsWith("http")) {
+                        add(WebSearchHit(title.take(140), url, snippet.take(360), "Brave"))
+                    }
+                }
+            }
+        }
+    }
+
+    private fun searchSerper(query: String, apiKey: String, language: AppLanguage, limit: Int): List<WebSearchHit> {
+        val payload = JSONObject()
+            .put("q", query)
+            .put("hl", language.code.lowercase())
+            .put("num", limit.coerceIn(1, 6))
+
+        val req = Request.Builder()
+            .url("https://google.serper.dev/search")
+            .header("X-API-KEY", apiKey)
+            .post(payload.toString().toRequestBody(JSON_MEDIA))
+            .build()
+
+        client.newCall(req).execute().use { resp ->
+            if (resp.code in listOf(401, 403, 429)) {
+                markCooldown("serper", 180_000L)
+                return emptyList()
+            }
+            if (!resp.isSuccessful) return emptyList()
+            val body = resp.body?.string().orEmpty()
+            val arr = JSONObject(body).optJSONArray("organic") ?: return emptyList()
+            return buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val title = obj.optString("title").trim()
+                    val url = obj.optString("link").trim()
+                    val snippet = obj.optString("snippet").trim()
+                    if (title.isNotBlank() && url.startsWith("http")) {
+                        add(WebSearchHit(title.take(140), url, snippet.take(360), "Serper"))
+                    }
+                }
+            }
+        }
+    }
+
+    // ==================== TIER 2: ZERO-KEY OPEN WEB CASCADE ====================
+
+    private fun searchGoogleNewsRss(query: String, language: AppLanguage, limit: Int): List<WebSearchHit> {
+        val (hl, gl, ceid) = when (language) {
+            AppLanguage.ES -> Triple("es-419", "US", "US:es-419")
+            AppLanguage.EN -> Triple("en-US", "US", "US:en")
+            AppLanguage.PT -> Triple("pt-BR", "BR", "BR:pt-419")
+            AppLanguage.FR -> Triple("fr", "FR", "FR:fr")
+        }
         val encoded = URLEncoder.encode(query, StandardCharsets.UTF_8.name())
         val req = Request.Builder()
-            .url("https://html.duckduckgo.com/html/?q=$encoded")
+            .url("https://news.google.com/rss/search?q=$encoded&hl=$hl&gl=$gl&ceid=$ceid")
+            .header("User-Agent", "Mozilla/5.0 (Linux; Android 14) EnocAssistant/4.0")
+            .get()
+            .build()
+
+        val xml = client.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) return emptyList()
+            resp.body?.string().orEmpty()
+        }
+        if (xml.isBlank()) return emptyList()
+
+        val itemRegex = Regex("<item>(.*?)</item>", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+        val titleRegex = Regex("<title>(?:<!\\[CDATA\\[)?(.*?)(?:]]>)?</title>", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+        val linkRegex = Regex("<link>(.*?)</link>", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+        val pubDateRegex = Regex("<pubDate>(.*?)</pubDate>", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+        val sourceRegex = Regex("<source[^>]*>(.*?)</source>", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+
+        return buildList {
+            itemRegex.findAll(xml).take(limit).forEach { itemMatch ->
+                val block = itemMatch.groupValues[1]
+                val title = cleanHtmlText(titleRegex.find(block)?.groupValues?.get(1).orEmpty())
+                val link = unescapeHtml(linkRegex.find(block)?.groupValues?.get(1).orEmpty().trim())
+                val source = cleanHtmlText(sourceRegex.find(block)?.groupValues?.get(1).orEmpty())
+                val pubDate = cleanHtmlText(pubDateRegex.find(block)?.groupValues?.get(1).orEmpty())
+                if (title.isNotBlank() && link.startsWith("http")) {
+                    val meta = listOfNotNull(
+                        source.takeIf { it.isNotBlank() },
+                        pubDate.takeIf { it.isNotBlank() },
+                    ).joinToString(" · ")
+                    add(
+                        WebSearchHit(
+                            title = title.take(150),
+                            url = link,
+                            snippet = if (meta.isNotBlank()) "Noticia ($meta): $title" else title,
+                            engine = "Google News",
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    private fun searchWikipedia(query: String, language: AppLanguage, limit: Int): List<WebSearchHit> {
+        val langHost = language.code.lowercase()
+        val encoded = URLEncoder.encode(query, StandardCharsets.UTF_8.name())
+        val url = "https://$langHost.wikipedia.org/w/api.php?action=query&list=search&srsearch=$encoded&srlimit=${limit.coerceIn(1, 5)}&utf8=1&format=json"
+        val req = Request.Builder()
+            .url(url)
+            .header("User-Agent", "EnocAndroidAssistant/4.0")
+            .get()
+            .build()
+
+        val body = client.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) return emptyList()
+            resp.body?.string().orEmpty()
+        }
+        if (body.isBlank()) return emptyList()
+
+        val results = JSONObject(body).optJSONObject("query")?.optJSONArray("search") ?: return emptyList()
+        return buildList {
+            for (i in 0 until results.length()) {
+                val item = results.optJSONObject(i) ?: continue
+                val title = item.optString("title").trim()
+                val snippet = cleanHtmlText(item.optString("snippet"))
+                if (title.isNotBlank()) {
+                    val slug = URLEncoder.encode(title.replace(' ', '_'), StandardCharsets.UTF_8.name())
+                    add(
+                        WebSearchHit(
+                            title = "$title (Wikipedia)",
+                            url = "https://$langHost.wikipedia.org/wiki/$slug",
+                            snippet = snippet.take(320),
+                            engine = "Wikipedia",
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    private fun searchWikidata(query: String, language: AppLanguage, limit: Int): List<WebSearchHit> {
+        val encoded = URLEncoder.encode(query, StandardCharsets.UTF_8.name())
+        val lang = language.code.lowercase()
+        val url = "https://www.wikidata.org/w/api.php?action=wbsearchentities&search=$encoded&language=$lang&limit=${limit.coerceIn(1, 4)}&format=json"
+        val req = Request.Builder()
+            .url(url)
+            .header("User-Agent", "EnocAndroidAssistant/4.0")
+            .get()
+            .build()
+
+        val body = client.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) return emptyList()
+            resp.body?.string().orEmpty()
+        }
+        if (body.isBlank()) return emptyList()
+
+        val arr = JSONObject(body).optJSONArray("search") ?: return emptyList()
+        return buildList {
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val label = obj.optString("label").trim()
+                val desc = obj.optString("description").trim()
+                val conceptUri = obj.optString("concepturi").trim().ifBlank { obj.optString("url").trim() }
+                val fullUrl = if (conceptUri.startsWith("//")) "https:$conceptUri" else conceptUri
+                if (label.isNotBlank() && fullUrl.startsWith("http")) {
+                    add(
+                        WebSearchHit(
+                            title = "$label (Wikidata)",
+                            url = fullUrl,
+                            snippet = desc.ifBlank { "Entidad estructurada en Wikidata" }.take(280),
+                            engine = "Wikidata",
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    private fun searchDuckDuckGoCascade(query: String, limit: Int): List<WebSearchHit> {
+        if (isCooledDown("ddg")) return emptyList()
+        val liteHits = runCatching { searchDuckDuckGoLite(query, limit) }.getOrDefault(emptyList())
+        if (liteHits.isNotEmpty()) return liteHits
+        val htmlHits = runCatching { searchDuckDuckGoHtml(query, limit) }.getOrDefault(emptyList())
+        if (htmlHits.isEmpty()) {
+            markCooldown("ddg", 90_000L)
+        }
+        return htmlHits
+    }
+
+    private fun searchDuckDuckGoLite(query: String, limit: Int): List<WebSearchHit> {
+        val encoded = URLEncoder.encode(query, StandardCharsets.UTF_8.name())
+        val req = Request.Builder()
+            .url("https://lite.duckduckgo.com/lite/?q=$encoded")
             .header(
                 "User-Agent",
-                "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Mobile Safari/537.36"
+                "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0 Mobile Safari/537.36"
             )
             .header("Accept-Language", "es-ES,es;q=0.9,en;q=0.8")
             .get()
@@ -80,7 +586,48 @@ class FreeWebSearchClient {
             if (!resp.isSuccessful) return emptyList()
             resp.body?.string().orEmpty()
         }
-        if (html.isBlank()) return emptyList()
+        if (html.isBlank() || html.contains("anomaly-modal", ignoreCase = true)) return emptyList()
+
+        val linkRegex = Regex(
+            """<a[^>]*class=['"]result-link['"][^>]*href=['"]([^'"]+)['"][^>]*>(.*?)</a>""",
+            setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
+        )
+        val snippetRegex = Regex(
+            """<td[^>]*class=['"]result-snippet['"][^>]*>(.*?)</td>""",
+            setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
+        )
+        val links = linkRegex.findAll(html).toList()
+        val snippets = snippetRegex.findAll(html).map { cleanHtmlText(it.groupValues[1]) }.toList()
+
+        return buildList {
+            links.take(limit).forEachIndexed { idx, match ->
+                val resolvedUrl = resolveDdgRedirect(unescapeHtml(match.groupValues[1]))
+                val title = cleanHtmlText(match.groupValues[2])
+                val snippet = snippets.getOrNull(idx).orEmpty()
+                if (title.isNotBlank() && resolvedUrl.startsWith("http")) {
+                    add(WebSearchHit(title.take(140), resolvedUrl, snippet.take(320), "DuckDuckGo"))
+                }
+            }
+        }
+    }
+
+    private fun searchDuckDuckGoHtml(query: String, limit: Int): List<WebSearchHit> {
+        val encoded = URLEncoder.encode(query, StandardCharsets.UTF_8.name())
+        val req = Request.Builder()
+            .url("https://html.duckduckgo.com/html/?q=$encoded")
+            .header(
+                "User-Agent",
+                "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0 Mobile Safari/537.36"
+            )
+            .header("Accept-Language", "es-ES,es;q=0.9,en;q=0.8")
+            .get()
+            .build()
+
+        val html = client.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) return emptyList()
+            resp.body?.string().orEmpty()
+        }
+        if (html.isBlank() || html.contains("anomaly-modal", ignoreCase = true)) return emptyList()
 
         val titleLinkRegex = Regex(
             """<a[^>]*class="result__a"[^>]*href="([^"]+)"[^>]*>(.*?)</a>""",
@@ -98,57 +645,128 @@ class FreeWebSearchClient {
 
         return buildList {
             links.take(limit).forEachIndexed { idx, match ->
-                val rawHref = unescapeHtml(match.groupValues[1])
-                val resolvedUrl = resolveDdgRedirect(rawHref)
+                val resolvedUrl = resolveDdgRedirect(unescapeHtml(match.groupValues[1]))
                 val title = cleanHtmlText(match.groupValues[2])
                 val snippet = snippets.getOrNull(idx).orEmpty()
                 if (title.isNotBlank() && resolvedUrl.startsWith("http")) {
-                    add(WebSearchHit(title = title.take(140), url = resolvedUrl, snippet = snippet.take(320)))
+                    add(WebSearchHit(title.take(140), resolvedUrl, snippet.take(320), "DuckDuckGo"))
                 }
             }
         }
     }
 
-    private fun searchWikipedia(query: String, language: AppLanguage, limit: Int): List<WebSearchHit> {
-        val langHost = when (language) {
-            AppLanguage.ES -> "es"
-            AppLanguage.EN -> "en"
-            AppLanguage.PT -> "pt"
-            AppLanguage.FR -> "fr"
-        }
+    private fun searchSearxngCascade(query: String, limit: Int): List<WebSearchHit> {
         val encoded = URLEncoder.encode(query, StandardCharsets.UTF_8.name())
-        val url = "https://$langHost.wikipedia.org/w/api.php?action=query&list=search&srsearch=$encoded&srlimit=${limit.coerceIn(1, 5)}&utf8=1&format=json"
+        val activeInstances = searxngInstances.filterNot { isCooledDown("searx:$it") }.take(3)
+        for (base in activeInstances) {
+            try {
+                val req = Request.Builder()
+                    .url("$base/search?q=$encoded&format=json&safesearch=1")
+                    .header("User-Agent", "EnocAndroidAssistant/4.0")
+                    .header("Accept", "application/json")
+                    .get()
+                    .build()
+
+                val hits = client.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) {
+                        markCooldown("searx:$base", 300_000L)
+                        return@use emptyList()
+                    }
+                    val body = resp.body?.string().orEmpty()
+                    if (!body.trimStart().startsWith("{")) {
+                        markCooldown("searx:$base", 300_000L)
+                        return@use emptyList()
+                    }
+                    val arr = JSONObject(body).optJSONArray("results") ?: return@use emptyList()
+                    buildList {
+                        for (i in 0 until arr.length()) {
+                            if (size >= limit) break
+                            val obj = arr.optJSONObject(i) ?: continue
+                            val title = cleanHtmlText(obj.optString("title"))
+                            val url = obj.optString("url").trim()
+                            val snippet = cleanHtmlText(obj.optString("content"))
+                            if (title.isNotBlank() && url.startsWith("http")) {
+                                add(WebSearchHit(title.take(140), url, snippet.take(320), "SearXNG"))
+                            }
+                        }
+                    }
+                }
+                if (hits.isNotEmpty()) return hits
+            } catch (e: Exception) {
+                markCooldown("searx:$base", 300_000L)
+                Log.w(TAG, "SearXNG $base unavailable: ${e.localizedMessage}")
+            }
+        }
+        return emptyList()
+    }
+
+    private fun searchArxiv(query: String, limit: Int): List<WebSearchHit> {
+        val encoded = URLEncoder.encode(query, StandardCharsets.UTF_8.name())
         val req = Request.Builder()
-            .url(url)
-            .header("User-Agent", "EnocAndroidAssistant/1.0")
+            .url("https://export.arxiv.org/api/query?search_query=all:$encoded&start=0&max_results=${limit.coerceIn(1, 3)}")
+            .header("User-Agent", "EnocAndroidAssistant/4.0")
             .get()
             .build()
 
-        val body = client.newCall(req).execute().use { resp ->
+        val xml = client.newCall(req).execute().use { resp ->
             if (!resp.isSuccessful) return emptyList()
             resp.body?.string().orEmpty()
         }
-        if (body.isBlank()) return emptyList()
+        if (xml.isBlank()) return emptyList()
 
-        val results = JSONObject(body)
-            .optJSONObject("query")
-            ?.optJSONArray("search")
-            ?: return emptyList()
+        val entryRegex = Regex("<entry>(.*?)</entry>", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+        val idRegex = Regex("<id>(.*?)</id>", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+        val titleRegex = Regex("<title>(.*?)</title>", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+        val summaryRegex = Regex("<summary>(.*?)</summary>", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
 
         return buildList {
-            for (i in 0 until results.length()) {
-                val item = results.optJSONObject(i) ?: continue
-                val title = item.optString("title").trim()
-                val snippet = cleanHtmlText(item.optString("snippet"))
-                if (title.isNotBlank()) {
-                    val pageSlug = URLEncoder.encode(title.replace(' ', '_'), StandardCharsets.UTF_8.name())
-                    add(
-                        WebSearchHit(
-                            title = "$title (Wikipedia)",
-                            url = "https://$langHost.wikipedia.org/wiki/$pageSlug",
-                            snippet = snippet.take(320),
+            entryRegex.findAll(xml).take(limit).forEach { match ->
+                val block = match.groupValues[1]
+                val url = idRegex.find(block)?.groupValues?.get(1)?.trim().orEmpty()
+                val title = cleanHtmlText(titleRegex.find(block)?.groupValues?.get(1).orEmpty())
+                val summary = cleanHtmlText(summaryRegex.find(block)?.groupValues?.get(1).orEmpty())
+                if (title.isNotBlank() && url.startsWith("http")) {
+                    add(WebSearchHit("$title (arXiv)", url, summary.take(320), "arXiv"))
+                }
+            }
+        }
+    }
+
+    private fun searchSemanticScholar(query: String, limit: Int): List<WebSearchHit> {
+        if (isCooledDown("s2")) return emptyList()
+        val encoded = URLEncoder.encode(query, StandardCharsets.UTF_8.name())
+        val req = Request.Builder()
+            .url("https://api.semanticscholar.org/graph/v1/paper/search?query=$encoded&limit=${limit.coerceIn(1, 3)}&fields=title,url,abstract,year")
+            .header("User-Agent", "EnocAndroidAssistant/4.0")
+            .get()
+            .build()
+
+        client.newCall(req).execute().use { resp ->
+            if (resp.code == 429) {
+                markCooldown("s2", 180_000L)
+                return emptyList()
+            }
+            if (!resp.isSuccessful) return emptyList()
+            val body = resp.body?.string().orEmpty()
+            val arr = JSONObject(body).optJSONArray("data") ?: return emptyList()
+            return buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val title = obj.optString("title").trim()
+                    val url = obj.optString("url").trim()
+                    val year = obj.optInt("year", 0)
+                    val abstractText = obj.optString("abstract").trim()
+                    if (title.isNotBlank() && url.startsWith("http")) {
+                        val suffix = if (year > 0) " ($year)" else ""
+                        add(
+                            WebSearchHit(
+                                title = "$title$suffix",
+                                url = url,
+                                snippet = abstractText.ifBlank { "Artículo indexado en Semantic Scholar." }.take(320),
+                                engine = "Semantic Scholar",
+                            )
                         )
-                    )
+                    }
                 }
             }
         }

@@ -51,6 +51,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.credentials.CredentialManager
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
@@ -258,8 +259,10 @@ private fun EnocAuthenticatedShell(
                                 label = {
                                     Text(
                                         text = labelFor(tab),
+                                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
                                         maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Clip,
                                     )
                                 },
                                 colors = NavigationBarItemDefaults.colors(

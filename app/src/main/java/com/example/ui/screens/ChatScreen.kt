@@ -45,6 +45,7 @@ import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.MenuBook
 import androidx.compose.material.icons.outlined.PictureAsPdf
 import androidx.compose.material.icons.outlined.PushPin
+import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Terminal
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -135,6 +136,7 @@ fun ChatScreen(
     var inputText by remember { mutableStateOf("") }
     var showHistorySheet by remember { mutableStateOf(false) }
     var showAttachCreateSheet by remember { mutableStateOf(false) }
+    var showArtifactsSheet by remember { mutableStateOf(false) }
     var showCommandPicker by remember { mutableStateOf(false) }
     var pendingSaveArtifact by remember { mutableStateOf<GeneratedArtifact?>(null) }
 
@@ -285,9 +287,9 @@ fun ChatScreen(
                             )
                             Text(
                                 text = if (enabledLibraryCount > 0) {
-                                    "$enabledLibraryCount ${strings.libraryActiveBadge}"
+                                    "$enabledLibraryCount docs activos"
                                 } else {
-                                    "Gemini AI · Cloud"
+                                    "IA Multi-Modelo"
                                 },
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -365,6 +367,32 @@ fun ChatScreen(
                                 selectedLabelColor = MaterialTheme.colorScheme.onSecondaryContainer,
                             ),
                             modifier = Modifier.testTag("effort_${level.name.lowercase()}"),
+                        )
+                    }
+
+                    if (allArtifacts.isNotEmpty()) {
+                        FilterChip(
+                            selected = showArtifactsSheet,
+                            onClick = { showArtifactsSheet = true },
+                            label = {
+                                Text(
+                                    text = "Archivos (${allArtifacts.size})",
+                                    style = MaterialTheme.typography.labelMedium,
+                                )
+                            },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Outlined.FolderZip,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            },
+                            colors = FilterChipDefaults.filterChipColors(
+                                containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                                labelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                iconColor = MaterialTheme.colorScheme.primary,
+                            ),
+                            modifier = Modifier.testTag("artifacts_drawer_chip"),
                         )
                     }
                 }
@@ -467,21 +495,61 @@ fun ChatScreen(
             }
         }
 
-        // Error Banner
+        // Error Banner with 1-tap Retry (preserves attached PDF/ZIP/Images)
         AnimatedVisibility(visible = chatUi.errorMessage != null) {
             Surface(
                 color = MaterialTheme.colorScheme.errorContainer,
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 14.dp, vertical = 4.dp),
-                shape = RoundedCornerShape(12.dp),
+                shape = RoundedCornerShape(14.dp),
             ) {
-                Text(
-                    text = chatUi.errorMessage.orEmpty(),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onErrorContainer,
-                    modifier = Modifier.padding(10.dp),
-                )
+                Column(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(
+                        text = chatUi.errorMessage.orEmpty(),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onErrorContainer,
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (chatUi.canRetryLast && !chatUi.isGenerating) {
+                            TextButton(
+                                onClick = { viewModel.retryLastFailedMessage(currentLanguage) },
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                                modifier = Modifier.testTag("retry_last_message_button"),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Refresh,
+                                    contentDescription = "Reintentar",
+                                    modifier = Modifier.size(16.dp),
+                                    tint = MaterialTheme.colorScheme.onErrorContainer,
+                                )
+                                Spacer(Modifier.width(4.dp))
+                                Text(
+                                    text = "Reintentar",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onErrorContainer,
+                                )
+                            }
+                        }
+                        TextButton(
+                            onClick = { viewModel.dismissError() },
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                        ) {
+                            Text(
+                                text = strings.close,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                            )
+                        }
+                    }
+                }
             }
         }
 
@@ -762,6 +830,50 @@ fun ChatScreen(
                     viewModel.setCreationMode(ChatCreationMode.ZIP)
                 },
             )
+        }
+    }
+
+    if (showArtifactsSheet) {
+        ModalBottomSheet(
+            onDismissRequest = { showArtifactsSheet = false },
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 560.dp)
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text(
+                    text = "Archivos creados por Enoc (${allArtifacts.size})",
+                    style = MaterialTheme.typography.headlineSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+                GoldSilverDivider()
+                LazyColumn(
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    contentPadding = PaddingValues(bottom = 24.dp),
+                ) {
+                    items(allArtifacts, key = { "sheet_art_${it.id}" }) { artifact ->
+                        GeneratedArtifactCard(
+                            artifact = artifact,
+                            onOpen = {
+                                if (!ArtifactGenerator.openArtifact(context, artifact)) {
+                                    viewModel.showMessage("No se encontró visor para ${artifact.fileName}")
+                                }
+                            },
+                            onSave = {
+                                pendingSaveArtifact = artifact
+                                saveArtifactLauncher.launch(artifact.fileName)
+                            },
+                            onShare = {
+                                ArtifactGenerator.shareArtifact(context, artifact)
+                            },
+                        )
+                    }
+                }
+            }
         }
     }
 

@@ -92,6 +92,7 @@ data class ChatUiState(
     val attachments: List<ChatAttachment> = emptyList(),
     val errorMessage: String? = null,
     val statusBanner: String? = null,
+    val canRetryLast: Boolean = false,
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -106,6 +107,10 @@ class EnocViewModel(
 
     private val _chatUiState = MutableStateFlow(ChatUiState())
     val chatUiState: StateFlow<ChatUiState> = _chatUiState.asStateFlow()
+
+    private var lastFailedPrompt: String? = null
+    private var lastFailedAttachments: List<ChatAttachment> = emptyList()
+    private var lastFailedMode: ChatCreationMode = ChatCreationMode.CHAT
 
     private val _artifacts = MutableStateFlow<List<GeneratedArtifact>>(emptyList())
     val artifacts: StateFlow<List<GeneratedArtifact>> = _artifacts.asStateFlow()
@@ -393,6 +398,7 @@ class EnocViewModel(
                 isGeneratingImage = effectiveMode == ChatCreationMode.IMAGE,
                 streamingText = "",
                 errorMessage = null,
+                canRetryLast = false,
                 attachments = emptyList(),
                 creationMode = ChatCreationMode.CHAT,
             )
@@ -627,29 +633,41 @@ class EnocViewModel(
                     }
                 }
 
+                lastFailedPrompt = null
+                lastFailedAttachments = emptyList()
+                lastFailedMode = ChatCreationMode.CHAT
                 _chatUiState.value = _chatUiState.value.copy(
                     isGenerating = false,
                     isGeneratingImage = false,
                     streamingText = "",
+                    canRetryLast = false,
                 )
             } catch (e: TimeoutCancellationException) {
                 Log.e(TAG, "Chat timed out", e)
+                lastFailedPrompt = rawPrompt
+                lastFailedAttachments = attachments
+                lastFailedMode = effectiveMode
                 _chatUiState.value = _chatUiState.value.copy(
                     isGenerating = false,
                     isGeneratingImage = false,
                     streamingText = "",
+                    attachments = attachments,
+                    canRetryLast = true,
                     errorMessage = "La generación tardó demasiado. Verifica tu conexión Wi-Fi o datos móviles e intenta nuevamente.",
                 )
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 Log.e(TAG, "Chat generation failed", e)
+                lastFailedPrompt = rawPrompt
+                lastFailedAttachments = attachments
+                lastFailedMode = effectiveMode
                 val rawErr = e.localizedMessage ?: "Error al conectar con el modelo de IA."
                 val friendlyErr = if (rawErr.contains("quota", ignoreCase = true) || rawErr.contains("429")) {
                     if (effectiveMode == ChatCreationMode.IMAGE) {
                         "La generación de imágenes IA (gemini-nano-banana-2.1) requiere facturación Blaze en tu proyecto Firebase. Detalle: $rawErr"
                     } else {
-                        "Límite temporal alcanzado en el grupo de modelos gratuitos (Hydrogen / 3.8 Flash / 3.5 Flash-Lite). Espera unos segundos o cambia a modo Rápido. Detalle: $rawErr"
+                        "Todos los motores IA de la rotación (Gemini, Groq, OpenRouter, ChatGPT/Copilot, DeepSeek y respaldo abierto) estuvieron ocupados temporalmente. Espera unos segundos y pulsa Reintentar. Detalle: $rawErr"
                     }
                 } else {
                     rawErr
@@ -658,6 +676,8 @@ class EnocViewModel(
                     isGenerating = false,
                     isGeneratingImage = false,
                     streamingText = "",
+                    attachments = attachments,
+                    canRetryLast = true,
                     errorMessage = friendlyErr,
                 )
                 repository.addAuditLog(
@@ -668,6 +688,23 @@ class EnocViewModel(
                 )
             }
         }
+    }
+
+    fun retryLastFailedMessage(language: AppLanguage) {
+        val prompt = lastFailedPrompt ?: return
+        val savedAttachments = lastFailedAttachments
+        val savedMode = lastFailedMode
+        _chatUiState.value = _chatUiState.value.copy(
+            attachments = savedAttachments,
+            creationMode = savedMode,
+            errorMessage = null,
+            canRetryLast = false,
+        )
+        sendChatMessage(prompt, language)
+    }
+
+    fun dismissError() {
+        _chatUiState.value = _chatUiState.value.copy(errorMessage = null, canRetryLast = false)
     }
 
     private fun detectCreationMode(raw: String, currentMode: ChatCreationMode): Pair<ChatCreationMode, String> {

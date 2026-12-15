@@ -54,10 +54,13 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.BuildConfig
 import com.example.core.BiometricAvailability
 import com.example.core.BiometricHelper
 import com.example.core.LocalPreferences
 import com.example.core.NotificationHelper
+import com.example.core.ProviderKeyStatus
+import com.example.core.SecretKeyResolver
 import com.example.i18n.AppLanguage
 import com.example.i18n.LocalAppStrings
 import com.example.ui.components.GoldSilverDivider
@@ -193,6 +196,9 @@ fun StatsSettingsScreen(
                 CapabilityDonutCard(stats = stats)
             }
         }
+
+        // Multi-IA & Multi-Source Web Search Orchestrator Status Dashboard (read-only)
+        OrchestratorStatusCard()
 
         GoldSilverDivider()
 
@@ -450,7 +456,15 @@ fun StatsSettingsScreen(
             }
         }
 
-        Spacer(Modifier.height(12.dp))
+        Text(
+            text = "Enoc v${BuildConfig.VERSION_NAME} · Build ${BuildConfig.VERSION_CODE}",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+            modifier = Modifier
+                .align(Alignment.CenterHorizontally)
+                .padding(top = 4.dp, bottom = 12.dp)
+                .testTag("app_version_label"),
+        )
     }
 }
 
@@ -658,3 +672,108 @@ private fun CapabilityDonutCard(stats: EnocStats) {
         }
     }
 }
+
+@Composable
+private fun OrchestratorStatusCard() {
+    val aiProviders = SecretKeyResolver.allAiProviderStatuses()
+    val searchProviders = SecretKeyResolver.allSearchProviderStatuses()
+    val activeAiCount = aiProviders.count { it.configured }
+    val activeSearchCount = searchProviders.count { it.configured }
+
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("orchestrator_status_card"),
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Orquestador Multi-IA y Web",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                    Text(
+                        text = "$activeAiCount motores IA · $activeSearchCount fuentes web activas",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                MetallicBadge(text = "Coste 0", accentGold = true)
+            }
+
+            Text(
+                text = "Rotación automática de modelos IA",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.secondary,
+            )
+            aiProviders.forEach { item ->
+                ProviderStatusRow(item)
+            }
+
+            GoldSilverDivider()
+
+            Text(
+                text = "Buscador web multi-fuente (3–5 palabras clave)",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.secondary,
+            )
+            searchProviders.forEach { item ->
+                ProviderStatusRow(item)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ProviderStatusRow(item: ProviderKeyStatus) {
+    val statusColor = when {
+        item.configured -> EmeraldVerified
+        else -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
+    }
+    val statusLabel = when {
+        item.keyless -> "Activo · Sin clave"
+        item.configured -> "Activo · API"
+        else -> "Opcional (Secrets)"
+    }
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Row(
+            modifier = Modifier.weight(1f),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Surface(
+                shape = CircleShape,
+                color = statusColor,
+                modifier = Modifier.size(8.dp),
+            ) {}
+            Text(
+                text = item.displayName,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+            )
+        }
+        Spacer(Modifier.width(8.dp))
+        Text(
+            text = statusLabel,
+            style = MaterialTheme.typography.labelSmall,
+            color = statusColor,
+        )
+    }
+}
+
