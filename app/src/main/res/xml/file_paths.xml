@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <files-path
+        name="enoc_artifacts"
+        path="enoc_artifacts/" />
+    <cache-path
+        name="enoc_cache"
+        path="." />
+</paths>

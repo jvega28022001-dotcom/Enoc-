@@ -1,0 +1,196 @@
+{
+  "entities": {
+    "UserSettings": {
+      "title": "UserSettings",
+      "description": "User personalization profile, custom system instructions, and cloud usage counters.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Authenticated user UID." },
+        "aboutMe": { "type": "string", "description": "User background and context for Enoc." },
+        "responseStyle": { "type": "string", "description": "Custom instructions controlling how Enoc responds." },
+        "epistemologicalMode": { "type": "boolean", "description": "Separate facts, inferences, sources, and open questions." },
+        "webSearchDefault": { "type": "boolean", "description": "Whether web search grounding is enabled by default." },
+        "preferredLanguage": { "type": "string", "enum": ["ES", "EN", "PT", "FR"] },
+        "totalWebSearches": { "type": "integer", "description": "Total web-grounded queries executed." },
+        "totalLibraryQueries": { "type": "integer", "description": "Total Biblioteca consultations executed." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on last update." }
+      },
+      "required": ["userId", "aboutMe", "responseStyle", "epistemologicalMode", "webSearchDefault", "preferredLanguage", "totalWebSearches", "totalLibraryQueries", "createdAt", "updatedAt"]
+    },
+    "Conversation": {
+      "title": "Conversation",
+      "description": "Cloud-synced AI chat conversation thread.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "title": { "type": "string" },
+        "preview": { "type": "string" },
+        "pinned": { "type": "boolean" },
+        "messageCount": { "type": "integer" },
+        "effortLevel": { "type": "string", "enum": ["FAST", "BALANCED", "DEEP"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "title", "preview", "pinned", "messageCount", "effortLevel", "createdAt", "updatedAt"]
+    },
+    "ChatMessage": {
+      "title": "ChatMessage",
+      "description": "Single message inside a conversation thread.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "role": { "type": "string", "enum": ["USER", "ASSISTANT"] },
+        "content": { "type": "string" },
+        "usedWebSearch": { "type": "boolean" },
+        "modelUsed": { "type": "string" },
+        "latencyMs": { "type": "integer" },
+        "citedSources": { "type": "array" },
+        "commandUsed": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "role", "content", "usedWebSearch", "modelUsed", "latencyMs", "citedSources", "createdAt"]
+    },
+    "MemoryItem": {
+      "title": "MemoryItem",
+      "description": "Long-term user memory entry remembered across conversations.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "title": { "type": "string" },
+        "content": { "type": "string" },
+        "category": { "type": "string", "enum": ["PREFERENCE", "GOAL", "PROJECT", "STYLE", "FACT"] },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "title", "content", "category", "active", "createdAt", "updatedAt"]
+    },
+    "CustomCommand": {
+      "title": "CustomCommand",
+      "description": "Reusable ChatGPT-style slash command prompt modifier.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "trigger": { "type": "string" },
+        "label": { "type": "string" },
+        "instruction": { "type": "string" },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "trigger", "label", "instruction", "active", "createdAt", "updatedAt"]
+    },
+    "LibraryDocument": {
+      "title": "LibraryDocument",
+      "description": "Independent expandable read-only document in the Biblioteca Viva.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "title": { "type": "string" },
+        "fileName": { "type": "string" },
+        "mimeType": { "type": "string" },
+        "category": { "type": "string", "enum": ["DOCUMENT", "RESEARCH", "NOTES", "REFERENCE", "DATASET"] },
+        "content": { "type": "string" },
+        "wordCount": { "type": "integer" },
+        "readOnly": { "type": "boolean" },
+        "enabledForAi": { "type": "boolean" },
+        "version": { "type": "integer" },
+        "queryCount": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "title", "fileName", "mimeType", "category", "content", "wordCount", "readOnly", "enabledForAi", "version", "queryCount", "createdAt", "updatedAt"]
+    },
+    "PersistentTask": {
+      "title": "PersistentTask",
+      "description": "Muse-inspired persistent background task, reminder, monitor, or goal.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "title": { "type": "string" },
+        "instruction": { "type": "string" },
+        "taskType": { "type": "string", "enum": ["ONE_TIME", "RECURRING", "MONITOR", "GOAL"] },
+        "recurrence": { "type": "string", "enum": ["NONE", "DAILY", "WEEKLY"] },
+        "priority": { "type": "string", "enum": ["HIGH", "MEDIUM", "LOW"] },
+        "status": { "type": "string", "enum": ["PENDING", "RUNNING", "AWAITING_APPROVAL", "COMPLETED", "PAUSED"] },
+        "requiresApproval": { "type": "boolean" },
+        "scheduledAtMillis": { "type": "integer" },
+        "progressPercent": { "type": "integer" },
+        "lastResult": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "title", "instruction", "taskType", "recurrence", "priority", "status", "requiresApproval", "scheduledAtMillis", "progressPercent", "lastResult", "createdAt", "updatedAt"]
+    },
+    "ApiConnector": {
+      "title": "ApiConnector",
+      "description": "Real-time API connector with granular Sentinel permission controls.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "name": { "type": "string" },
+        "endpointUrl": { "type": "string" },
+        "method": { "type": "string", "enum": ["GET", "POST"] },
+        "permissionMode": { "type": "string", "enum": ["READ_ONLY", "APPROVAL_REQUIRED", "DISABLED"] },
+        "lastStatus": { "type": "string" },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "name", "endpointUrl", "method", "permissionMode", "lastStatus", "active", "createdAt", "updatedAt"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Sentinel auditable record of AI actions, web searches, library reads, and approvals.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "actionType": { "type": "string", "enum": ["CHAT", "WEB_SEARCH", "LIBRARY_QUERY", "TASK_RUN", "SENTINEL_APPROVAL", "API_CONNECTOR"] },
+        "summary": { "type": "string" },
+        "status": { "type": "string", "enum": ["ALLOWED", "APPROVED", "DENIED", "COMPLETED", "ERROR"] },
+        "latencyMs": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "actionType", "summary", "status", "latencyMs", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/profile/{profileId}": {
+      "schema": { "$ref": "#/entities/UserSettings" },
+      "description": "User personalization instructions, language preference, and usage counters."
+    },
+    "/users/{userId}/conversations/{convId}": {
+      "schema": { "$ref": "#/entities/Conversation" },
+      "description": "User cloud-synced conversations."
+    },
+    "/users/{userId}/conversations/{convId}/messages/{msgId}": {
+      "schema": { "$ref": "#/entities/ChatMessage" },
+      "description": "Messages belonging to a user conversation."
+    },
+    "/users/{userId}/memories/{memoryId}": {
+      "schema": { "$ref": "#/entities/MemoryItem" },
+      "description": "Long-term user memory entries."
+    },
+    "/users/{userId}/commands/{commandId}": {
+      "schema": { "$ref": "#/entities/CustomCommand" },
+      "description": "Custom slash commands modifying Enoc responses."
+    },
+    "/users/{userId}/libraryDocs/{docId}": {
+      "schema": { "$ref": "#/entities/LibraryDocument" },
+      "description": "Expandable Biblioteca Viva reference documents."
+    },
+    "/users/{userId}/tasks/{taskId}": {
+      "schema": { "$ref": "#/entities/PersistentTask" },
+      "description": "Muse-style persistent background tasks and goals."
+    },
+    "/users/{userId}/connectors/{connectorId}": {
+      "schema": { "$ref": "#/entities/ApiConnector" },
+      "description": "User API connectors with Sentinel permission modes."
+    },
+    "/users/{userId}/auditLogs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Sentinel activity and audit log entries."
+    }
+  }
+}

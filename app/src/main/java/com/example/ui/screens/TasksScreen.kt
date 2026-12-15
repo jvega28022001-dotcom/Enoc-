@@ -1,0 +1,715 @@
+package com.example.ui.screens
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.outlined.Api
+import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.GppGood
+import androidx.compose.material.icons.outlined.PlayArrow
+import androidx.compose.material.icons.outlined.Schedule
+import androidx.compose.material.icons.outlined.Shield
+import androidx.compose.material.icons.outlined.TaskAlt
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SecondaryTabRow
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Tab
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.data.ApiConnector
+import com.example.data.AuditLog
+import com.example.data.ConnectorPermission
+import com.example.data.PersistentTask
+import com.example.data.TaskPriority
+import com.example.data.TaskRecurrence
+import com.example.data.TaskStatus
+import com.example.data.TaskType
+import com.example.data.UiState
+import com.example.i18n.AppLanguage
+import com.example.i18n.LocalAppStrings
+import com.example.ui.components.EnocEmptyState
+import com.example.ui.components.FormattedAiText
+import com.example.ui.components.GoldSilverDivider
+import com.example.ui.components.MetallicBadge
+import com.example.viewmodel.EnocViewModel
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun TasksScreen(
+    viewModel: EnocViewModel,
+    currentLanguage: AppLanguage,
+    notificationsEnabled: Boolean,
+) {
+    val strings = LocalAppStrings.current
+    val context = LocalContext.current
+
+    val tasksUi by viewModel.tasksState.collectAsStateWithLifecycle()
+    val connectorsUi by viewModel.connectorsState.collectAsStateWithLifecycle()
+    val auditUi by viewModel.auditLogsState.collectAsStateWithLifecycle()
+    val runningTaskIds by viewModel.runningTaskIds.collectAsStateWithLifecycle()
+    val testingConnectorIds by viewModel.testingConnectorIds.collectAsStateWithLifecycle()
+
+    val tasks = (tasksUi as? UiState.Success)?.data.orEmpty()
+    val connectors = (connectorsUi as? UiState.Success)?.data.orEmpty()
+    val logs = (auditUi as? UiState.Success)?.data.orEmpty()
+
+    var selectedTab by remember { mutableIntStateOf(0) }
+    var showNewTaskDialog by remember { mutableStateOf(false) }
+    var showNewConnectorDialog by remember { mutableStateOf(false) }
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        Surface(color = MaterialTheme.colorScheme.surface, tonalElevation = 1.dp) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = strings.tasksTitle,
+                            style = MaterialTheme.typography.headlineMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                        Text(
+                            text = "Muse Persistent Engine · Sentinel Governance",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.secondary,
+                        )
+                    }
+                    if (selectedTab == 0) {
+                        Button(
+                            onClick = { showNewTaskDialog = true },
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.testTag("new_task_button"),
+                        ) {
+                            Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(strings.newTask)
+                        }
+                    } else if (selectedTab == 1) {
+                        Button(
+                            onClick = { showNewConnectorDialog = true },
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.testTag("new_connector_button"),
+                        ) {
+                            Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(strings.newConnector)
+                        }
+                    }
+                }
+
+                SecondaryTabRow(selectedTabIndex = selectedTab) {
+                    Tab(
+                        selected = selectedTab == 0,
+                        onClick = { selectedTab = 0 },
+                        text = { Text("${strings.tabTasks} (${tasks.size})", maxLines = 1) },
+                    )
+                    Tab(
+                        selected = selectedTab == 1,
+                        onClick = { selectedTab = 1 },
+                        text = { Text("${strings.tabConnectors} (${connectors.size})", maxLines = 1) },
+                    )
+                    Tab(
+                        selected = selectedTab == 2,
+                        onClick = { selectedTab = 2 },
+                        text = { Text("${strings.tabAudit} (${logs.size})", maxLines = 1) },
+                    )
+                }
+            }
+        }
+        GoldSilverDivider()
+
+        when (selectedTab) {
+            0 -> {
+                if (tasks.isEmpty()) {
+                    EnocEmptyState(
+                        icon = Icons.Outlined.TaskAlt,
+                        title = strings.emptyTasksTitle,
+                        subtitle = strings.emptyTasksSubtitle,
+                    )
+                } else {
+                    LazyColumn(
+                        contentPadding = PaddingValues(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        items(tasks, key = { it.id }) { task ->
+                            PersistentTaskCard(
+                                task = task,
+                                isRunning = task.id in runningTaskIds,
+                                onRunNow = {
+                                    viewModel.runTaskNow(context, task, currentLanguage, notificationsEnabled)
+                                },
+                                onApprove = {
+                                    viewModel.approveSentinelTask(context, task, currentLanguage, notificationsEnabled)
+                                },
+                                onDeny = { viewModel.denySentinelTask(task) },
+                                onDelete = { viewModel.deleteTask(task.id) },
+                            )
+                        }
+                    }
+                }
+            }
+
+            1 -> {
+                if (connectors.isEmpty()) {
+                    EnocEmptyState(
+                        icon = Icons.Outlined.Api,
+                        title = "Conectores API en tiempo real",
+                        subtitle = "Conecta endpoints HTTPS con permisos granulares (Solo lectura / Aprobación Sentinel) y pruebas de disponibilidad en vivo.",
+                    )
+                } else {
+                    LazyColumn(
+                        contentPadding = PaddingValues(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        items(connectors, key = { it.id }) { connector ->
+                            ApiConnectorCard(
+                                connector = connector,
+                                isTesting = connector.id in testingConnectorIds,
+                                onTest = { viewModel.testConnector(connector) },
+                                onDelete = { viewModel.deleteConnector(connector.id) },
+                            )
+                        }
+                    }
+                }
+            }
+
+            else -> {
+                if (logs.isEmpty()) {
+                    EnocEmptyState(
+                        icon = Icons.Outlined.Shield,
+                        title = "Registro Sentinel vacío",
+                        subtitle = "Aquí quedará auditada cada consulta IA, búsqueda web, lectura de Biblioteca, ejecución de tarea y aprobación humana.",
+                    )
+                } else {
+                    LazyColumn(
+                        contentPadding = PaddingValues(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        items(logs, key = { it.id }) { log ->
+                            AuditLogRow(log)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showNewTaskDialog) {
+        CreateTaskDialog(
+            onDismiss = { showNewTaskDialog = false },
+            onCreate = { title, instr, type, rec, prio, reqApproval, delayMins ->
+                viewModel.createPersistentTask(title, instr, type, rec, prio, reqApproval, delayMins)
+                showNewTaskDialog = false
+            },
+        )
+    }
+
+    if (showNewConnectorDialog) {
+        CreateConnectorDialog(
+            onDismiss = { showNewConnectorDialog = false },
+            onCreate = { name, url, method, perm ->
+                viewModel.addConnector(name, url, method, perm)
+                showNewConnectorDialog = false
+            },
+        )
+    }
+}
+
+@Composable
+private fun PersistentTaskCard(
+    task: PersistentTask,
+    isRunning: Boolean,
+    onRunNow: () -> Unit,
+    onApprove: () -> Unit,
+    onDeny: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    val strings = LocalAppStrings.current
+    var expandedResult by remember { mutableStateOf(false) }
+    val awaitingApproval = task.status == TaskStatus.AWAITING_APPROVAL.name
+    val isTerminalDone = task.taskType == TaskType.ONE_TIME.name && task.status == TaskStatus.COMPLETED.name
+
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        border = BorderStroke(
+            0.9.dp,
+            if (awaitingApproval) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
+        ),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = task.title,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Text(
+                        text = task.instruction,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                IconButton(onClick = onDelete) {
+                    Icon(
+                        imageVector = Icons.Outlined.DeleteOutline,
+                        contentDescription = strings.delete,
+                        tint = MaterialTheme.colorScheme.error,
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                MetallicBadge(text = task.status, accentGold = awaitingApproval || task.status == "COMPLETED")
+                MetallicBadge(text = task.taskType, icon = Icons.Outlined.Schedule, accentGold = false)
+                if (task.recurrence != TaskRecurrence.NONE.name) {
+                    MetallicBadge(text = task.recurrence, accentGold = false)
+                }
+                MetallicBadge(text = "P:${task.priority}", accentGold = task.priority == "HIGH")
+            }
+
+            if (task.progressPercent > 0L) {
+                LinearProgressIndicator(
+                    progress = { (task.progressPercent / 100f).coerceIn(0f, 1f) },
+                    modifier = Modifier.fillMaxWidth(),
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            }
+
+            if (awaitingApproval) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.GppGood,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Text(
+                                text = strings.sentinelWaiting,
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            )
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(
+                                onClick = onApprove,
+                                enabled = !isRunning,
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Text(strings.approveAction)
+                            }
+                            OutlinedButton(
+                                onClick = onDeny,
+                                enabled = !isRunning,
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Text(strings.denyAction)
+                            }
+                        }
+                    }
+                }
+            } else if (!isTerminalDone) {
+                Button(
+                    onClick = onRunNow,
+                    enabled = !isRunning,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    if (isRunning) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.onPrimary,
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(strings.thinkingStatus)
+                    } else {
+                        Icon(Icons.Outlined.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(strings.runNow)
+                    }
+                }
+            }
+
+            if (task.lastResult.isNotBlank()) {
+                TextButton(
+                    onClick = { expandedResult = !expandedResult },
+                    contentPadding = PaddingValues(0.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.CheckCircle,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.tertiary,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = if (expandedResult) "Ocultar resultado de Enoc" else "Ver último resultado de Enoc",
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+                AnimatedVisibility(visible = expandedResult) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        FormattedAiText(
+                            text = task.lastResult,
+                            modifier = Modifier.padding(12.dp),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ApiConnectorCard(
+    connector: ApiConnector,
+    isTesting: Boolean,
+    onTest: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    val strings = LocalAppStrings.current
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(connector.name, style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        text = "${connector.method} · ${connector.endpointUrl}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                IconButton(onClick = onDelete) {
+                    Icon(Icons.Outlined.DeleteOutline, contentDescription = strings.delete, tint = MaterialTheme.colorScheme.error)
+                }
+            }
+            Row(
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                MetallicBadge(text = connector.permissionMode, icon = Icons.Outlined.Shield, accentGold = true)
+                Text(
+                    text = connector.lastStatus,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.secondary,
+                )
+            }
+            OutlinedButton(
+                onClick = onTest,
+                enabled = !isTesting,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                if (isTesting) {
+                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                } else {
+                    Text(strings.testConnector)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AuditLogRow(log: AuditLog) {
+    val formatter = remember { SimpleDateFormat("dd/MM HH:mm", Locale.getDefault()) }
+    val dateStr = log.createdAt?.toDate()?.let { formatter.format(it) } ?: formatter.format(Date())
+
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        border = BorderStroke(0.6.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(
+            modifier = Modifier.padding(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    MetallicBadge(text = log.actionType, accentGold = log.actionType == "SENTINEL_APPROVAL")
+                    MetallicBadge(text = log.status, accentGold = false)
+                }
+                Text(
+                    text = log.summary,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+            }
+            Column(horizontalAlignment = Alignment.End) {
+                Text(dateStr, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (log.latencyMs > 0L) {
+                    Text("${log.latencyMs}ms", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CreateTaskDialog(
+    onDismiss: () -> Unit,
+    onCreate: (String, String, TaskType, TaskRecurrence, TaskPriority, Boolean, Long) -> Unit,
+) {
+    val strings = LocalAppStrings.current
+    var title by remember { mutableStateOf("") }
+    var instruction by remember { mutableStateOf("") }
+    var taskType by remember { mutableStateOf(TaskType.RECURRING) }
+    var recurrence by remember { mutableStateOf(TaskRecurrence.DAILY) }
+    var priority by remember { mutableStateOf(TaskPriority.MEDIUM) }
+    var requiresApproval by remember { mutableStateOf(true) }
+    var delayMinutesText by remember { mutableStateOf("15") }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(strings.newTask, color = MaterialTheme.colorScheme.primary) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(
+                    value = title,
+                    onValueChange = { title = it },
+                    label = { Text("Título de la tarea") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = instruction,
+                    onValueChange = { instruction = it },
+                    label = { Text("Instrucción para Enoc") },
+                    minLines = 3,
+                    maxLines = 5,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    TaskType.entries.forEach { t ->
+                        FilterChip(
+                            selected = taskType == t,
+                            onClick = { taskType = t },
+                            label = { Text(t.name) },
+                        )
+                    }
+                }
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    TaskRecurrence.entries.forEach { r ->
+                        FilterChip(
+                            selected = recurrence == r,
+                            onClick = { recurrence = r },
+                            label = { Text(r.name) },
+                        )
+                    }
+                }
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    TaskPriority.entries.forEach { p ->
+                        FilterChip(
+                            selected = priority == p,
+                            onClick = { priority = p },
+                            label = { Text(p.name) },
+                        )
+                    }
+                }
+                OutlinedTextField(
+                    value = delayMinutesText,
+                    onValueChange = { delayMinutesText = it.filter { ch -> ch.isDigit() }.take(4) },
+                    label = { Text("Notificación en (minutos)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("Requerir aprobación Sentinel", style = MaterialTheme.typography.bodySmall)
+                    Switch(checked = requiresApproval, onCheckedChange = { requiresApproval = it })
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    val mins = delayMinutesText.toLongOrNull() ?: 15L
+                    onCreate(title.trim(), instruction.trim(), taskType, recurrence, priority, requiresApproval, mins)
+                },
+                enabled = title.isNotBlank() && instruction.isNotBlank(),
+            ) {
+                Text(strings.save)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text(strings.cancel) }
+        },
+    )
+}
+
+@Composable
+private fun CreateConnectorDialog(
+    onDismiss: () -> Unit,
+    onCreate: (String, String, String, ConnectorPermission) -> Unit,
+) {
+    val strings = LocalAppStrings.current
+    var name by remember { mutableStateOf("") }
+    var endpoint by remember { mutableStateOf("https://") }
+    var method by remember { mutableStateOf("GET") }
+    var permission by remember { mutableStateOf(ConnectorPermission.READ_ONLY) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(strings.newConnector, color = MaterialTheme.colorScheme.primary) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text("Nombre del servicio") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = endpoint,
+                    onValueChange = { endpoint = it },
+                    label = { Text("URL HTTPS del endpoint") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf("GET", "POST").forEach { m ->
+                        FilterChip(
+                            selected = method == m,
+                            onClick = { method = m },
+                            label = { Text(m) },
+                        )
+                    }
+                }
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    ConnectorPermission.entries.forEach { p ->
+                        FilterChip(
+                            selected = permission == p,
+                            onClick = { permission = p },
+                            label = { Text(p.name) },
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onCreate(name.trim(), endpoint.trim(), method, permission) },
+                enabled = name.isNotBlank() && endpoint.trim().startsWith("https://"),
+            ) {
+                Text(strings.save)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text(strings.cancel) }
+        },
+    )
+}

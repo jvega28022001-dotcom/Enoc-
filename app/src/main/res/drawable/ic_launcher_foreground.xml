@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Antique Silver outer octagonal seal frame -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#B8BEC8"
+        android:strokeWidth="2.4"
+        android:pathData="M42,24 L66,24 L84,42 L84,66 L66,84 L42,84 L24,66 L24,42 Z" />
+    <!-- Subtle inner antique gold hairline accent -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#8A6E36"
+        android:strokeWidth="1.2"
+        android:pathData="M44,28 L64,28 L80,44 L80,64 L64,80 L44,80 L28,64 L28,44 Z" />
+    <!-- Bold Antique Gold classical Enoc Monogram 'E' -->
+    <path
+        android:fillColor="#D4AF63"
+        android:pathData="M39,37 L69,37 L69,43.5 L46.5,43.5 L46.5,51 L63.5,51 L63.5,57 L46.5,57 L46.5,64.5 L69,64.5 L69,71 L39,71 Z" />
+    <!-- Antique Silver 4-point celestial star spark -->
+    <path
+        android:fillColor="#E2E6EE"
+        android:pathData="M71,32 L72.6,36.4 L77,38 L72.6,39.6 L71,44 L69.4,39.6 L65,38 L69.4,36.4 Z" />
+</vector>

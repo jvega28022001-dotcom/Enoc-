@@ -1,0 +1,6 @@
+{
+  "name": "Enoc",
+  "description": "Asistente personal de IA con memoria a largo plazo, Biblioteca documental, tareas persistentes, búsqueda web y sincronización en la nube.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

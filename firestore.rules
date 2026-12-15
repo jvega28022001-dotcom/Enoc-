@@ -1,0 +1,324 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net: default-deny catch-all
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Core primitives
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidTimestamp(ts) {
+      return ts is timestamp && ts <= request.time;
+    }
+
+    // Entity validation helpers
+    function isValidUserSettings(data, userId) {
+      return data.userId == userId &&
+             data.aboutMe is string && data.aboutMe.size() <= 4000 &&
+             data.responseStyle is string && data.responseStyle.size() <= 4000 &&
+             data.epistemologicalMode is bool &&
+             data.webSearchDefault is bool &&
+             data.preferredLanguage in ['ES', 'EN', 'PT', 'FR'] &&
+             data.totalWebSearches is int && data.totalWebSearches >= 0 &&
+             data.totalLibraryQueries is int && data.totalLibraryQueries >= 0 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidConversation(data, userId) {
+      return data.userId == userId &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 160 &&
+             data.preview is string && data.preview.size() <= 300 &&
+             data.pinned is bool &&
+             data.messageCount is int && data.messageCount >= 0 &&
+             data.effortLevel in ['FAST', 'BALANCED', 'DEEP'] &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidChatMessage(data, userId) {
+      return data.userId == userId &&
+             data.role in ['USER', 'ASSISTANT'] &&
+             data.content is string && data.content.size() >= 1 && data.content.size() <= 40000 &&
+             data.usedWebSearch is bool &&
+             data.modelUsed is string && data.modelUsed.size() <= 64 &&
+             data.latencyMs is int && data.latencyMs >= 0 &&
+             data.citedSources is list && data.citedSources.size() <= 20 &&
+             (data.citedSources.size() == 0 || data.citedSources[0] is string) &&
+             (!('commandUsed' in data) || (data.commandUsed is string && data.commandUsed.size() <= 64)) &&
+             isValidTimestamp(data.createdAt);
+    }
+
+    function isValidMemoryItem(data, userId) {
+      return data.userId == userId &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
+             data.content is string && data.content.size() >= 1 && data.content.size() <= 2000 &&
+             data.category in ['PREFERENCE', 'GOAL', 'PROJECT', 'STYLE', 'FACT'] &&
+             data.active is bool &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidCustomCommand(data, userId) {
+      return data.userId == userId &&
+             data.trigger is string && data.trigger.size() >= 2 && data.trigger.size() <= 40 &&
+             data.label is string && data.label.size() >= 1 && data.label.size() <= 80 &&
+             data.instruction is string && data.instruction.size() >= 1 && data.instruction.size() <= 3000 &&
+             data.active is bool &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidLibraryDocument(data, userId) {
+      return data.userId == userId &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 160 &&
+             data.fileName is string && data.fileName.size() >= 1 && data.fileName.size() <= 200 &&
+             data.mimeType is string && data.mimeType.size() >= 1 && data.mimeType.size() <= 100 &&
+             data.category in ['DOCUMENT', 'RESEARCH', 'NOTES', 'REFERENCE', 'DATASET'] &&
+             data.content is string && data.content.size() >= 1 && data.content.size() <= 120000 &&
+             data.wordCount is int && data.wordCount >= 0 &&
+             data.readOnly is bool &&
+             data.enabledForAi is bool &&
+             data.version is int && data.version >= 1 &&
+             data.queryCount is int && data.queryCount >= 0 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidPersistentTask(data, userId) {
+      return data.userId == userId &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 160 &&
+             data.instruction is string && data.instruction.size() >= 1 && data.instruction.size() <= 3000 &&
+             data.taskType in ['ONE_TIME', 'RECURRING', 'MONITOR', 'GOAL'] &&
+             data.recurrence in ['NONE', 'DAILY', 'WEEKLY'] &&
+             data.priority in ['HIGH', 'MEDIUM', 'LOW'] &&
+             data.status in ['PENDING', 'RUNNING', 'AWAITING_APPROVAL', 'COMPLETED', 'PAUSED'] &&
+             data.requiresApproval is bool &&
+             data.scheduledAtMillis is int && data.scheduledAtMillis >= 0 &&
+             data.progressPercent is int && data.progressPercent >= 0 && data.progressPercent <= 100 &&
+             data.lastResult is string && data.lastResult.size() <= 15000 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidApiConnector(data, userId) {
+      return data.userId == userId &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+             data.endpointUrl is string && data.endpointUrl.size() >= 1 && data.endpointUrl.size() <= 500 &&
+             data.method in ['GET', 'POST'] &&
+             data.permissionMode in ['READ_ONLY', 'APPROVAL_REQUIRED', 'DISABLED'] &&
+             data.lastStatus is string && data.lastStatus.size() <= 200 &&
+             data.active is bool &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidAuditLog(data, userId) {
+      return data.userId == userId &&
+             data.actionType in ['CHAT', 'WEB_SEARCH', 'LIBRARY_QUERY', 'TASK_RUN', 'SENTINEL_APPROVAL', 'API_CONNECTOR'] &&
+             data.summary is string && data.summary.size() >= 1 && data.summary.size() <= 400 &&
+             data.status in ['ALLOWED', 'APPROVED', 'DENIED', 'COMPLETED', 'ERROR'] &&
+             data.latencyMs is int && data.latencyMs >= 0 &&
+             isValidTimestamp(data.createdAt);
+    }
+
+    // 1. User Profile / Personalization Settings
+    match /users/{userId}/profile/{profileId} {
+      allow get: if isOwner(userId) && isValidId(profileId);
+      allow list: if isOwner(userId);
+      allow create: if isOwner(userId) &&
+                       isValidId(profileId) &&
+                       incoming().keys().hasAll(['userId', 'aboutMe', 'responseStyle', 'epistemologicalMode', 'webSearchDefault', 'preferredLanguage', 'totalWebSearches', 'totalLibraryQueries', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'aboutMe', 'responseStyle', 'epistemologicalMode', 'webSearchDefault', 'preferredLanguage', 'totalWebSearches', 'totalLibraryQueries', 'createdAt', 'updatedAt']) &&
+                       isValidUserSettings(incoming(), userId);
+      allow update: if isOwner(userId) &&
+                       isValidId(profileId) &&
+                       isValidUserSettings(incoming(), userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       (
+                         incoming().diff(existing()).affectedKeys().hasOnly(['aboutMe', 'responseStyle', 'epistemologicalMode', 'webSearchDefault', 'preferredLanguage', 'updatedAt']) ||
+                         incoming().diff(existing()).affectedKeys().hasOnly(['totalWebSearches', 'totalLibraryQueries', 'updatedAt'])
+                       );
+      allow delete: if isOwner(userId) && isValidId(profileId);
+    }
+
+    // 2. Cloud Conversations & Messages
+    match /users/{userId}/conversations/{convId} {
+      allow get: if isOwner(userId) && isValidId(convId);
+      allow list: if isOwner(userId);
+      allow create: if isOwner(userId) &&
+                       isValidId(convId) &&
+                       incoming().keys().hasAll(['userId', 'title', 'preview', 'pinned', 'messageCount', 'effortLevel', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'title', 'preview', 'pinned', 'messageCount', 'effortLevel', 'createdAt', 'updatedAt']) &&
+                       isValidConversation(incoming(), userId);
+      allow update: if isOwner(userId) &&
+                       isValidId(convId) &&
+                       isValidConversation(incoming(), userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       (
+                         incoming().diff(existing()).affectedKeys().hasOnly(['title', 'pinned', 'effortLevel', 'updatedAt']) ||
+                         incoming().diff(existing()).affectedKeys().hasOnly(['title', 'preview', 'messageCount', 'effortLevel', 'updatedAt'])
+                       );
+      allow delete: if isOwner(userId) && isValidId(convId);
+
+      match /messages/{msgId} {
+        allow get: if isOwner(userId) && isValidId(convId) && isValidId(msgId);
+        allow list: if isOwner(userId) && isValidId(convId);
+        allow create: if isOwner(userId) &&
+                         isValidId(convId) &&
+                         isValidId(msgId) &&
+                         incoming().keys().hasAll(['userId', 'role', 'content', 'usedWebSearch', 'modelUsed', 'latencyMs', 'citedSources', 'createdAt']) &&
+                         incoming().keys().hasOnly(['userId', 'role', 'content', 'usedWebSearch', 'modelUsed', 'latencyMs', 'citedSources', 'commandUsed', 'createdAt']) &&
+                         isValidChatMessage(incoming(), userId);
+        allow update: if false;
+        allow delete: if isOwner(userId) && isValidId(convId) && isValidId(msgId);
+      }
+    }
+
+    // 3. Long-Term Memory
+    match /users/{userId}/memories/{memoryId} {
+      allow get: if isOwner(userId) && isValidId(memoryId);
+      allow list: if isOwner(userId);
+      allow create: if isOwner(userId) &&
+                       isValidId(memoryId) &&
+                       incoming().keys().hasAll(['userId', 'title', 'content', 'category', 'active', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'title', 'content', 'category', 'active', 'createdAt', 'updatedAt']) &&
+                       isValidMemoryItem(incoming(), userId);
+      allow update: if isOwner(userId) &&
+                       isValidId(memoryId) &&
+                       isValidMemoryItem(incoming(), userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       (
+                         incoming().diff(existing()).affectedKeys().hasOnly(['active', 'updatedAt']) ||
+                         incoming().diff(existing()).affectedKeys().hasOnly(['title', 'content', 'category', 'active', 'updatedAt'])
+                       );
+      allow delete: if isOwner(userId) && isValidId(memoryId);
+    }
+
+    // 4. Custom Slash Commands
+    match /users/{userId}/commands/{commandId} {
+      allow get: if isOwner(userId) && isValidId(commandId);
+      allow list: if isOwner(userId);
+      allow create: if isOwner(userId) &&
+                       isValidId(commandId) &&
+                       incoming().keys().hasAll(['userId', 'trigger', 'label', 'instruction', 'active', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'trigger', 'label', 'instruction', 'active', 'createdAt', 'updatedAt']) &&
+                       isValidCustomCommand(incoming(), userId);
+      allow update: if isOwner(userId) &&
+                       isValidId(commandId) &&
+                       isValidCustomCommand(incoming(), userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       (
+                         incoming().diff(existing()).affectedKeys().hasOnly(['active', 'updatedAt']) ||
+                         incoming().diff(existing()).affectedKeys().hasOnly(['trigger', 'label', 'instruction', 'active', 'updatedAt'])
+                       );
+      allow delete: if isOwner(userId) && isValidId(commandId);
+    }
+
+    // 5. Independent Expandable Biblioteca Viva (Read-only source content protected)
+    match /users/{userId}/libraryDocs/{docId} {
+      allow get: if isOwner(userId) && isValidId(docId);
+      allow list: if isOwner(userId);
+      allow create: if isOwner(userId) &&
+                       isValidId(docId) &&
+                       incoming().keys().hasAll(['userId', 'title', 'fileName', 'mimeType', 'category', 'content', 'wordCount', 'readOnly', 'enabledForAi', 'version', 'queryCount', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'title', 'fileName', 'mimeType', 'category', 'content', 'wordCount', 'readOnly', 'enabledForAi', 'version', 'queryCount', 'createdAt', 'updatedAt']) &&
+                       isValidLibraryDocument(incoming(), userId);
+      allow update: if isOwner(userId) &&
+                       isValidId(docId) &&
+                       isValidLibraryDocument(incoming(), userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       (
+                         // Toggle AI consultation or increment citation counter without mutating source content
+                         incoming().diff(existing()).affectedKeys().hasOnly(['enabledForAi', 'updatedAt']) ||
+                         incoming().diff(existing()).affectedKeys().hasOnly(['queryCount', 'updatedAt']) ||
+                         // Explicitly approved metadata/version update when document is not locked readOnly
+                         (!existing().readOnly && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'category', 'content', 'wordCount', 'version', 'readOnly', 'enabledForAi', 'updatedAt']))
+                       );
+      allow delete: if isOwner(userId) && isValidId(docId);
+    }
+
+    // 6. Muse-style Persistent Tasks & Goals (Terminal lock on completed ONE_TIME tasks)
+    match /users/{userId}/tasks/{taskId} {
+      allow get: if isOwner(userId) && isValidId(taskId);
+      allow list: if isOwner(userId);
+      allow create: if isOwner(userId) &&
+                       isValidId(taskId) &&
+                       incoming().keys().hasAll(['userId', 'title', 'instruction', 'taskType', 'recurrence', 'priority', 'status', 'requiresApproval', 'scheduledAtMillis', 'progressPercent', 'lastResult', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'title', 'instruction', 'taskType', 'recurrence', 'priority', 'status', 'requiresApproval', 'scheduledAtMillis', 'progressPercent', 'lastResult', 'createdAt', 'updatedAt']) &&
+                       isValidPersistentTask(incoming(), userId);
+      allow update: if isOwner(userId) &&
+                       isValidId(taskId) &&
+                       isValidPersistentTask(incoming(), userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       !(existing().taskType == 'ONE_TIME' && existing().status == 'COMPLETED') &&
+                       (
+                         incoming().diff(existing()).affectedKeys().hasOnly(['status', 'progressPercent', 'lastResult', 'updatedAt']) ||
+                         incoming().diff(existing()).affectedKeys().hasOnly(['title', 'instruction', 'taskType', 'recurrence', 'priority', 'status', 'requiresApproval', 'scheduledAtMillis', 'progressPercent', 'updatedAt'])
+                       );
+      allow delete: if isOwner(userId) && isValidId(taskId);
+    }
+
+    // 7. Real-Time API Connectors
+    match /users/{userId}/connectors/{connectorId} {
+      allow get: if isOwner(userId) && isValidId(connectorId);
+      allow list: if isOwner(userId);
+      allow create: if isOwner(userId) &&
+                       isValidId(connectorId) &&
+                       incoming().keys().hasAll(['userId', 'name', 'endpointUrl', 'method', 'permissionMode', 'lastStatus', 'active', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'name', 'endpointUrl', 'method', 'permissionMode', 'lastStatus', 'active', 'createdAt', 'updatedAt']) &&
+                       isValidApiConnector(incoming(), userId);
+      allow update: if isOwner(userId) &&
+                       isValidId(connectorId) &&
+                       isValidApiConnector(incoming(), userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       (
+                         incoming().diff(existing()).affectedKeys().hasOnly(['permissionMode', 'active', 'updatedAt']) ||
+                         incoming().diff(existing()).affectedKeys().hasOnly(['lastStatus', 'updatedAt']) ||
+                         incoming().diff(existing()).affectedKeys().hasOnly(['name', 'endpointUrl', 'method', 'permissionMode', 'active', 'updatedAt'])
+                       );
+      allow delete: if isOwner(userId) && isValidId(connectorId);
+    }
+
+    // 8. Sentinel Audit Logs (Append-only)
+    match /users/{userId}/auditLogs/{logId} {
+      allow get: if isOwner(userId) && isValidId(logId);
+      allow list: if isOwner(userId);
+      allow create: if isOwner(userId) &&
+                       isValidId(logId) &&
+                       incoming().keys().hasAll(['userId', 'actionType', 'summary', 'status', 'latencyMs', 'createdAt']) &&
+                       incoming().keys().hasOnly(['userId', 'actionType', 'summary', 'status', 'latencyMs', 'createdAt']) &&
+                       isValidAuditLog(incoming(), userId);
+      allow update: if false;
+      allow delete: if isOwner(userId) && isValidId(logId);
+    }
+  }
+}
