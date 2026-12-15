@@ -12,6 +12,7 @@ import java.io.ByteArrayOutputStream
 import java.io.InputStream
 import java.nio.charset.StandardCharsets
 import java.util.Locale
+import java.util.zip.Inflater
 import java.util.zip.ZipInputStream
 
 data class ExtractedDocument(
@@ -96,11 +97,7 @@ object DocumentExtractor {
                         val pdfBytes = readBoundedBytes(resolver.openInputStream(uri), MAX_INLINE_PDF_BYTES)
                         val actualSize = if (sizeBytes > 0L) sizeBytes else (pdfBytes?.size?.toLong() ?: 0L)
                         val pageCount = countPdfPages(context, uri)
-                        val fallbackText = if (pdfBytes == null) {
-                            extractPdfSummaryAndText(context, uri, fileName)
-                        } else {
-                            "[PDF adjunto nativamente: $fileName · ${if (pageCount > 0) "$pageCount páginas" else formatBytes(actualSize)}]"
-                        }
+                        val localExtracted = extractPdfSummaryAndText(context, uri, fileName)
                         Result.success(
                             ChatAttachment(
                                 fileName = fileName.take(180),
@@ -108,7 +105,7 @@ object DocumentExtractor {
                                 kind = AttachmentKind.PDF,
                                 sizeBytes = actualSize,
                                 inlineBytes = pdfBytes,
-                                extractedText = fallbackText,
+                                extractedText = localExtracted.take(MAX_TEXT_CHARS),
                                 summaryBadge = if (pageCount > 0) "$pageCount págs" else "PDF",
                             )
                         )
@@ -380,27 +377,43 @@ object DocumentExtractor {
 
         val rawText = try {
             context.contentResolver.openInputStream(uri)?.use { stream ->
-                val buffer = ByteArrayOutputStream()
-                val chunk = ByteArray(8192)
-                var total = 0
-                val limit = 2_000_000
-                while (total < limit) {
-                    val read = stream.read(chunk)
-                    if (read <= 0) break
-                    buffer.write(chunk, 0, read)
-                    total += read
-                }
-                val decoded = String(buffer.toByteArray(), StandardCharsets.ISO_8859_1)
-                val regex = Regex("\\(([\\p{Print}\\s]{4,300})\\)")
-                regex.findAll(decoded)
-                    .map { it.groupValues[1].replace("\\(", "(").replace("\\)", ")").trim() }
-                    .filter { segment ->
-                        segment.any { it.isLetter() } &&
-                            !segment.startsWith("PDF") &&
-                            !segment.contains("Adobe", ignoreCase = true)
+                val pdfBytes = readBoundedBytes(stream, 4_000_000) ?: ByteArray(0)
+                val extractedChunks = mutableListOf<String>()
+
+                // 1. Decompress FlateDecode (zlib) streams inside PDF
+                val rawLatin = String(pdfBytes, StandardCharsets.ISO_8859_1)
+                var searchIndex = 0
+                var streamCount = 0
+                while (streamCount < 80) {
+                    val startMarker = rawLatin.indexOf("stream", searchIndex)
+                    if (startMarker < 0) break
+                    var dataStart = startMarker + 6
+                    if (dataStart < pdfBytes.size && pdfBytes[dataStart] == '\r'.code.toByte()) dataStart++
+                    if (dataStart < pdfBytes.size && pdfBytes[dataStart] == '\n'.code.toByte()) dataStart++
+                    val endMarker = rawLatin.indexOf("endstream", dataStart)
+                    if (endMarker <= dataStart) break
+                    searchIndex = endMarker + 9
+                    streamCount++
+
+                    val sliceLen = (endMarker - dataStart).coerceAtMost(512_000)
+                    val inflated = tryInflate(pdfBytes, dataStart, sliceLen)
+                    val contentStr = if (inflated != null) {
+                        String(inflated, StandardCharsets.ISO_8859_1)
+                    } else {
+                        String(pdfBytes, dataStart, sliceLen, StandardCharsets.ISO_8859_1)
                     }
-                    .take(600)
-                    .joinToString("\n")
+                    extractPdfTextOperators(contentStr, extractedChunks)
+                    if (extractedChunks.size >= 1500) break
+                }
+
+                // 2. Also scan top-level uncompressed parentheses strings if needed
+                if (extractedChunks.isEmpty()) {
+                    extractPdfTextOperators(rawLatin, extractedChunks)
+                }
+
+                extractedChunks.joinToString(" ")
+                    .replace(Regex("\\s{2,}"), " ")
+                    .trim()
             } ?: ""
         } catch (_: Exception) {
             ""
@@ -410,11 +423,55 @@ object DocumentExtractor {
         if (pageCount > 0) sb.append(" · ").append(pageCount).append(" páginas")
         sb.append("]\n")
         if (rawText.isNotBlank()) {
-            sb.append(rawText)
+            sb.append(rawText.take(60_000))
         } else {
             sb.append("Documento PDF indexado ($pageCount páginas). También puedes adjuntarlo directamente en el Chat para lectura multimodal completa con Gemini.")
         }
         return sb.toString()
+    }
+
+    private fun tryInflate(source: ByteArray, offset: Int, length: Int): ByteArray? {
+        if (length < 4) return null
+        val inflater = Inflater()
+        return try {
+            inflater.setInput(source, offset, length)
+            val out = ByteArrayOutputStream()
+            val buf = ByteArray(4096)
+            var total = 0
+            while (!inflater.finished() && total < 512_000) {
+                val count = inflater.inflate(buf)
+                if (count <= 0) break
+                out.write(buf, 0, count)
+                total += count
+            }
+            if (total > 0) out.toByteArray() else null
+        } catch (_: Exception) {
+            null
+        } finally {
+            inflater.end()
+        }
+    }
+
+    private fun extractPdfTextOperators(streamText: String, target: MutableList<String>) {
+        val regex = Regex("\\(([^()\\\\]*(?:\\\\.[^()\\\\]*)*)\\)")
+        regex.findAll(streamText).forEach { m ->
+            val raw = m.groupValues[1]
+                .replace("\\(", "(")
+                .replace("\\)", ")")
+                .replace("\\n", "\n")
+                .replace("\\r", " ")
+                .replace("\\t", " ")
+                .replace("\\\\", "\\")
+                .trim()
+            if (raw.length >= 2 &&
+                raw.any { it.isLetterOrDigit() } &&
+                !raw.startsWith("PDF") &&
+                !raw.contains("Adobe", ignoreCase = true) &&
+                isMostlyReadable(raw)
+            ) {
+                target.add(raw)
+            }
+        }
     }
 
     suspend fun loadScaledBitmap(context: Context, uri: Uri, maxDim: Int = 1280): Bitmap? =

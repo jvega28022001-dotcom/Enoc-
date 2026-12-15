@@ -16,7 +16,6 @@ import com.google.firebase.ai.type.ResponseModality
 import com.google.firebase.ai.type.Schema
 import com.google.firebase.ai.type.ServerException
 import com.google.firebase.ai.type.ThinkingLevel
-import com.google.firebase.ai.type.Tool
 import com.google.firebase.ai.type.content
 import com.google.firebase.ai.type.generationConfig
 import com.google.firebase.ai.type.thinkingConfig
@@ -26,13 +25,20 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 private const val TAG = "EnocAiService"
-private const val PRIMARY_MODEL = "gemini-4-hydrogen"
-private const val FALLBACK_MODEL = "gemini-3.5-flash-lite"
+
+// Official billing-free Gemini models on Firebase AI Logic (each with its own independent free-tier pool)
+private const val MODEL_FLASH_LITE = "gemini-3.5-flash-lite" // Highest free-tier throughput; supports MINIMAL/LOW
+private const val MODEL_HYDROGEN = "gemini-4-hydrogen"       // Flagship efficiency; requires LOW/MEDIUM (never MINIMAL)
+private const val MODEL_FLASH_38 = "gemini-3.8-flash"        // Independent free-tier general model; requires LOW/MEDIUM
 private const val IMAGE_MODEL = "gemini-nano-banana-2.1"
-private const val PRIMARY_TIMEOUT_MS = 25_000L
-private const val FALLBACK_TIMEOUT_MS = 35_000L
+
+private const val ATTEMPT_TIMEOUT_FAST_MS = 22_000L
+private const val ATTEMPT_TIMEOUT_STANDARD_MS = 26_000L
 private const val IMAGE_TIMEOUT_MS = 60_000L
 
 private val TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:429|503|504)\\b")
@@ -47,6 +53,14 @@ private val TRANSIENT_SERVER_ERROR_PHRASES = listOf(
     "rate limit",
     "too many requests",
     "deadline exceeded",
+    "billing",
+    "exceeded your current quota",
+)
+
+private data class ModelCandidate(
+    val modelName: String,
+    val thinkingLevel: ThinkingLevel,
+    val timeoutMs: Long,
 )
 
 data class AiReplyResult(
@@ -72,7 +86,9 @@ data class ZipBundleSpec(
     val latencyMs: Long,
 )
 
-class EnocAiService {
+class EnocAiService(
+    private val webSearchClient: FreeWebSearchClient = FreeWebSearchClient(),
+) {
 
     private val imageModel by lazy {
         Firebase.ai.generativeModel(
@@ -83,13 +99,15 @@ class EnocAiService {
         )
     }
 
-    private fun buildModel(
+    /**
+     * Builds a pure free-tier Gemini model (NO paid/quota-restricted Tool.googleSearch() attached,
+     * because live web search is performed at zero cost via FreeWebSearchClient and injected cleanly).
+     */
+    private fun buildFreeTierModel(
         modelName: String,
         thinkingLevel: ThinkingLevel,
         systemInstructionText: String,
-        enableWebSearch: Boolean,
     ): GenerativeModel {
-        val tools = if (enableWebSearch) listOf(Tool.googleSearch()) else null
         return Firebase.ai.generativeModel(
             modelName = modelName,
             generationConfig = generationConfig {
@@ -98,11 +116,33 @@ class EnocAiService {
                 }
             },
             systemInstruction = content { text(systemInstructionText) },
-            tools = tools,
         )
     }
 
-    private fun isTransientAiFailure(e: Exception): Boolean {
+    /**
+     * Returns an ordered cascade of 3 independent billing-free Gemini models tailored to EffortLevel.
+     * Starting with flash-lite in FAST mode and cascading across hydrogen -> 3.8-flash -> flash-lite
+     * maximizes free-tier availability without hitting single-model RPM/TPM/RPD ceilings.
+     */
+    private fun candidateCascadeFor(effortLevel: EffortLevel): List<ModelCandidate> = when (effortLevel) {
+        EffortLevel.FAST -> listOf(
+            ModelCandidate(MODEL_FLASH_LITE, ThinkingLevel.MINIMAL, ATTEMPT_TIMEOUT_FAST_MS),
+            ModelCandidate(MODEL_FLASH_38, ThinkingLevel.LOW, ATTEMPT_TIMEOUT_STANDARD_MS),
+            ModelCandidate(MODEL_HYDROGEN, ThinkingLevel.LOW, ATTEMPT_TIMEOUT_STANDARD_MS),
+        )
+        EffortLevel.BALANCED -> listOf(
+            ModelCandidate(MODEL_HYDROGEN, ThinkingLevel.LOW, ATTEMPT_TIMEOUT_STANDARD_MS),
+            ModelCandidate(MODEL_FLASH_LITE, ThinkingLevel.MINIMAL, ATTEMPT_TIMEOUT_FAST_MS),
+            ModelCandidate(MODEL_FLASH_38, ThinkingLevel.LOW, ATTEMPT_TIMEOUT_STANDARD_MS),
+        )
+        EffortLevel.DEEP -> listOf(
+            ModelCandidate(MODEL_HYDROGEN, ThinkingLevel.MEDIUM, ATTEMPT_TIMEOUT_STANDARD_MS),
+            ModelCandidate(MODEL_FLASH_38, ThinkingLevel.MEDIUM, ATTEMPT_TIMEOUT_STANDARD_MS),
+            ModelCandidate(MODEL_FLASH_LITE, ThinkingLevel.LOW, ATTEMPT_TIMEOUT_STANDARD_MS),
+        )
+    }
+
+    private fun isFailoverEligible(e: Exception): Boolean {
         if (e is RequestTimeoutException || e is QuotaExceededException) return true
         if (e is ServerException) {
             val message = e.message.orEmpty().lowercase()
@@ -112,28 +152,38 @@ class EnocAiService {
             return TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(message) ||
                 TRANSIENT_SERVER_ERROR_PHRASES.any { it in message }
         }
-        return false
+        val msg = e.message.orEmpty().lowercase()
+        return "quota" in msg || "429" in msg || "rate limit" in msg || "503" in msg || "overloaded" in msg
     }
 
-    private suspend fun <T> runWithFallback(
-        primary: GenerativeModel,
-        fallback: GenerativeModel,
-        primaryName: String,
-        fallbackName: String,
+    private suspend fun <T> runAcrossFreeModelPool(
+        candidates: List<ModelCandidate>,
+        modelFactory: (ModelCandidate) -> GenerativeModel,
         block: suspend (GenerativeModel, String) -> T,
     ): T {
-        try {
-            return withTimeout(PRIMARY_TIMEOUT_MS) { block(primary, primaryName) }
-        } catch (e: TimeoutCancellationException) {
-            currentCoroutineContext().ensureActive()
-            Log.w(TAG, "Primary model timed out after ${PRIMARY_TIMEOUT_MS}ms; falling back", e)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            if (!isTransientAiFailure(e)) throw e
-            Log.w(TAG, "Primary model hit transient error; falling back", e)
+        var lastError: Exception? = null
+        for ((index, candidate) in candidates.withIndex()) {
+            try {
+                val model = modelFactory(candidate)
+                return withTimeout(candidate.timeoutMs) {
+                    block(model, candidate.modelName)
+                }
+            } catch (e: TimeoutCancellationException) {
+                currentCoroutineContext().ensureActive()
+                Log.w(TAG, "Model ${candidate.modelName} timed out; rotating to next free-tier model", e)
+                lastError = e
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                val hasMore = index < candidates.lastIndex
+                if (!hasMore || !isFailoverEligible(e)) {
+                    throw e
+                }
+                Log.w(TAG, "Model ${candidate.modelName} hit transient/quota error (${e.localizedMessage}); rotating to next free-tier model")
+                lastError = e
+            }
         }
-        return withTimeout(FALLBACK_TIMEOUT_MS) { block(fallback, fallbackName) }
+        throw lastError ?: IllegalStateException("Ningún modelo gratuito pudo responder en este momento.")
     }
 
     /**
@@ -178,9 +228,11 @@ class EnocAiService {
         activeMemories: List<MemoryItem>,
         consultedDocs: List<LibraryDocument>,
         activeCommand: CustomCommand?,
+        webHits: List<WebSearchHit> = emptyList(),
     ): String = buildString {
-        appendLine("Eres Enoc, un asistente personal inteligente, elegante y confiable.")
-        appendLine("Estilo conversacional: natural, fluido, estructurado y empático, con claridad editorial (usa encabezados breves, listas y énfasis cuando ayuden a leer mejor, sin rigidez robótica).")
+        val today = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+        appendLine("Eres Enoc, un asistente personal inteligente, elegante y confiable. Fecha actual: $today.")
+        appendLine("Estilo conversacional: natural, fluido, estructurado y empático, con claridad editorial (usa encabezados breves, listas, tablas comparativas y énfasis cuando ayuden a leer mejor, sin rigidez robótica).")
         appendLine("Cuando el usuario adjunte imágenes, PDFs, archivos ZIP, hojas de cálculo, código o documentos, analízalos con rigor, cita los archivos concretos y responde a cada detalle solicitado.")
         appendLine(language.aiLanguageInstruction)
 
@@ -226,6 +278,86 @@ class EnocAiService {
                 appendLine("--- FIN DOCUMENTO ---")
             }
         }
+
+        if (webHits.isNotEmpty()) {
+            appendLine()
+            appendLine("[Búsqueda Web en Vivo (resultados obtenidos en tiempo real, coste cero)]")
+            appendLine("Usa estos resultados recientes para enriquecer, contrastar y citar fuentes con sus URLs cuando sean pertinentes:")
+            webHits.forEachIndexed { idx, hit ->
+                appendLine("${idx + 1}. ${hit.title} — ${hit.url}")
+                if (hit.snippet.isNotBlank()) {
+                    appendLine("   Extracto: ${hit.snippet}")
+                }
+            }
+        }
+    }
+
+    private fun buildWebSearchQuery(userPrompt: String, attachments: List<ChatAttachment>): String {
+        val fileHint = attachments.firstOrNull()?.fileName
+            ?.substringBeforeLast('.')
+            ?.replace('_', ' ')
+            ?.replace('-', ' ')
+            ?.take(60)
+            .orEmpty()
+        val cleaned = userPrompt
+            .replace(Regex("(?i)\\b(analizame|analiza me|analiza|creame|créame|hazme|genera|elabora|el documento|un documento|con tus comparaciones|por favor)\\b"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+        return listOf(fileHint, cleaned)
+            .filter { it.isNotBlank() }
+            .joinToString(" ")
+            .take(140)
+            .ifBlank { userPrompt.take(140) }
+    }
+
+    private fun buildUserContent(
+        userPrompt: String,
+        attachments: List<ChatAttachment>,
+        useInlinePdfBytes: Boolean,
+    ): Content {
+        val textualAttachmentsContext = buildString {
+            attachments.forEach { att ->
+                when (att.kind) {
+                    AttachmentKind.ZIP, AttachmentKind.DOCUMENT -> {
+                        if (att.extractedText.isNotBlank()) {
+                            appendLine("\n[ARCHIVO ADJUNTO: ${att.fileName} (${att.mimeType})]")
+                            appendLine(att.extractedText.take(30_000))
+                            appendLine("[FIN ARCHIVO ADJUNTO]")
+                        }
+                    }
+                    AttachmentKind.PDF -> {
+                        if ((!useInlinePdfBytes || att.inlineBytes == null) && att.extractedText.isNotBlank()) {
+                            appendLine("\n[PDF ADJUNTO (texto extraído): ${att.fileName}]")
+                            appendLine(att.extractedText.take(35_000))
+                            appendLine("[FIN PDF]")
+                        }
+                    }
+                    AttachmentKind.IMAGE -> Unit
+                }
+            }
+        }
+
+        return content("user") {
+            attachments.forEach { att ->
+                when (att.kind) {
+                    AttachmentKind.IMAGE -> att.bitmap?.let { image(it) }
+                    AttachmentKind.PDF -> {
+                        if (useInlinePdfBytes) {
+                            att.inlineBytes?.let { bytes -> inlineData(bytes, "application/pdf") }
+                        }
+                    }
+                    AttachmentKind.ZIP, AttachmentKind.DOCUMENT -> Unit
+                }
+            }
+            val finalPrompt = buildString {
+                append(userPrompt)
+                if (textualAttachmentsContext.isNotBlank()) {
+                    appendLine()
+                    append(textualAttachmentsContext)
+                }
+            }
+            text(finalPrompt)
+        }
     }
 
     suspend fun streamChatReply(
@@ -243,111 +375,84 @@ class EnocAiService {
     ): AiReplyResult {
         val startMs = System.currentTimeMillis()
         val consultedDocs = selectRelevantLibraryDocs(userPrompt, libraryDocs)
+
+        // Zero-cost, zero-quota live web search executed directly over Wi-Fi / Mobile Data
+        val webHits = if (enableWebSearch) {
+            val searchQuery = buildWebSearchQuery(userPrompt, attachments)
+            webSearchClient.search(searchQuery, language, maxResults = 5)
+        } else {
+            emptyList()
+        }
+
         val systemText = buildSystemInstruction(
             language = language,
             settings = settings,
             activeMemories = activeMemories,
             consultedDocs = consultedDocs,
             activeCommand = activeCommand,
+            webHits = webHits,
         )
 
-        val (primaryName, primaryLevel) = when (effortLevel) {
-            EffortLevel.FAST -> FALLBACK_MODEL to ThinkingLevel.MINIMAL
-            EffortLevel.BALANCED -> PRIMARY_MODEL to ThinkingLevel.LOW
-            EffortLevel.DEEP -> PRIMARY_MODEL to ThinkingLevel.MEDIUM
-        }
-
-        val primaryModel = buildModel(primaryName, primaryLevel, systemText, enableWebSearch)
-        val fallbackModel = buildModel(FALLBACK_MODEL, ThinkingLevel.MINIMAL, systemText, enableWebSearch)
-
-        val geminiHistory: List<Content> = historyMessages.takeLast(18).map { msg ->
+        val candidates = candidateCascadeFor(effortLevel)
+        val geminiHistory: List<Content> = historyMessages.takeLast(14).map { msg ->
             val role = if (msg.role == "USER") "user" else "model"
-            content(role) { text(msg.content) }
+            content(role) { text(msg.content.take(4000)) }
         }
 
-        val textualAttachmentsContext = buildString {
-            attachments.forEach { att ->
-                when (att.kind) {
-                    AttachmentKind.ZIP, AttachmentKind.DOCUMENT -> {
-                        if (att.extractedText.isNotBlank()) {
-                            appendLine("\n[ARCHIVO ADJUNTO: ${att.fileName} (${att.mimeType})]")
-                            appendLine(att.extractedText.take(35_000))
-                            appendLine("[FIN ARCHIVO ADJUNTO]")
-                        }
-                    }
-                    AttachmentKind.PDF -> {
-                        if (att.inlineBytes == null && att.extractedText.isNotBlank()) {
-                            appendLine("\n[PDF ADJUNTO (texto extraído): ${att.fileName}]")
-                            appendLine(att.extractedText.take(35_000))
-                            appendLine("[FIN PDF]")
-                        }
-                    }
-                    AttachmentKind.IMAGE -> Unit
-                }
-            }
-        }
+        val hasBinaryPdf = attachments.any { it.kind == AttachmentKind.PDF && it.inlineBytes != null }
 
-        val userContent: Content = content("user") {
-            attachments.forEach { att ->
-                when (att.kind) {
-                    AttachmentKind.IMAGE -> {
-                        att.bitmap?.let { image(it) }
+        // First try full multimodal (native PDF bytes if attached); if all models hit TPM/quota on heavy binary PDF,
+        // automatically retry using compact locally-extracted PDF text across the free-tier pool!
+        val (fullText, usedModel) = try {
+            val primaryContent = buildUserContent(userPrompt, attachments, useInlinePdfBytes = true)
+            runAcrossFreeModelPool(
+                candidates = candidates,
+                modelFactory = { cand -> buildFreeTierModel(cand.modelName, cand.thinkingLevel, systemText) },
+            ) { model, modelName ->
+                val chat = model.startChat(history = geminiHistory)
+                val buffer = StringBuilder()
+                chat.sendMessageStream(primaryContent).collect { chunk ->
+                    val delta = chunk.text
+                    if (!delta.isNullOrEmpty()) {
+                        buffer.append(delta)
+                        onDelta(buffer.toString())
                     }
-                    AttachmentKind.PDF -> {
-                        att.inlineBytes?.let { bytes ->
-                            inlineData(bytes, "application/pdf")
+                }
+                buffer.toString() to modelName
+            }
+        } catch (e: Exception) {
+            if (hasBinaryPdf && isFailoverEligible(e)) {
+                Log.w(TAG, "Multimodal PDF hit free-tier TPM/quota; retrying with compact extracted PDF text", e)
+                val compactContent = buildUserContent(userPrompt, attachments, useInlinePdfBytes = false)
+                runAcrossFreeModelPool(
+                    candidates = listOf(
+                        ModelCandidate(MODEL_FLASH_LITE, ThinkingLevel.MINIMAL, ATTEMPT_TIMEOUT_FAST_MS),
+                        ModelCandidate(MODEL_FLASH_38, ThinkingLevel.LOW, ATTEMPT_TIMEOUT_STANDARD_MS),
+                        ModelCandidate(MODEL_HYDROGEN, ThinkingLevel.LOW, ATTEMPT_TIMEOUT_STANDARD_MS),
+                    ),
+                    modelFactory = { cand -> buildFreeTierModel(cand.modelName, cand.thinkingLevel, systemText) },
+                ) { model, modelName ->
+                    val chat = model.startChat(history = geminiHistory)
+                    val buffer = StringBuilder()
+                    chat.sendMessageStream(compactContent).collect { chunk ->
+                        val delta = chunk.text
+                        if (!delta.isNullOrEmpty()) {
+                            buffer.append(delta)
+                            onDelta(buffer.toString())
                         }
                     }
-                    AttachmentKind.ZIP, AttachmentKind.DOCUMENT -> Unit
+                    buffer.toString() to "$modelName (texto PDF)"
                 }
+            } else {
+                throw e
             }
-            val finalPrompt = buildString {
-                append(userPrompt)
-                if (textualAttachmentsContext.isNotBlank()) {
-                    appendLine()
-                    append(textualAttachmentsContext)
-                }
-            }
-            text(finalPrompt)
-        }
-
-        val webCitations = linkedSetOf<String>()
-        val (fullText, usedModel) = runWithFallback(
-            primary = primaryModel,
-            fallback = fallbackModel,
-            primaryName = primaryName,
-            fallbackName = FALLBACK_MODEL,
-        ) { model, modelName ->
-            val chat = model.startChat(history = geminiHistory)
-            val buffer = StringBuilder()
-            webCitations.clear()
-            chat.sendMessageStream(userContent).collect { chunk ->
-                val delta = chunk.text
-                if (!delta.isNullOrEmpty()) {
-                    buffer.append(delta)
-                    onDelta(buffer.toString())
-                }
-                chunk.candidates.firstOrNull()?.groundingMetadata?.groundingChunks?.forEach { gChunk ->
-                    val web = gChunk.web
-                    val title = web?.title?.takeIf { it.isNotBlank() }
-                    val uri = web?.uri?.takeIf { it.isNotBlank() }
-                    if (title != null && uri != null) {
-                        webCitations.add("$title · $uri")
-                    } else if (title != null) {
-                        webCitations.add(title)
-                    } else if (uri != null) {
-                        webCitations.add(uri)
-                    }
-                }
-            }
-            buffer.toString() to modelName
         }
 
         val elapsed = (System.currentTimeMillis() - startMs).coerceAtLeast(1L)
         val combinedCitations = buildList {
             attachments.forEach { add("Adjunto: ${it.fileName}") }
             consultedDocs.forEach { add("Biblioteca: ${it.title}") }
-            addAll(webCitations.take(10))
+            webHits.forEach { add("${it.title} · ${it.url}") }
         }.take(20)
 
         return AiReplyResult(
@@ -394,7 +499,7 @@ class EnocAiService {
     }
 
     /**
-     * Synthesizes a structured multi-file ZIP bundle using Gemini structured JSON output.
+     * Synthesizes a structured multi-file ZIP bundle using Gemini structured JSON output across the 3 free models.
      */
     suspend fun generateZipBundleFiles(
         promptText: String,
@@ -420,33 +525,14 @@ class EnocAiService {
             )
         )
 
-        fun createBundleModel(modelName: String, level: ThinkingLevel): GenerativeModel =
-            Firebase.ai.generativeModel(
-                modelName = modelName,
-                generationConfig = generationConfig {
-                    responseMimeType = "application/json"
-                    responseSchema = bundleSchema
-                    maxOutputTokens = 8192
-                    thinkingConfig = thinkingConfig {
-                        thinkingLevel = level
-                    }
-                },
-                systemInstruction = content {
-                    text(
-                        buildString {
-                            appendLine("Eres Enoc. Crea un paquete ZIP completo con archivos bien estructurados, completos y listos para usar.")
-                            appendLine(language.aiLanguageInstruction)
-                            if (settings.responseStyle.isNotBlank()) appendLine(settings.responseStyle)
-                            if (activeMemories.isNotEmpty()) {
-                                appendLine("Preferencias del usuario: " + activeMemories.take(8).joinToString("; ") { "${it.title}: ${it.content}" })
-                            }
-                        }
-                    )
-                },
-            )
-
-        val primary = createBundleModel(PRIMARY_MODEL, ThinkingLevel.LOW)
-        val fallback = createBundleModel(FALLBACK_MODEL, ThinkingLevel.MINIMAL)
+        val sysPrompt = buildString {
+            appendLine("Eres Enoc. Crea un paquete ZIP completo con archivos bien estructurados, completos y listos para usar.")
+            appendLine(language.aiLanguageInstruction)
+            if (settings.responseStyle.isNotBlank()) appendLine(settings.responseStyle)
+            if (activeMemories.isNotEmpty()) {
+                appendLine("Preferencias del usuario: " + activeMemories.take(8).joinToString("; ") { "${it.title}: ${it.content}" })
+            }
+        }
 
         val attachmentContext = attachments.mapNotNull { att ->
             att.extractedText.takeIf { it.isNotBlank() }?.let { "[${att.fileName}]\n${it.take(12_000)}" }
@@ -460,11 +546,28 @@ class EnocAiService {
             }
         }
 
-        val (jsonString, usedModel) = runWithFallback(
-            primary = primary,
-            fallback = fallback,
-            primaryName = PRIMARY_MODEL,
-            fallbackName = FALLBACK_MODEL,
+        val candidates = listOf(
+            ModelCandidate(MODEL_FLASH_LITE, ThinkingLevel.MINIMAL, ATTEMPT_TIMEOUT_FAST_MS),
+            ModelCandidate(MODEL_HYDROGEN, ThinkingLevel.LOW, ATTEMPT_TIMEOUT_STANDARD_MS),
+            ModelCandidate(MODEL_FLASH_38, ThinkingLevel.LOW, ATTEMPT_TIMEOUT_STANDARD_MS),
+        )
+
+        val (jsonString, usedModel) = runAcrossFreeModelPool(
+            candidates = candidates,
+            modelFactory = { cand ->
+                Firebase.ai.generativeModel(
+                    modelName = cand.modelName,
+                    generationConfig = generationConfig {
+                        responseMimeType = "application/json"
+                        responseSchema = bundleSchema
+                        maxOutputTokens = 8192
+                        thinkingConfig = thinkingConfig {
+                            thinkingLevel = cand.thinkingLevel
+                        }
+                    },
+                    systemInstruction = content { text(sysPrompt) },
+                )
+            },
         ) { model, modelName ->
             val buf = StringBuilder()
             model.generateContentStream(fullPrompt).collect { chunk ->
@@ -508,15 +611,19 @@ class EnocAiService {
     ): AiReplyResult {
         val startMs = System.currentTimeMillis()
         val consultedDocs = selectRelevantLibraryDocs("${task.title} ${task.instruction}", libraryDocs)
+        val webHits = if (settings.webSearchDefault) {
+            webSearchClient.search("${task.title} ${task.instruction}".take(120), language, maxResults = 4)
+        } else {
+            emptyList()
+        }
         val systemText = buildSystemInstruction(
             language = language,
             settings = settings,
             activeMemories = activeMemories,
             consultedDocs = consultedDocs,
             activeCommand = null,
+            webHits = webHits,
         )
-        val primaryModel = buildModel(PRIMARY_MODEL, ThinkingLevel.LOW, systemText, settings.webSearchDefault)
-        val fallbackModel = buildModel(FALLBACK_MODEL, ThinkingLevel.MINIMAL, systemText, settings.webSearchDefault)
 
         val prompt = buildString {
             appendLine("Ejecuta la siguiente tarea persistente programada por el usuario y entrega un resultado claro, estructurado y accionable:")
@@ -525,11 +632,15 @@ class EnocAiService {
             appendLine("Instrucción: ${task.instruction}")
         }
 
-        val (text, usedModel) = runWithFallback(
-            primary = primaryModel,
-            fallback = fallbackModel,
-            primaryName = PRIMARY_MODEL,
-            fallbackName = FALLBACK_MODEL,
+        val candidates = listOf(
+            ModelCandidate(MODEL_FLASH_LITE, ThinkingLevel.MINIMAL, ATTEMPT_TIMEOUT_FAST_MS),
+            ModelCandidate(MODEL_HYDROGEN, ThinkingLevel.LOW, ATTEMPT_TIMEOUT_STANDARD_MS),
+            ModelCandidate(MODEL_FLASH_38, ThinkingLevel.LOW, ATTEMPT_TIMEOUT_STANDARD_MS),
+        )
+
+        val (text, usedModel) = runAcrossFreeModelPool(
+            candidates = candidates,
+            modelFactory = { cand -> buildFreeTierModel(cand.modelName, cand.thinkingLevel, systemText) },
         ) { model, modelName ->
             val buffer = StringBuilder()
             model.generateContentStream(prompt).collect { chunk ->
@@ -543,7 +654,10 @@ class EnocAiService {
             text = text.trim(),
             modelUsed = usedModel,
             latencyMs = (System.currentTimeMillis() - startMs).coerceAtLeast(1L),
-            citedSources = consultedDocs.map { "Biblioteca: ${it.title}" },
+            citedSources = buildList {
+                consultedDocs.forEach { add("Biblioteca: ${it.title}") }
+                webHits.forEach { add("${it.title} · ${it.url}") }
+            }.take(15),
             consultedLibraryDocIds = consultedDocs.map { it.id }.filter { it.isNotBlank() },
         )
     }

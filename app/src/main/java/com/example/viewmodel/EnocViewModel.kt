@@ -644,16 +644,26 @@ class EnocViewModel(
                 throw e
             } catch (e: Exception) {
                 Log.e(TAG, "Chat generation failed", e)
+                val rawErr = e.localizedMessage ?: "Error al conectar con el modelo de IA."
+                val friendlyErr = if (rawErr.contains("quota", ignoreCase = true) || rawErr.contains("429")) {
+                    if (effectiveMode == ChatCreationMode.IMAGE) {
+                        "La generación de imágenes IA (gemini-nano-banana-2.1) requiere facturación Blaze en tu proyecto Firebase. Detalle: $rawErr"
+                    } else {
+                        "Límite temporal alcanzado en el grupo de modelos gratuitos (Hydrogen / 3.8 Flash / 3.5 Flash-Lite). Espera unos segundos o cambia a modo Rápido. Detalle: $rawErr"
+                    }
+                } else {
+                    rawErr
+                }
                 _chatUiState.value = _chatUiState.value.copy(
                     isGenerating = false,
                     isGeneratingImage = false,
                     streamingText = "",
-                    errorMessage = e.localizedMessage ?: "Error al conectar con el modelo de IA.",
+                    errorMessage = friendlyErr,
                 )
                 repository.addAuditLog(
                     userId = currentUserId,
                     actionType = "CHAT",
-                    summary = "Error IA: ${e.localizedMessage?.take(140) ?: "Desconocido"}",
+                    summary = "Error IA: ${rawErr.take(140)}",
                     status = "ERROR",
                 )
             }
@@ -671,7 +681,14 @@ class EnocViewModel(
                 ChatCreationMode.DOCUMENT to raw.substringAfter(" ").trim()
             lower.startsWith("/zip ") ->
                 ChatCreationMode.ZIP to raw.substringAfter(" ").trim()
-            else -> currentMode to raw
+            currentMode != ChatCreationMode.CHAT -> currentMode to raw
+            Regex("\\b(crea|créame|creame|genera|generame|genérame|elabora|hazme|armame|ármame|build|create|generate)\\b.{0,28}\\b(zip|archivo zip|paquete zip)\\b").containsMatchIn(lower) ->
+                ChatCreationMode.ZIP to raw
+            Regex("\\b(crea|créame|creame|genera|generame|genérame|elabora|hazme|exporta|create|generate)\\b.{0,28}\\b(pdf|informe pdf|documento pdf)\\b").containsMatchIn(lower) ->
+                ChatCreationMode.PDF to raw
+            Regex("\\b(crea|créame|creame|genera|generame|genérame|elabora|hazme|redacta|create|generate)\\b.{0,28}\\b(documento|informe|reporte|archivo)\\b").containsMatchIn(lower) ->
+                ChatCreationMode.PDF to raw
+            else -> ChatCreationMode.CHAT to raw
         }
     }
 

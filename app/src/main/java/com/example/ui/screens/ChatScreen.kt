@@ -945,6 +945,13 @@ private fun ChatMessageBubble(
                         if (!message.commandUsed.isNullOrBlank()) {
                             MetallicBadge(text = message.commandUsed, accentGold = true)
                         }
+                        if (message.modelUsed.isNotBlank()) {
+                            Text(
+                                text = message.modelUsed.removePrefix("gemini-"),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.secondary,
+                            )
+                        }
                         if (message.latencyMs > 0L) {
                             Text(
                                 text = "${message.latencyMs}ms",
