@@ -35,7 +35,10 @@ data class ExternalAiTarget(
     val supportsVision: Boolean = false,
     val supportsStreaming: Boolean = true,
     val timeoutMs: Long = 26_000L,
+    val maxTotalChars: Int = 24_000,
 )
+
+private class PayloadTooLargeException(message: String) : IllegalStateException(message)
 
 /**
  * OpenAI-compatible multi-provider client supporting automatic rotation across:
@@ -45,6 +48,9 @@ data class ExternalAiTarget(
  * - DeepSeek API (deepseek-chat)
  * - OpenAI ChatGPT API (gpt-4o-mini)
  * - Pollinations Open AI (keyless community fallback: openai / deepseek / mistral)
+ *
+ * Strictly enforces per-provider total character budgets (including Pollinations' 16,000-char cap)
+ * with intelligent beginning+middle+end document sampling and automatic shrink-and-retry on HTTP 413.
  */
 class ExternalAiProviderClient {
 
@@ -74,6 +80,7 @@ class ExternalAiProviderClient {
                 apiKey = key,
                 supportsVision = false,
                 timeoutMs = 22_000L,
+                maxTotalChars = 20_000,
             )
         }
 
@@ -97,6 +104,7 @@ class ExternalAiProviderClient {
                 extraHeaders = headers,
                 supportsVision = false,
                 timeoutMs = 28_000L,
+                maxTotalChars = 30_000,
             )
             if (preferredModel != "openrouter/free") {
                 raw += ExternalAiTarget(
@@ -108,6 +116,7 @@ class ExternalAiProviderClient {
                     extraHeaders = headers,
                     supportsVision = false,
                     timeoutMs = 26_000L,
+                    maxTotalChars = 26_000,
                 )
             }
         }
@@ -122,6 +131,7 @@ class ExternalAiProviderClient {
                 apiKey = token,
                 supportsVision = true,
                 timeoutMs = 26_000L,
+                maxTotalChars = 24_000,
             )
             raw += ExternalAiTarget(
                 providerId = "github_deepseek",
@@ -131,6 +141,7 @@ class ExternalAiProviderClient {
                 apiKey = token,
                 supportsVision = false,
                 timeoutMs = 28_000L,
+                maxTotalChars = 24_000,
             )
         }
 
@@ -144,6 +155,7 @@ class ExternalAiProviderClient {
                 apiKey = key,
                 supportsVision = false,
                 timeoutMs = 28_000L,
+                maxTotalChars = 32_000,
             )
         }
 
@@ -157,11 +169,12 @@ class ExternalAiProviderClient {
                 apiKey = key,
                 supportsVision = true,
                 timeoutMs = 26_000L,
+                maxTotalChars = 32_000,
             )
         }
 
-        // 6. Zero-Key Community Open Fallback (Pollinations OpenAI-compatible endpoint: ChatGPT / DeepSeek / Mistral)
-        // Always available with zero API key when Gemini hits temporary rate limits.
+        // 6. Zero-Key Community Open Fallback (Pollinations OpenAI-compatible endpoint)
+        // Strict server limit: 16,000 total characters across all messages -> budget capped at 12,800 chars!
         raw += ExternalAiTarget(
             providerId = "pollinations_openai",
             displayLabel = "Open Fallback · ChatGPT-Open",
@@ -171,6 +184,7 @@ class ExternalAiProviderClient {
             supportsVision = false,
             supportsStreaming = false,
             timeoutMs = 24_000L,
+            maxTotalChars = 12_800,
         )
         raw += ExternalAiTarget(
             providerId = "pollinations_deepseek",
@@ -181,6 +195,7 @@ class ExternalAiProviderClient {
             supportsVision = false,
             supportsStreaming = false,
             timeoutMs = 24_000L,
+            maxTotalChars = 12_800,
         )
         raw += ExternalAiTarget(
             providerId = "pollinations_mistral",
@@ -191,6 +206,7 @@ class ExternalAiProviderClient {
             supportsVision = false,
             supportsStreaming = false,
             timeoutMs = 22_000L,
+            maxTotalChars = 12_800,
         )
 
         val now = System.currentTimeMillis()
@@ -205,6 +221,7 @@ class ExternalAiProviderClient {
 
     /**
      * Rotates through available external providers until one succeeds cleanly.
+     * Automatically shrinks payload and retries immediately if any endpoint reports HTTP 413.
      */
     suspend fun generateWithRotation(
         systemPrompt: String,
@@ -221,14 +238,28 @@ class ExternalAiProviderClient {
         for (target in targets) {
             try {
                 val replyText = withTimeout(target.timeoutMs) {
-                    callOpenAiCompatible(
-                        target = target,
-                        systemPrompt = systemPrompt,
-                        historyMessages = historyMessages,
-                        userPrompt = userPrompt,
-                        attachments = attachments,
-                        onDelta = onDelta,
-                    )
+                    try {
+                        callOpenAiCompatible(
+                            target = target,
+                            systemPrompt = systemPrompt,
+                            historyMessages = historyMessages,
+                            userPrompt = userPrompt,
+                            attachments = attachments,
+                            charBudget = target.maxTotalChars,
+                            onDelta = onDelta,
+                        )
+                    } catch (tooBig: PayloadTooLargeException) {
+                        Log.w(TAG, "${target.displayLabel} returned 413; auto-shrinking payload to 8,000 chars and retrying")
+                        callOpenAiCompatible(
+                            target = target,
+                            systemPrompt = systemPrompt,
+                            historyMessages = emptyList(),
+                            userPrompt = userPrompt,
+                            attachments = attachments,
+                            charBudget = 8_000,
+                            onDelta = onDelta,
+                        )
+                    }
                 }
                 if (replyText.isNotBlank()) {
                     cooldownUntil.remove(target.providerId)
@@ -250,34 +281,64 @@ class ExternalAiProviderClient {
         historyMessages: List<ChatMessage>,
         userPrompt: String,
         attachments: List<ChatAttachment>,
+        charBudget: Int,
         onDelta: (String) -> Unit,
     ): String {
+        val safeBudget = charBudget.coerceAtLeast(4_000)
+
+        // Allocate strict character budgets across system, history, user prompt, and attachments
+        val systemBudget = (safeBudget * 0.28).toInt().coerceIn(1_200, 6_000)
+        val historyBudget = (safeBudget * 0.14).toInt().coerceIn(600, 3_500)
+        val trimmedSystem = compactSystemPrompt(systemPrompt, systemBudget)
+
         val messages = JSONArray()
         messages.put(
             JSONObject()
                 .put("role", "system")
-                .put("content", systemPrompt.take(12_000))
+                .put("content", trimmedSystem)
         )
 
-        historyMessages.takeLast(8).forEach { msg ->
+        var usedChars = trimmedSystem.length
+
+        // Fit recent history inside historyBudget
+        val selectedHistory = mutableListOf<Pair<String, String>>()
+        var historyUsed = 0
+        for (msg in historyMessages.takeLast(6).asReversed()) {
             val role = if (msg.role == "USER") "user" else "assistant"
-            messages.put(
-                JSONObject()
-                    .put("role", role)
-                    .put("content", msg.content.take(2_400))
-            )
+            val snippet = msg.content.trim().take(700)
+            if (snippet.isBlank()) continue
+            if (historyUsed + snippet.length > historyBudget) break
+            selectedHistory.add(0, role to snippet)
+            historyUsed += snippet.length
+        }
+        selectedHistory.forEach { (role, text) ->
+            messages.put(JSONObject().put("role", role).put("content", text))
+            usedChars += text.length
+        }
+
+        // Remaining budget goes to userPrompt + sampled attachment excerpts (guaranteed under safeBudget!)
+        val remainingForUser = (safeBudget - usedChars - 400).coerceAtLeast(1_500)
+        val trimmedUserPrompt = userPrompt.trim().take((remainingForUser * 0.35).toInt().coerceAtLeast(800))
+        val attachmentTotalBudget = (remainingForUser - trimmedUserPrompt.length - 120).coerceAtLeast(0)
+
+        val textualAttachments = attachments.filter { it.extractedText.isNotBlank() }
+        val perAttachmentBudget = if (textualAttachments.isNotEmpty() && attachmentTotalBudget > 300) {
+            (attachmentTotalBudget / textualAttachments.size).coerceAtLeast(400)
+        } else {
+            0
         }
 
         val combinedUserText = buildString {
-            append(userPrompt)
-            attachments.forEach { att ->
-                if (att.extractedText.isNotBlank()) {
-                    appendLine("\n[ARCHIVO ADJUNTO: ${att.fileName}]")
-                    appendLine(att.extractedText.take(16_000))
+            append(trimmedUserPrompt)
+            if (perAttachmentBudget > 0) {
+                textualAttachments.forEach { att ->
+                    val sampled = sampleDocumentSmart(att.extractedText, perAttachmentBudget)
+                    appendLine("\n\n[ARCHIVO ADJUNTO: ${att.fileName}]")
+                    appendLine(sampled)
                     appendLine("[FIN ARCHIVO]")
                 }
             }
-        }
+        }.take(remainingForUser)
 
         val imageAttachments = if (target.supportsVision) {
             attachments.filter { it.kind == AttachmentKind.IMAGE && it.bitmap != null }.take(2)
@@ -311,7 +372,7 @@ class ExternalAiProviderClient {
         val reqBuilder = Request.Builder()
             .url(target.endpointUrl)
             .header("Content-Type", "application/json")
-            .header("User-Agent", "EnocAndroidAssistant/4.0")
+            .header("User-Agent", "EnocAndroidAssistant/4.1")
             .post(payload.toString().toRequestBody(JSON_MEDIA_TYPE))
 
         target.apiKey?.let { key ->
@@ -323,14 +384,20 @@ class ExternalAiProviderClient {
 
         client.newCall(reqBuilder.build()).execute().use { resp ->
             if (!resp.isSuccessful) {
-                val errBody = resp.body?.string().orEmpty().take(240)
+                val errBody = resp.body?.string().orEmpty().take(280)
+                if (resp.code == 413 ||
+                    errBody.contains("PAYLOAD_TOO_LARGE", ignoreCase = true) ||
+                    errBody.contains("Prompt too long", ignoreCase = true) ||
+                    errBody.contains("context_length", ignoreCase = true)
+                ) {
+                    throw PayloadTooLargeException("HTTP ${resp.code} (${target.displayLabel}): $errBody")
+                }
                 throw IllegalStateException("HTTP ${resp.code} (${target.displayLabel}): $errBody")
             }
 
             val contentType = resp.header("Content-Type").orEmpty().lowercase()
             val body = resp.body ?: throw IllegalStateException("Respuesta vacía de ${target.displayLabel}")
 
-            // Handle SSE streaming response when supported
             if (target.supportsStreaming && "text/event-stream" in contentType) {
                 val buffer = StringBuilder()
                 val source = body.source()
@@ -357,7 +424,6 @@ class ExternalAiProviderClient {
                 return stripReasoningTags(buffer.toString())
             }
 
-            // Standard JSON Chat Completion response (or plain text fallback)
             val rawStr = body.string().trim()
             if (rawStr.isBlank()) return ""
             val parsed = if (rawStr.startsWith("{")) {
@@ -384,8 +450,41 @@ class ExternalAiProviderClient {
         }
     }
 
+    /**
+     * Preserves core instructions AND live web search hits inside the system prompt budget.
+     */
+    private fun compactSystemPrompt(systemPrompt: String, maxChars: Int): String {
+        if (systemPrompt.length <= maxChars) return systemPrompt
+        val webMarker = "[Búsqueda Web Multi-Fuente"
+        val webIdx = systemPrompt.indexOf(webMarker)
+        if (webIdx > 0) {
+            val webSection = systemPrompt.substring(webIdx).take((maxChars * 0.55).toInt())
+            val headBudget = (maxChars - webSection.length - 12).coerceAtLeast(500)
+            val head = systemPrompt.substring(0, webIdx).take(headBudget)
+            return "$head\n\n$webSection".take(maxChars)
+        }
+        return systemPrompt.take(maxChars)
+    }
+
+    /**
+     * Smart multi-section document sampler: preserves beginning (45%), middle (25%), and end (30%)
+     * so long multi-page PDFs (e.g., 18 pages) remain thoroughly represented within any free API cap.
+     */
+    private fun sampleDocumentSmart(text: String, maxChars: Int): String {
+        val clean = text.replace(Regex("[ \\t]+"), " ").replace(Regex("\\n{3,}"), "\n\n").trim()
+        if (clean.length <= maxChars) return clean
+        val headLen = (maxChars * 0.45).toInt()
+        val midLen = (maxChars * 0.25).toInt()
+        val tailLen = (maxChars - headLen - midLen - 80).coerceAtLeast(200)
+        val midStart = ((clean.length - midLen) / 2).coerceAtLeast(headLen)
+        val head = clean.substring(0, headLen)
+        val mid = clean.substring(midStart, (midStart + midLen).coerceAtMost(clean.length))
+        val tail = clean.substring((clean.length - tailLen).coerceAtLeast(0))
+        return "$head\n\n[... sección intermedia del documento ...]\n$mid\n\n[... sección final y conclusiones ...]\n$tail"
+            .take(maxChars)
+    }
+
     private fun stripReasoningTags(text: String): String {
-        // Some DeepSeek R1 models emit <think>...</think> blocks; strip internal tags cleanly
         return text.replace(Regex("<think>.*?</think>", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE)), "")
             .trim()
     }

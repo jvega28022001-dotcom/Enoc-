@@ -323,18 +323,35 @@ class EnocAiService(
         val pdfs = attachments.filter { it.kind == AttachmentKind.PDF }
         if (pdfs.isEmpty()) return false
         return pdfs.all { pdf ->
-            val hasRichText = pdf.extractedText.length >= 600 &&
+            val hasReadableText = pdf.extractedText.length >= 250 &&
                 !pdf.extractedText.contains("Documento PDF indexado", ignoreCase = true)
-            val isHeavy = (pdf.inlineBytes?.size ?: 0) >= LARGE_PDF_BYTES_THRESHOLD || pdf.sizeBytes >= LARGE_PDF_BYTES_THRESHOLD
-            hasRichText && isHeavy
+            // Always prefer clean extracted text when available so multi-page PDFs (even small KB files like 127 KB / 18 pages)
+            // don't explode Gemini's free-tier multimodal page-image token budget.
+            hasReadableText
         }
+    }
+
+    private fun sampleForGemini(text: String, maxChars: Int): String {
+        val clean = text.replace(Regex("[ \\t]+"), " ").replace(Regex("\\n{3,}"), "\n\n").trim()
+        if (clean.length <= maxChars) return clean
+        val headLen = (maxChars * 0.45).toInt()
+        val midLen = (maxChars * 0.25).toInt()
+        val tailLen = (maxChars - headLen - midLen - 80).coerceAtLeast(300)
+        val midStart = ((clean.length - midLen) / 2).coerceAtLeast(headLen)
+        return buildString {
+            append(clean.substring(0, headLen))
+            append("\n\n[... sección intermedia del documento ...]\n")
+            append(clean.substring(midStart, (midStart + midLen).coerceAtMost(clean.length)))
+            append("\n\n[... sección final y conclusiones ...]\n")
+            append(clean.substring((clean.length - tailLen).coerceAtLeast(0)))
+        }.take(maxChars)
     }
 
     private fun buildUserContent(
         userPrompt: String,
         attachments: List<ChatAttachment>,
         useInlinePdfBytes: Boolean,
-        maxTextCharsPerAttachment: Int = 26_000,
+        maxTextCharsPerAttachment: Int = 22_000,
     ): Content {
         val textualAttachmentsContext = buildString {
             attachments.forEach { att ->
@@ -342,14 +359,14 @@ class EnocAiService(
                     AttachmentKind.ZIP, AttachmentKind.DOCUMENT -> {
                         if (att.extractedText.isNotBlank()) {
                             appendLine("\n[ARCHIVO ADJUNTO: ${att.fileName} (${att.mimeType})]")
-                            appendLine(att.extractedText.take(maxTextCharsPerAttachment))
+                            appendLine(sampleForGemini(att.extractedText, maxTextCharsPerAttachment))
                             appendLine("[FIN ARCHIVO ADJUNTO]")
                         }
                     }
                     AttachmentKind.PDF -> {
                         if ((!useInlinePdfBytes || att.inlineBytes == null) && att.extractedText.isNotBlank()) {
                             appendLine("\n[PDF ADJUNTO (texto extraído): ${att.fileName}]")
-                            appendLine(att.extractedText.take(maxTextCharsPerAttachment))
+                            appendLine(sampleForGemini(att.extractedText, maxTextCharsPerAttachment))
                             appendLine("[FIN PDF]")
                         }
                     }

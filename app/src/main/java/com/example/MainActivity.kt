@@ -259,7 +259,10 @@ private fun EnocAuthenticatedShell(
                                 label = {
                                     Text(
                                         text = labelFor(tab),
-                                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontSize = 9.5.sp,
+                                            letterSpacing = (-0.2).sp,
+                                        ),
                                         maxLines = 1,
                                         softWrap = false,
                                         overflow = TextOverflow.Clip,

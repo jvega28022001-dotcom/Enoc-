@@ -289,7 +289,7 @@ fun ChatScreen(
                                 text = if (enabledLibraryCount > 0) {
                                     "$enabledLibraryCount docs activos"
                                 } else {
-                                    "IA Multi-Modelo"
+                                    "Multi-IA"
                                 },
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
