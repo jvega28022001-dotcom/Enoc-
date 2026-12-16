@@ -8,6 +8,7 @@ import com.example.core.ChatAttachment
 import com.example.core.SecretKeyResolver
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
@@ -39,6 +40,8 @@ data class ExternalAiTarget(
 )
 
 private class PayloadTooLargeException(message: String) : IllegalStateException(message)
+private class FreeRateLimitException(val retryAfterSeconds: Int, message: String) : IllegalStateException(message)
+private val RETRY_AFTER_REGEX = Regex("retry\\s+after\\s+(\\d+)\\s*s", RegexOption.IGNORE_CASE)
 
 /**
  * OpenAI-compatible multi-provider client supporting automatic rotation across:
@@ -234,10 +237,16 @@ class ExternalAiProviderClient {
         val hasImages = attachments.any { it.kind == AttachmentKind.IMAGE && it.bitmap != null }
         val targets = buildRotationTargets(effortLevel, hasImages)
         var lastError: Exception? = null
+        var pollinationsGroupExhausted = false
+        var waitedOnceForFreeLimit = false
 
         for (target in targets) {
+            val isPollinations = target.providerId.startsWith("pollinations_")
+            if (isPollinations && pollinationsGroupExhausted) {
+                continue
+            }
             try {
-                val replyText = withTimeout(target.timeoutMs) {
+                val replyText = withTimeout(target.timeoutMs + 24_000L) {
                     try {
                         callOpenAiCompatible(
                             target = target,
@@ -259,12 +268,42 @@ class ExternalAiProviderClient {
                             charBudget = 8_000,
                             onDelta = onDelta,
                         )
+                    } catch (rateLim: FreeRateLimitException) {
+                        if (!waitedOnceForFreeLimit && rateLim.retryAfterSeconds in 1..20) {
+                            waitedOnceForFreeLimit = true
+                            Log.w(TAG, "${target.displayLabel} free-limit hit; waiting ${rateLim.retryAfterSeconds + 1}s before clean retry")
+                            delay((rateLim.retryAfterSeconds + 1) * 1_000L)
+                            callOpenAiCompatible(
+                                target = target,
+                                systemPrompt = systemPrompt,
+                                historyMessages = historyMessages,
+                                userPrompt = userPrompt,
+                                attachments = attachments,
+                                charBudget = target.maxTotalChars,
+                                onDelta = onDelta,
+                            )
+                        } else {
+                            throw rateLim
+                        }
                     }
                 }
                 if (replyText.isNotBlank()) {
                     cooldownUntil.remove(target.providerId)
                     return@withContext replyText.trim() to target.displayLabel
                 }
+            } catch (rateLim: FreeRateLimitException) {
+                currentCoroutineContext().ensureActive()
+                val coolMs = (rateLim.retryAfterSeconds.coerceAtLeast(30) * 1_000L)
+                if (isPollinations) {
+                    pollinationsGroupExhausted = true
+                    listOf("pollinations_openai", "pollinations_deepseek", "pollinations_mistral").forEach { id ->
+                        cooldownUntil[id] = System.currentTimeMillis() + coolMs
+                    }
+                } else {
+                    cooldownUntil[target.providerId] = System.currentTimeMillis() + coolMs
+                }
+                Log.w(TAG, "Shared free limit reached on ${target.displayLabel} (retry ~${rateLim.retryAfterSeconds}s)")
+                lastError = rateLim
             } catch (e: Exception) {
                 currentCoroutineContext().ensureActive()
                 cooldownUntil[target.providerId] = System.currentTimeMillis() + PROVIDER_COOLDOWN_MS
@@ -391,6 +430,16 @@ class ExternalAiProviderClient {
                     errBody.contains("context_length", ignoreCase = true)
                 ) {
                     throw PayloadTooLargeException("HTTP ${resp.code} (${target.displayLabel}): $errBody")
+                }
+                if (resp.code == 402 ||
+                    errBody.contains("FREE_LIMIT", ignoreCase = true) ||
+                    errBody.contains("1 reply every", ignoreCase = true)
+                ) {
+                    val waitSec = RETRY_AFTER_REGEX.find(errBody)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 35
+                    throw FreeRateLimitException(
+                        retryAfterSeconds = waitSec,
+                        message = "Límite temporal gratuito alcanzado (${target.displayLabel}). Espera unos ${waitSec}s y pulsa Reintentar."
+                    )
                 }
                 throw IllegalStateException("HTTP ${resp.code} (${target.displayLabel}): $errBody")
             }

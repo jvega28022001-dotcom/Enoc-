@@ -101,6 +101,7 @@ data class ZipBundleSpec(
 class EnocAiService(
     private val webSearchClient: FreeWebSearchClient = FreeWebSearchClient(),
     private val externalAiClient: ExternalAiProviderClient = ExternalAiProviderClient(),
+    private val freeImageClient: FreeImageGeneratorClient = FreeImageGeneratorClient(),
 ) {
 
     private val modelCooldownUntil = ConcurrentHashMap<String, Long>()
@@ -500,37 +501,51 @@ class EnocAiService(
     }
 
     /**
-     * Generates or edits an image at runtime via Firebase AI Logic (gemini-nano-banana-2.1).
+     * Generates or edits an image at runtime using a zero-cost multi-engine cascade:
+     *  1) Firebase AI Logic (gemini-nano-banana-2.1) — supports both text-to-image and photo editing.
+     *  2) Zero-cost keyless fallback (Pollinations Flux / Turbo -> AI Horde anonymous GPU cluster)
+     *     whenever Gemini image tier is unavailable or hits Spark-plan quota.
      */
     suspend fun generateImage(
         promptText: String,
         inputBitmap: Bitmap? = null,
     ): GeneratedImageResult {
         val startMs = System.currentTimeMillis()
-        val response = withTimeout(IMAGE_TIMEOUT_MS) {
-            if (inputBitmap != null) {
-                imageModel.generateContent(
-                    content {
-                        image(inputBitmap)
-                        text(promptText)
-                    }
-                )
-            } else {
-                imageModel.generateContent(promptText)
+        try {
+            val response = withTimeout(IMAGE_TIMEOUT_MS) {
+                if (inputBitmap != null) {
+                    imageModel.generateContent(
+                        content {
+                            image(inputBitmap)
+                            text(promptText)
+                        }
+                    )
+                } else {
+                    imageModel.generateContent(promptText)
+                }
             }
+            val imagePart = response.candidates.firstOrNull()
+                ?.content?.parts?.filterIsInstance<ImagePart>()
+                ?.firstOrNull()
+            val bmp = imagePart?.image
+            if (bmp != null) {
+                val elapsed = (System.currentTimeMillis() - startMs).coerceAtLeast(1L)
+                return GeneratedImageResult(
+                    bitmap = bmp,
+                    caption = "Imagen generada por Enoc ($IMAGE_MODEL)",
+                    modelUsed = IMAGE_MODEL,
+                    latencyMs = elapsed,
+                )
+            }
+        } catch (geminiErr: Exception) {
+            if (geminiErr is CancellationException && geminiErr !is TimeoutCancellationException) {
+                throw geminiErr
+            }
+            Log.w(TAG, "Gemini image model yielded (${geminiErr.localizedMessage}); rotating to free image engines")
         }
-        val imagePart = response.candidates.firstOrNull()
-            ?.content?.parts?.filterIsInstance<ImagePart>()
-            ?.firstOrNull()
-        val bmp = imagePart?.image
-            ?: throw IllegalStateException("El modelo no devolvió ninguna imagen para esta indicación.")
-        val elapsed = (System.currentTimeMillis() - startMs).coerceAtLeast(1L)
-        return GeneratedImageResult(
-            bitmap = bmp,
-            caption = "Imagen generada por Enoc ($IMAGE_MODEL)",
-            modelUsed = IMAGE_MODEL,
-            latencyMs = elapsed,
-        )
+
+        // Zero-cost keyless fallback (Pollinations Flux/Turbo -> AI Horde)
+        return freeImageClient.generateFreeImage(promptText)
     }
 
     /**

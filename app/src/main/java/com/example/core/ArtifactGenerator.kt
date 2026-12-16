@@ -447,18 +447,40 @@ object ArtifactGenerator {
 
         fun drawWrapped(text: String, paint: TextPaint, extraSpacing: Float = 8f, indent: Float = 0f) {
             val width = (contentWidth - indent).toInt().coerceAtLeast(100)
-            val layout = StaticLayout.Builder.obtain(text, 0, text.length, paint, width)
-                .setAlignment(Layout.Alignment.ALIGN_NORMAL)
-                .setLineSpacing(2.5f, 1.15f)
-                .build()
-            if (cursorY + layout.height > bottomLimit) {
-                newPage()
+            val maxChunkChars = 850
+            val chunks = if (text.length <= maxChunkChars) {
+                listOf(text)
+            } else {
+                buildList {
+                    var start = 0
+                    while (start < text.length) {
+                        var end = (start + maxChunkChars).coerceAtMost(text.length)
+                        if (end < text.length) {
+                            val lastSpace = text.lastIndexOf(' ', end)
+                            if (lastSpace > start + 200) end = lastSpace
+                        }
+                        add(text.substring(start, end).trim())
+                        start = end
+                        while (start < text.length && text[start].isWhitespace()) start++
+                    }
+                }
             }
-            canvas.save()
-            canvas.translate(marginX + indent, cursorY)
-            layout.draw(canvas)
-            canvas.restore()
-            cursorY += layout.height + extraSpacing
+            chunks.forEachIndexed { idx, chunk ->
+                if (chunk.isEmpty()) return@forEachIndexed
+                val layout = StaticLayout.Builder.obtain(chunk, 0, chunk.length, paint, width)
+                    .setAlignment(Layout.Alignment.ALIGN_NORMAL)
+                    .setLineSpacing(2.5f, 1.15f)
+                    .build()
+                if (cursorY + layout.height > bottomLimit && cursorY > topMargin + 20f) {
+                    newPage()
+                }
+                canvas.save()
+                canvas.translate(marginX + indent, cursorY)
+                layout.draw(canvas)
+                canvas.restore()
+                val spacing = if (idx == chunks.lastIndex) extraSpacing else 2f
+                cursorY += layout.height + spacing
+            }
         }
 
         // First page header banner

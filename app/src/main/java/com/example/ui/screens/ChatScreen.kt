@@ -484,7 +484,7 @@ fun ChatScreen(
                             StreamingAssistantBubble(
                                 streamingText = chatUi.streamingText,
                                 thinkingLabel = if (chatUi.isGeneratingImage) {
-                                    "Sintetizando imagen IA con Gemini (30-60s)..."
+                                    "Sintetizando imagen IA con Enoc (Multi-Motor)..."
                                 } else {
                                     strings.thinkingStatus
                                 },
@@ -649,12 +649,11 @@ fun ChatScreen(
                     }
                     IconButton(
                         onClick = { viewModel.setCreationMode(ChatCreationMode.CHAT) },
-                        modifier = Modifier.size(26.dp),
                     ) {
                         Icon(
                             imageVector = Icons.Filled.Close,
                             contentDescription = strings.close,
-                            modifier = Modifier.size(15.dp),
+                            modifier = Modifier.size(18.dp),
                         )
                     }
                 }
