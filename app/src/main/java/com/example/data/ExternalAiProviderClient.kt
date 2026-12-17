@@ -55,7 +55,9 @@ private val RETRY_AFTER_REGEX = Regex("retry\\s+after\\s+(\\d+)\\s*s", RegexOpti
  * Strictly enforces per-provider total character budgets (including Pollinations' 16,000-char cap)
  * with intelligent beginning+middle+end document sampling and automatic shrink-and-retry on HTTP 413.
  */
-class ExternalAiProviderClient {
+class ExternalAiProviderClient(
+    private val aiHordeTextClient: AiHordeTextClient = AiHordeTextClient(),
+) {
 
     private val client = OkHttpClient.Builder()
         .connectTimeout(12, TimeUnit.SECONDS)
@@ -219,12 +221,24 @@ class ExternalAiProviderClient {
             raw
         }
         val (ready, cooling) = ordered.partition { (cooldownUntil[it.providerId] ?: 0L) <= now }
-        return ready + cooling
+        // Never blindly retry all 3 Pollinations aliases while their shared IP limit is cooling down
+        val pollinationsReady = ready.any { it.providerId.startsWith("pollinations_") }
+        val filteredCooling = if (pollinationsReady) {
+            cooling.filterNot { it.providerId.startsWith("pollinations_") }
+        } else {
+            cooling.filterNot { it.providerId.startsWith("pollinations_") } +
+                cooling.filter { it.providerId.startsWith("pollinations_") }
+                    .filter { (cooldownUntil[it.providerId] ?: 0L) - now <= 10_000L }
+                    .take(1)
+        }
+        return ready + filteredCooling
     }
 
     /**
-     * Rotates through available external providers until one succeeds cleanly.
-     * Automatically shrinks payload and retries immediately if any endpoint reports HTTP 413.
+     * Rotates through available external providers until one succeeds cleanly:
+     *  1) Configured free-tier APIs (Groq, OpenRouter :free, GitHub Models, DeepSeek, OpenAI)
+     *  2) Pollinations OpenAI-compatible keyless endpoints (1 short retry only if <=12s)
+     *  3) AI Horde Text (100% keyless open GPU cluster, immune to Pollinations' VPN/IP limit)
      */
     suspend fun generateWithRotation(
         systemPrompt: String,
@@ -237,6 +251,7 @@ class ExternalAiProviderClient {
         val hasImages = attachments.any { it.kind == AttachmentKind.IMAGE && it.bitmap != null }
         val targets = buildRotationTargets(effortLevel, hasImages)
         var lastError: Exception? = null
+        var pollinationsRateLimit: FreeRateLimitException? = null
         var pollinationsGroupExhausted = false
         var waitedOnceForFreeLimit = false
 
@@ -246,7 +261,7 @@ class ExternalAiProviderClient {
                 continue
             }
             try {
-                val replyText = withTimeout(target.timeoutMs + 24_000L) {
+                val replyText = withTimeout(target.timeoutMs + 16_000L) {
                     try {
                         callOpenAiCompatible(
                             target = target,
@@ -269,9 +284,10 @@ class ExternalAiProviderClient {
                             onDelta = onDelta,
                         )
                     } catch (rateLim: FreeRateLimitException) {
-                        if (!waitedOnceForFreeLimit && rateLim.retryAfterSeconds in 1..20) {
+                        // Only wait inline if the server asks for <= 12s; otherwise fail fast to AI Horde
+                        if (!waitedOnceForFreeLimit && rateLim.retryAfterSeconds in 1..12) {
                             waitedOnceForFreeLimit = true
-                            Log.w(TAG, "${target.displayLabel} free-limit hit; waiting ${rateLim.retryAfterSeconds + 1}s before clean retry")
+                            Log.w(TAG, "${target.displayLabel} short free-limit; waiting ${rateLim.retryAfterSeconds + 1}s before clean retry")
                             delay((rateLim.retryAfterSeconds + 1) * 1_000L)
                             callOpenAiCompatible(
                                 target = target,
@@ -293,16 +309,17 @@ class ExternalAiProviderClient {
                 }
             } catch (rateLim: FreeRateLimitException) {
                 currentCoroutineContext().ensureActive()
-                val coolMs = (rateLim.retryAfterSeconds.coerceAtLeast(30) * 1_000L)
+                val coolMs = (rateLim.retryAfterSeconds.coerceIn(25, 65) * 1_000L)
                 if (isPollinations) {
                     pollinationsGroupExhausted = true
+                    pollinationsRateLimit = rateLim
                     listOf("pollinations_openai", "pollinations_deepseek", "pollinations_mistral").forEach { id ->
                         cooldownUntil[id] = System.currentTimeMillis() + coolMs
                     }
                 } else {
                     cooldownUntil[target.providerId] = System.currentTimeMillis() + coolMs
                 }
-                Log.w(TAG, "Shared free limit reached on ${target.displayLabel} (retry ~${rateLim.retryAfterSeconds}s)")
+                Log.w(TAG, "Shared free limit reached on ${target.displayLabel} (retry ~${rateLim.retryAfterSeconds}s); rotating next")
                 lastError = rateLim
             } catch (e: Exception) {
                 currentCoroutineContext().ensureActive()
@@ -311,7 +328,47 @@ class ExternalAiProviderClient {
                 lastError = e
             }
         }
-        throw lastError ?: IllegalStateException("Ningún proveedor externo estuvo disponible en este intento.")
+
+        // Independent keyless open fallback (AI Horde Text — no shared VPN IP 45s lock)
+        val hordeActive = (cooldownUntil["ai_horde_text"] ?: 0L) <= System.currentTimeMillis()
+        if (hordeActive) {
+            try {
+                val condensedAttachmentUser = buildString {
+                    append(userPrompt.trim())
+                    val textAtts = attachments.filter { it.extractedText.isNotBlank() }.take(2)
+                    if (textAtts.isNotEmpty()) {
+                        textAtts.forEach { att ->
+                            append("\n\n[${att.fileName}]\n")
+                            append(sampleDocumentSmart(att.extractedText, 1_500))
+                        }
+                    }
+                }
+                val (hordeReply, hordeModel) = withTimeout(45_000L) {
+                    aiHordeTextClient.generateFreeText(
+                        systemPrompt = compactSystemPrompt(systemPrompt, 2_400),
+                        historyMessages = historyMessages,
+                        userPrompt = condensedAttachmentUser,
+                    )
+                }
+                if (hordeReply.isNotBlank()) {
+                    cooldownUntil.remove("ai_horde_text")
+                    onDelta(hordeReply)
+                    return@withContext hordeReply to hordeModel
+                }
+            } catch (hordeErr: Exception) {
+                currentCoroutineContext().ensureActive()
+                cooldownUntil["ai_horde_text"] = System.currentTimeMillis() + 45_000L
+                Log.w(TAG, "AI Horde Text fallback failed: ${hordeErr.localizedMessage}")
+                val polliNote = pollinationsRateLimit?.let {
+                    "Pollinations bloqueado por límite compartido de red/VPN (${it.retryAfterSeconds}s)"
+                }
+                val combined = listOfNotNull(polliNote, "AI Horde: ${hordeErr.localizedMessage?.take(100)}")
+                    .joinToString(" · ")
+                throw IllegalStateException(combined.ifBlank { lastError?.localizedMessage ?: "Proveedores externos ocupados" })
+            }
+        }
+
+        throw pollinationsRateLimit ?: lastError ?: IllegalStateException("Ningún proveedor externo estuvo disponible en este intento.")
     }
 
     private suspend fun callOpenAiCompatible(

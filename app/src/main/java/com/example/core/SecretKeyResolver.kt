@@ -45,6 +45,7 @@ object SecretKeyResolver {
         ProviderKeyStatus("deepseek", "DeepSeek API (Chat / Reasoner)", "AI", keyless = false, configured = deepSeekApiKey != null, secretName = "DEEPSEEK_API_KEY"),
         ProviderKeyStatus("openai", "OpenAI ChatGPT (GPT-4o-mini)", "AI", keyless = false, configured = openAiApiKey != null, secretName = "OPENAI_API_KEY"),
         ProviderKeyStatus("pollinations", "Pollinations Open AI (Respaldo sin clave)", "AI", keyless = true, configured = true),
+        ProviderKeyStatus("aihorde", "AI Horde Open (Texto e Imagen sin clave)", "AI", keyless = true, configured = true),
     )
 
     fun allSearchProviderStatuses(): List<ProviderKeyStatus> = listOf(

@@ -158,15 +158,52 @@ class EnocAiService(
         if (e is RequestTimeoutException || e is QuotaExceededException || e is TimeoutCancellationException) return true
         if (e is ServerException) {
             val message = e.message.orEmpty().lowercase()
-            if ("app check" in message || NON_TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(message)) {
-                return false
-            }
-            return TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(message) ||
-                TRANSIENT_SERVER_ERROR_PHRASES.any { it in message }
+            // Only true syntax/schema 400 (non-quota) should stop locally; 403/404/429/503/504/AppCheck should still try external providers!
+            if ("400" in message && "quota" !in message) return false
+            return true
         }
         val msg = e.message.orEmpty().lowercase()
         return "quota" in msg || "429" in msg || "rate limit" in msg || "503" in msg ||
-            "overloaded" in msg || "unavailable" in msg || "resource_exhausted" in msg
+            "overloaded" in msg || "unavailable" in msg || "resource_exhausted" in msg ||
+            "app check" in msg || "403" in msg || "404" in msg || "not found" in msg || "timeout" in msg
+    }
+
+    private fun summarizeGeminiFailure(err: Throwable): String {
+        val msg = (err.message ?: err.localizedMessage).orEmpty().lowercase()
+        return when {
+            "app check" in msg || "403" in msg || "attestation" in msg ->
+                "Gemini: App Check / acceso rechazado (403)"
+            "quota" in msg || "429" in msg || "resource_exhausted" in msg || "billing" in msg ->
+                "Gemini: cuota gratuita del proyecto agotada o restringida"
+            err is TimeoutCancellationException || err is RequestTimeoutException || "timeout" in msg || "deadline" in msg ->
+                "Gemini: tiempo de espera agotado"
+            "404" in msg || "not found" in msg ->
+                "Gemini: modelo no habilitado en el proyecto"
+            else ->
+                "Gemini: ${(err.localizedMessage ?: err.message ?: "no disponible").take(90)}"
+        }
+    }
+
+    private fun shouldRunWebSearch(userPrompt: String, hasAttachments: Boolean): Boolean {
+        if (hasAttachments) return true
+        val normalized = userPrompt.lowercase(Locale.ROOT)
+            .replace(Regex("[^\\p{L}\\p{N}\\s]"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+        if (normalized.isBlank()) return false
+        val words = normalized.split(" ").filter { it.isNotBlank() }
+        // Fast greeting / social opener check (never delay simple hellos or "I have a question" openers with 7s web search)
+        val isGreetingWord = words.firstOrNull() in setOf(
+            "hola", "buenas", "buen", "buenos", "saludos", "hey", "hi", "hello", "ola", "gracias", "ok", "vale"
+        )
+        val openerVerbs = Regex("\\b(tengo una pregunta|quiero preguntarte|me respondas|como estas|cómo estás|que tal|qué tal|quien eres|quién eres)\\b")
+        if (words.size <= 3 && isGreetingWord) return false
+        if (words.size <= 14 && (isGreetingWord || openerVerbs.containsMatchIn(normalized))) {
+            val extractedKeywords = webSearchClient.extractSmartKeywords(userPrompt, emptyList(), maxKeywords = 5)
+            val kwCount = extractedKeywords.split(" ").count { it.isNotBlank() && it.length >= 4 }
+            if (kwCount <= 2) return false
+        }
+        return true
     }
 
     private suspend fun <T> runAcrossGeminiPool(
@@ -176,9 +213,9 @@ class EnocAiService(
     ): T {
         var lastError: Exception? = null
         val now = System.currentTimeMillis()
-        // If ALL 3 Gemini models are currently cooling down, fail fast so we immediately route to Groq/OpenRouter/GitHub/DeepSeek/OpenFallback
+        // If ALL 3 Gemini models are currently cooling down, fail fast so we immediately route to external cascade
         if (candidates.all { (modelCooldownUntil[it.modelName] ?: 0L) > now }) {
-            throw IllegalStateException("Gemini pool cooling down; rotating to external multi-provider cascade")
+            throw IllegalStateException("Gemini en pausa temporal tras agotamiento previo")
         }
 
         for ((index, candidate) in candidates.withIndex()) {
@@ -200,12 +237,15 @@ class EnocAiService(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                val msgLower = e.message.orEmpty().lowercase()
+                val isAppCheck = "app check" in msgLower || "403" in msgLower
                 val eligible = isFailoverEligible(e)
                 if (eligible) {
                     modelCooldownUntil[candidate.modelName] = System.currentTimeMillis() + MODEL_COOLDOWN_MS
                 }
                 val hasMore = index < candidates.lastIndex
-                if (!eligible) {
+                if (!eligible || isAppCheck) {
+                    // App Check affects all Gemini models identically — fail fast straight to external providers
                     throw e
                 }
                 Log.w(TAG, "Gemini ${candidate.modelName} hit limit (${e.localizedMessage}); rotating")
@@ -213,7 +253,7 @@ class EnocAiService(
                 if (!hasMore) break
             }
         }
-        throw lastError ?: IllegalStateException("Gemini pool temporarily busy; rotating to external providers")
+        throw lastError ?: IllegalStateException("Gemini temporalmente ocupado")
     }
 
     fun selectRelevantLibraryDocs(
@@ -415,8 +455,8 @@ class EnocAiService(
         val startMs = System.currentTimeMillis()
         val consultedDocs = selectRelevantLibraryDocs(userPrompt, libraryDocs)
 
-        // Unified multi-source web search with automatic 3-5 keyword extraction
-        val webOutcome = if (enableWebSearch) {
+        // Unified multi-source web search with automatic 3-5 keyword extraction (skipped on pure greetings/openers)
+        val webOutcome = if (enableWebSearch && shouldRunWebSearch(userPrompt, attachments.isNotEmpty())) {
             val attachmentHints = attachments.map { it.fileName }
             webSearchClient.searchUnified(
                 rawQuery = userPrompt,
@@ -448,7 +488,7 @@ class EnocAiService(
 
         // Unified AI Rotation:
         // Phase 1 -> 3 billing-free Gemini models via Firebase AI Logic
-        // Phase 2 -> External multi-provider rotation (Groq -> OpenRouter :free -> GitHub Models [ChatGPT/Copilot/DeepSeek] -> DeepSeek -> OpenAI -> Pollinations Open AI keyless fallback)
+        // Phase 2 -> External multi-provider rotation (Groq -> OpenRouter -> GitHub -> DeepSeek -> OpenAI -> Pollinations -> AI Horde)
         val (fullText, usedModel) = try {
             val primaryContent = buildUserContent(userPrompt, attachments, useInlinePdfBytes = useInlineInitially)
             runAcrossGeminiPool(
@@ -470,15 +510,23 @@ class EnocAiService(
             if (geminiErr is CancellationException && geminiErr !is TimeoutCancellationException) {
                 throw geminiErr
             }
-            Log.w(TAG, "Gemini pool yielded (${geminiErr.localizedMessage}); rotating to external AI providers")
-            externalAiClient.generateWithRotation(
-                systemPrompt = systemText,
-                historyMessages = historyMessages,
-                userPrompt = userPrompt,
-                attachments = attachments,
-                effortLevel = effortLevel,
-                onDelta = onDelta,
-            )
+            val geminiNote = summarizeGeminiFailure(geminiErr)
+            Log.w(TAG, "$geminiNote; rotating to external AI providers")
+            try {
+                externalAiClient.generateWithRotation(
+                    systemPrompt = systemText,
+                    historyMessages = historyMessages,
+                    userPrompt = userPrompt,
+                    attachments = attachments,
+                    effortLevel = effortLevel,
+                    onDelta = onDelta,
+                )
+            } catch (extErr: Exception) {
+                if (extErr is CancellationException && extErr !is TimeoutCancellationException) {
+                    throw extErr
+                }
+                throw IllegalStateException("$geminiNote | Respaldo: ${extErr.localizedMessage ?: "sin respuesta"}")
+            }
         }
 
         val elapsed = (System.currentTimeMillis() - startMs).coerceAtLeast(1L)

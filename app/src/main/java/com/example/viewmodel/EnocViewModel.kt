@@ -120,6 +120,8 @@ class EnocViewModel(
     private var lastFailedPrompt: String? = null
     private var lastFailedAttachments: List<ChatAttachment> = emptyList()
     private var lastFailedMode: ChatCreationMode = ChatCreationMode.CHAT
+    private var lastFailedUserSaved: Boolean = false
+    private var lastFailedConvId: String? = null
 
     private val _artifacts = MutableStateFlow<List<GeneratedArtifact>>(emptyList())
     val artifacts: StateFlow<List<GeneratedArtifact>> = _artifacts.asStateFlow()
@@ -297,20 +299,32 @@ class EnocViewModel(
     // ---- Chat Controls & Attachments ----
 
     fun selectConversation(convId: String?) {
+        lastFailedPrompt = null
+        lastFailedAttachments = emptyList()
+        lastFailedMode = ChatCreationMode.CHAT
+        lastFailedUserSaved = false
+        lastFailedConvId = null
         _chatUiState.value = _chatUiState.value.copy(
             activeConversationId = convId,
             errorMessage = null,
             streamingText = "",
+            canRetryLast = false,
         )
     }
 
     fun startNewChat() {
+        lastFailedPrompt = null
+        lastFailedAttachments = emptyList()
+        lastFailedMode = ChatCreationMode.CHAT
+        lastFailedUserSaved = false
+        lastFailedConvId = null
         _chatUiState.value = _chatUiState.value.copy(
             activeConversationId = null,
             errorMessage = null,
             streamingText = "",
             attachments = emptyList(),
             creationMode = ChatCreationMode.CHAT,
+            canRetryLast = false,
         )
     }
 
@@ -373,6 +387,14 @@ class EnocViewModel(
     }
 
     fun sendChatMessage(rawPrompt: String, language: AppLanguage) {
+        sendChatMessageInternal(rawPrompt, language, skipSaveUserMessage = false)
+    }
+
+    private fun sendChatMessageInternal(
+        rawPrompt: String,
+        language: AppLanguage,
+        skipSaveUserMessage: Boolean,
+    ) {
         val trimmed = rawPrompt.trim()
         val attachments = _chatUiState.value.attachments
         if ((trimmed.isEmpty() && attachments.isEmpty()) || _chatUiState.value.isGenerating) return
@@ -425,12 +447,22 @@ class EnocViewModel(
             promptText
         }
 
-        val currentHistory = (activeMessagesState.value as? UiState.Success)?.data.orEmpty()
+        val rawHistory = (activeMessagesState.value as? UiState.Success)?.data.orEmpty()
+        val currentHistory = if (skipSaveUserMessage && rawHistory.lastOrNull()?.role == "USER") {
+            rawHistory.dropLast(1)
+        } else {
+            rawHistory
+        }
         val effort = _chatUiState.value.effortLevel
         val useWeb = _chatUiState.value.webSearchEnabled
         val settings = userSettings.value
         val activeMemories = (memoriesState.value as? UiState.Success)?.data.orEmpty().filter { it.active }
         val libraryDocs = (libraryState.value as? UiState.Success)?.data.orEmpty()
+
+        if (!skipSaveUserMessage) {
+            lastFailedUserSaved = false
+            lastFailedConvId = null
+        }
 
         viewModelScope.launch {
             _chatUiState.value = _chatUiState.value.copy(
@@ -462,32 +494,37 @@ class EnocViewModel(
                     _chatUiState.value = _chatUiState.value.copy(activeConversationId = convId)
                 }
 
-                // Persist user message with attachment badges
-                val attachmentPrefix = if (attachments.isNotEmpty()) {
-                    attachments.joinToString(" ") { "[${it.kind.name}: ${it.fileName}]" } + "\n"
-                } else {
-                    ""
+                val shouldPersistUser = !skipSaveUserMessage || !lastFailedUserSaved || convId != lastFailedConvId
+                if (shouldPersistUser) {
+                    // Persist user message with attachment badges
+                    val attachmentPrefix = if (attachments.isNotEmpty()) {
+                        attachments.joinToString(" ") { "[${it.kind.name}: ${it.fileName}]" } + "\n"
+                    } else {
+                        ""
+                    }
+                    val modeTag = when (effectiveMode) {
+                        ChatCreationMode.IMAGE -> "[Crear Imagen] "
+                        ChatCreationMode.PDF -> "[Elaborar PDF] "
+                        ChatCreationMode.DOCUMENT -> "[Elaborar Documento] "
+                        ChatCreationMode.ZIP -> "[Elaborar ZIP] "
+                        ChatCreationMode.CHAT -> ""
+                    }
+                    repository.addMessage(
+                        userId = currentUserId,
+                        convId = convId,
+                        role = "USER",
+                        content = "$modeTag$attachmentPrefix$promptText".trim(),
+                        usedWebSearch = useWeb && effectiveMode == ChatCreationMode.CHAT,
+                        modelUsed = "",
+                        latencyMs = 0L,
+                        citedSources = emptyList(),
+                        commandUsed = matchedCommand?.trigger,
+                        updatedTitle = if (isFirstMessage) cleanedPrompt.replace("\n", " ").take(64) else null,
+                        effortLevel = effort,
+                    )
+                    lastFailedConvId = convId
+                    lastFailedUserSaved = true
                 }
-                val modeTag = when (effectiveMode) {
-                    ChatCreationMode.IMAGE -> "[Crear Imagen] "
-                    ChatCreationMode.PDF -> "[Elaborar PDF] "
-                    ChatCreationMode.DOCUMENT -> "[Elaborar Documento] "
-                    ChatCreationMode.ZIP -> "[Elaborar ZIP] "
-                    ChatCreationMode.CHAT -> ""
-                }
-                repository.addMessage(
-                    userId = currentUserId,
-                    convId = convId,
-                    role = "USER",
-                    content = "$modeTag$attachmentPrefix$promptText".trim(),
-                    usedWebSearch = useWeb && effectiveMode == ChatCreationMode.CHAT,
-                    modelUsed = "",
-                    latencyMs = 0L,
-                    citedSources = emptyList(),
-                    commandUsed = matchedCommand?.trigger,
-                    updatedTitle = if (isFirstMessage) cleanedPrompt.replace("\n", " ").take(64) else null,
-                    effortLevel = effort,
-                )
 
                 when (effectiveMode) {
                     ChatCreationMode.IMAGE -> {
@@ -676,6 +713,8 @@ class EnocViewModel(
                 lastFailedPrompt = null
                 lastFailedAttachments = emptyList()
                 lastFailedMode = ChatCreationMode.CHAT
+                lastFailedUserSaved = false
+                lastFailedConvId = null
                 _chatUiState.value = _chatUiState.value.copy(
                     isGenerating = false,
                     isGeneratingImage = false,
@@ -704,8 +743,9 @@ class EnocViewModel(
                 lastFailedMode = effectiveMode
                 val rawErr = e.localizedMessage ?: "Error al conectar con el modelo de IA."
                 val friendlyErr = when {
+                    rawErr.contains("Gemini:", ignoreCase = true) -> rawErr
                     rawErr.contains("FREE_LIMIT", ignoreCase = true) || rawErr.contains("402") -> {
-                        "El motor gratuito de respaldo alcanzó su pausa temporal (1 consulta cada 45 segundos por red). Espera unos segundos y pulsa Reintentar."
+                        "El motor gratuito de respaldo alcanzó su pausa temporal (1 consulta cada 45 segundos por red). Espera unos segundos o configura una clave gratuita en Secrets."
                     }
                     rawErr.contains("quota", ignoreCase = true) || rawErr.contains("429") -> {
                         if (effectiveMode == ChatCreationMode.IMAGE) {
@@ -738,13 +778,16 @@ class EnocViewModel(
         val prompt = lastFailedPrompt ?: return
         val savedAttachments = lastFailedAttachments
         val savedMode = lastFailedMode
+        val skipSaveUser = lastFailedUserSaved &&
+            lastFailedConvId != null &&
+            _chatUiState.value.activeConversationId == lastFailedConvId
         _chatUiState.value = _chatUiState.value.copy(
             attachments = savedAttachments,
             creationMode = savedMode,
             errorMessage = null,
             canRetryLast = false,
         )
-        sendChatMessage(prompt, language)
+        sendChatMessageInternal(prompt, language, skipSaveUserMessage = skipSaveUser)
     }
 
     fun dismissError() {

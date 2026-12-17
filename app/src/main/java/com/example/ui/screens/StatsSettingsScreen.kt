@@ -721,6 +721,22 @@ private fun OrchestratorStatusCard() {
                 ProviderStatusRow(item)
             }
 
+            if (aiProviders.any { !it.configured }) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        text = "Tip: Sin claves en Secrets solo rotan Gemini, Pollinations (1 respuesta/45s por IP o VPN compartida) y AI Horde (cola pública). Agrega una clave gratis como GROQ_API_KEY u OPENROUTER_API_KEY en el panel Secrets de AI Studio para tener cuota propia instantánea sin bloqueos de VPN.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(10.dp),
+                    )
+                }
+            }
+
             GoldSilverDivider()
 
             Text(
