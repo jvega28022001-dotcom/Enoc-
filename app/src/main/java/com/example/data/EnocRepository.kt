@@ -14,11 +14,14 @@ import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.Query
 import com.google.firebase.firestore.snapshots
+import com.google.android.gms.tasks.Task
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withTimeoutOrNull
 
 class EnocRepository(
     private val db: FirebaseFirestore,
@@ -35,6 +38,19 @@ class EnocRepository(
             ?: throw IllegalStateException("Debes iniciar sesión con Google antes de acceder a la nube.")
         check(uid == expectedUserId) { "La sesión cambió; operación cancelada." }
         return uid
+    }
+
+    /**
+     * Firestore Android caches writes synchronously on device before server ACK.
+     * When offline, awaiting indefinitely blocks the caller; waiting up to [timeoutMs]
+     * catches immediate permission/validation errors online while returning cleanly offline.
+     */
+    private suspend fun <T> Task<T>.awaitLocalFirst(timeoutMs: Long = 1_500L) {
+        try {
+            withTimeoutOrNull(timeoutMs) { await() }
+        } catch (t: TimeoutCancellationException) {
+            // Normal when offline; local cache & snapshot listeners already updated
+        }
     }
 
     private fun <T> Flow<T>.logFirestoreErrors(userId: String, op: OperationType, path: String): Flow<T> =
@@ -188,7 +204,7 @@ class EnocRepository(
                 db.collection("users").document(userId)
                     .collection("profile").document("settings")
                     .update(updates)
-                    .await()
+                    .awaitLocalFirst()
             }
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -251,7 +267,7 @@ class EnocRepository(
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp(),
                 )
-            ).await()
+            ).awaitLocalFirst()
             Result.success(ref.id)
         } catch (e: CancellationException) {
             throw e
@@ -295,7 +311,7 @@ class EnocRepository(
                 "createdAt" to FieldValue.serverTimestamp(),
             ).filterValues { it != null }
 
-            msgRef.set(payload).await()
+            msgRef.set(payload).awaitLocalFirst()
 
             val convUpdate = mutableMapOf<String, Any>(
                 "preview" to safeContent.replace("\n", " ").take(280),
@@ -309,7 +325,7 @@ class EnocRepository(
             db.collection("users").document(userId)
                 .collection("conversations").document(convId)
                 .update(convUpdate)
-                .await()
+                .awaitLocalFirst()
 
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -866,7 +882,7 @@ class EnocRepository(
                         "latencyMs" to latencyMs.coerceAtLeast(0L),
                         "createdAt" to FieldValue.serverTimestamp(),
                     )
-                ).await()
+                ).awaitLocalFirst()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -930,7 +946,7 @@ class EnocRepository(
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp(),
                 )
-            ).await()
+            ).awaitLocalFirst()
             Result.success(ref.id)
         } catch (e: CancellationException) {
             throw e
@@ -979,7 +995,7 @@ class EnocRepository(
             db.collection("users").document(userId)
                 .collection("projectPages").document(pageId)
                 .update(updates)
-                .await()
+                .awaitLocalFirst()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -995,7 +1011,7 @@ class EnocRepository(
             requireMatchingUid(userId)
             db.collection("users").document(userId)
                 .collection("projectPages").document(pageId)
-                .delete().await()
+                .delete().awaitLocalFirst()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e

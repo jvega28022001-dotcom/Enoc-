@@ -186,7 +186,7 @@ class ExternalAiProviderClient(
             endpointUrl = "https://text.pollinations.ai/openai",
             modelId = "openai",
             apiKey = null,
-            supportsVision = false,
+            supportsVision = true,
             supportsStreaming = false,
             timeoutMs = 24_000L,
             maxTotalChars = 12_800,
@@ -273,14 +273,14 @@ class ExternalAiProviderClient(
                             onDelta = onDelta,
                         )
                     } catch (tooBig: PayloadTooLargeException) {
-                        Log.w(TAG, "${target.displayLabel} returned 413; auto-shrinking payload to 8,000 chars and retrying")
+                        Log.w(TAG, "${target.displayLabel} returned 413; auto-shrinking payload without heavy media and retrying")
                         callOpenAiCompatible(
-                            target = target,
+                            target = target.copy(supportsVision = false),
                             systemPrompt = systemPrompt,
                             historyMessages = emptyList(),
                             userPrompt = userPrompt,
                             attachments = attachments,
-                            charBudget = 8_000,
+                            charBudget = 7_500,
                             onDelta = onDelta,
                         )
                     } catch (rateLim: FreeRateLimitException) {
@@ -334,18 +334,24 @@ class ExternalAiProviderClient(
         if (hordeActive) {
             try {
                 val condensedAttachmentUser = buildString {
-                    append(userPrompt.trim())
+                    append(sanitizeForJson(userPrompt))
+                    val imageAtts = attachments.filter { it.kind == AttachmentKind.IMAGE }
+                    if (imageAtts.isNotEmpty()) {
+                        imageAtts.forEach { img ->
+                            append("\n\n[IMAGEN ADJUNTA POR EL USUARIO: \"${img.fileName}\" (${img.summaryBadge}). Nota del sistema: Gemini Vision no respondió en este intento y AI Horde solo procesa texto. NO afirmes que el usuario no adjuntó la imagen; confirma que se recibió \"${img.fileName}\", explica brevemente la limitación visual temporal del respaldo y responde con lo que el usuario indicó o pídele una descripción breve si necesita análisis visual.]")
+                        }
+                    }
                     val textAtts = attachments.filter { it.extractedText.isNotBlank() }.take(2)
                     if (textAtts.isNotEmpty()) {
                         textAtts.forEach { att ->
-                            append("\n\n[${att.fileName}]\n")
-                            append(sampleDocumentSmart(att.extractedText, 1_500))
+                            append("\n\n[ARCHIVO ADJUNTO: ${att.fileName}]\n")
+                            append(sampleDocumentSmart(sanitizeForJson(att.extractedText), 1_500))
                         }
                     }
                 }
-                val (hordeReply, hordeModel) = withTimeout(45_000L) {
+                val (hordeReply, hordeModel) = withTimeout(52_000L) {
                     aiHordeTextClient.generateFreeText(
-                        systemPrompt = compactSystemPrompt(systemPrompt, 2_400),
+                        systemPrompt = compactSystemPrompt(sanitizeForJson(systemPrompt), 2_400),
                         historyMessages = historyMessages,
                         userPrompt = condensedAttachmentUser,
                     )
@@ -385,7 +391,7 @@ class ExternalAiProviderClient(
         // Allocate strict character budgets across system, history, user prompt, and attachments
         val systemBudget = (safeBudget * 0.28).toInt().coerceIn(1_200, 6_000)
         val historyBudget = (safeBudget * 0.14).toInt().coerceIn(600, 3_500)
-        val trimmedSystem = compactSystemPrompt(systemPrompt, systemBudget)
+        val trimmedSystem = compactSystemPrompt(sanitizeForJson(systemPrompt), systemBudget)
 
         val messages = JSONArray()
         messages.put(
@@ -401,7 +407,7 @@ class ExternalAiProviderClient(
         var historyUsed = 0
         for (msg in historyMessages.takeLast(6).asReversed()) {
             val role = if (msg.role == "USER") "user" else "assistant"
-            val snippet = msg.content.trim().take(700)
+            val snippet = sanitizeForJson(msg.content).take(700)
             if (snippet.isBlank()) continue
             if (historyUsed + snippet.length > historyBudget) break
             selectedHistory.add(0, role to snippet)
@@ -414,7 +420,7 @@ class ExternalAiProviderClient(
 
         // Remaining budget goes to userPrompt + sampled attachment excerpts (guaranteed under safeBudget!)
         val remainingForUser = (safeBudget - usedChars - 400).coerceAtLeast(1_500)
-        val trimmedUserPrompt = userPrompt.trim().take((remainingForUser * 0.35).toInt().coerceAtLeast(800))
+        val trimmedUserPrompt = sanitizeForJson(userPrompt).take((remainingForUser * 0.35).toInt().coerceAtLeast(800))
         val attachmentTotalBudget = (remainingForUser - trimmedUserPrompt.length - 120).coerceAtLeast(0)
 
         val textualAttachments = attachments.filter { it.extractedText.isNotBlank() }
@@ -424,11 +430,23 @@ class ExternalAiProviderClient(
             0
         }
 
+        val imageAttachments = if (target.supportsVision) {
+            attachments.filter { it.kind == AttachmentKind.IMAGE && it.bitmap != null }.take(2)
+        } else {
+            emptyList()
+        }
+        val allImageAttachments = attachments.filter { it.kind == AttachmentKind.IMAGE }
+
         val combinedUserText = buildString {
             append(trimmedUserPrompt)
+            if (imageAttachments.isEmpty() && allImageAttachments.isNotEmpty()) {
+                allImageAttachments.forEach { img ->
+                    appendLine("\n\n[IMAGEN ADJUNTA POR EL USUARIO: \"${img.fileName}\" (${img.summaryBadge}). Nota del sistema: el motor actual solo lee texto porque Vision está en pausa temporal. Confirma que recibiste la imagen \"${img.fileName}\" sin decir que falta el archivo.]")
+                }
+            }
             if (perAttachmentBudget > 0) {
                 textualAttachments.forEach { att ->
-                    val sampled = sampleDocumentSmart(att.extractedText, perAttachmentBudget)
+                    val sampled = sampleDocumentSmart(sanitizeForJson(att.extractedText), perAttachmentBudget)
                     appendLine("\n\n[ARCHIVO ADJUNTO: ${att.fileName}]")
                     appendLine(sampled)
                     appendLine("[FIN ARCHIVO]")
@@ -436,18 +454,15 @@ class ExternalAiProviderClient(
             }
         }.take(remainingForUser)
 
-        val imageAttachments = if (target.supportsVision) {
-            attachments.filter { it.kind == AttachmentKind.IMAGE && it.bitmap != null }.take(2)
-        } else {
-            emptyList()
-        }
-
         if (imageAttachments.isNotEmpty()) {
+            val isPolli = target.providerId.startsWith("pollinations_")
+            val maxImgDim = if (isPolli) 420 else 960
+            val jpegQ = if (isPolli) 60 else 80
             val parts = JSONArray()
             parts.put(JSONObject().put("type", "text").put("text", combinedUserText))
             imageAttachments.forEach { imgAtt ->
                 val bmp = imgAtt.bitmap ?: return@forEach
-                val b64 = bitmapToBase64Jpeg(bmp)
+                val b64 = bitmapToBase64Jpeg(bmp, maxDim = maxImgDim, quality = jpegQ)
                 parts.put(
                     JSONObject()
                         .put("type", "image_url")
@@ -482,6 +497,7 @@ class ExternalAiProviderClient(
             if (!resp.isSuccessful) {
                 val errBody = resp.body?.string().orEmpty().take(280)
                 if (resp.code == 413 ||
+                    (resp.code == 400 && imageAttachments.isNotEmpty()) ||
                     errBody.contains("PAYLOAD_TOO_LARGE", ignoreCase = true) ||
                     errBody.contains("Prompt too long", ignoreCase = true) ||
                     errBody.contains("context_length", ignoreCase = true)
@@ -590,14 +606,28 @@ class ExternalAiProviderClient(
             .take(maxChars)
     }
 
+    private fun sanitizeForJson(raw: String): String {
+        if (raw.isEmpty()) return ""
+        val sb = StringBuilder(raw.length)
+        for (ch in raw) {
+            when {
+                ch == '\u0000' -> continue
+                ch == '\n' || ch == '\r' || ch == '\t' -> sb.append(ch)
+                ch.code in 1..31 || ch.code == 127 -> sb.append(' ')
+                else -> sb.append(ch)
+            }
+        }
+        return sb.toString().trim()
+    }
+
     private fun stripReasoningTags(text: String): String {
         return text.replace(Regex("<think>.*?</think>", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE)), "")
             .trim()
     }
 
-    private fun bitmapToBase64Jpeg(bitmap: Bitmap): String {
-        val scaled = if (bitmap.width > 1024 || bitmap.height > 1024) {
-            val ratio = 1024f / maxOf(bitmap.width, bitmap.height)
+    private fun bitmapToBase64Jpeg(bitmap: Bitmap, maxDim: Int = 960, quality: Int = 80): String {
+        val scaled = if (bitmap.width > maxDim || bitmap.height > maxDim) {
+            val ratio = maxDim.toFloat() / maxOf(bitmap.width, bitmap.height).toFloat()
             Bitmap.createScaledBitmap(
                 bitmap,
                 (bitmap.width * ratio).toInt().coerceAtLeast(1),
@@ -608,7 +638,7 @@ class ExternalAiProviderClient(
             bitmap
         }
         val out = ByteArrayOutputStream()
-        scaled.compress(Bitmap.CompressFormat.JPEG, 82, out)
+        scaled.compress(Bitmap.CompressFormat.JPEG, quality, out)
         return Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
     }
 }

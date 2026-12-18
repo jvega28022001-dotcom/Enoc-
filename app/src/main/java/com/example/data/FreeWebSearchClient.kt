@@ -105,8 +105,13 @@ class FreeWebSearchClient {
                 .replace('-', ' ')
         }
 
+        // Expand temporal references before stripping filler words ("este año" -> current year 2026)
+        val currentYearStr = java.util.Calendar.getInstance().get(java.util.Calendar.YEAR).toString()
+        val temporallyExpanded = "$hintText $rawPrompt"
+            .replace(Regex("\\b(este año|este ano|this year|cette annee|cette année|año actual|current year)\\b", RegexOption.IGNORE_CASE), " $currentYearStr ")
+
         // Remove URLs and file bracket prefixes before tokenizing
-        val stripped = "$hintText $rawPrompt"
+        val stripped = temporallyExpanded
             .replace(Regex("https?://\\S+"), " ")
             .replace(Regex("\\[(PDF|ZIP|IMAGE|DOCUMENT):[^]]*]", RegexOption.IGNORE_CASE), " ")
             .replace(Regex("[^\\p{L}\\p{N}\\s#+]"), " ")
@@ -485,7 +490,14 @@ class FreeWebSearchClient {
     }
 
     private fun searchWikipedia(query: String, language: AppLanguage, limit: Int): List<WebSearchHit> {
-        val langHost = language.code.lowercase()
+        val primaryLang = language.code.lowercase()
+        val primaryHits = queryWikipediaHost(query, primaryLang, limit)
+        if (primaryHits.size >= 2 || primaryLang == "en") return primaryHits
+        val englishHits = queryWikipediaHost(query, "en", (limit - primaryHits.size).coerceAtLeast(2))
+        return (primaryHits + englishHits).distinctBy { it.url }.take(limit)
+    }
+
+    private fun queryWikipediaHost(query: String, langHost: String, limit: Int): List<WebSearchHit> {
         val encoded = URLEncoder.encode(query, StandardCharsets.UTF_8.name())
         val url = "https://$langHost.wikipedia.org/w/api.php?action=query&list=search&srsearch=$encoded&srlimit=${limit.coerceIn(1, 5)}&utf8=1&format=json"
         val req = Request.Builder()
@@ -510,7 +522,7 @@ class FreeWebSearchClient {
                     val slug = URLEncoder.encode(title.replace(' ', '_'), StandardCharsets.UTF_8.name())
                     add(
                         WebSearchHit(
-                            title = "$title (Wikipedia)",
+                            title = "$title (Wikipedia ${langHost.uppercase()})",
                             url = "https://$langHost.wikipedia.org/wiki/$slug",
                             snippet = snippet.take(320),
                             engine = "Wikipedia",
@@ -560,14 +572,51 @@ class FreeWebSearchClient {
     }
 
     private fun searchDuckDuckGoCascade(query: String, limit: Int): List<WebSearchHit> {
-        if (isCooledDown("ddg")) return emptyList()
-        val liteHits = runCatching { searchDuckDuckGoLite(query, limit) }.getOrDefault(emptyList())
-        if (liteHits.isNotEmpty()) return liteHits
-        val htmlHits = runCatching { searchDuckDuckGoHtml(query, limit) }.getOrDefault(emptyList())
-        if (htmlHits.isEmpty()) {
+        if (!isCooledDown("ddg")) {
+            val liteHits = runCatching { searchDuckDuckGoLite(query, limit) }.getOrDefault(emptyList())
+            if (liteHits.isNotEmpty()) return liteHits
+            val htmlHits = runCatching { searchDuckDuckGoHtml(query, limit) }.getOrDefault(emptyList())
+            if (htmlHits.isNotEmpty()) return htmlHits
             markCooldown("ddg", 90_000L)
         }
-        return htmlHits
+        return runCatching { searchDuckDuckGoInstantAnswer(query, limit) }.getOrDefault(emptyList())
+    }
+
+    private fun searchDuckDuckGoInstantAnswer(query: String, limit: Int): List<WebSearchHit> {
+        val encoded = URLEncoder.encode(query, StandardCharsets.UTF_8.name())
+        val req = Request.Builder()
+            .url("https://api.duckduckgo.com/?q=$encoded&format=json&no_html=1&skip_disambig=1")
+            .header("User-Agent", "EnocAndroidAssistant/4.0")
+            .get()
+            .build()
+
+        val body = client.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) return emptyList()
+            resp.body?.string().orEmpty()
+        }
+        if (body.isBlank() || !body.trimStart().startsWith("{")) return emptyList()
+        val json = JSONObject(body)
+        val out = mutableListOf<WebSearchHit>()
+        val abstractUrl = json.optString("AbstractURL").trim()
+        val abstractText = json.optString("AbstractText").trim()
+        val heading = json.optString("Heading").trim()
+        if (abstractUrl.startsWith("http") && abstractText.isNotBlank()) {
+            out += WebSearchHit(heading.ifBlank { query }.take(140), abstractUrl, abstractText.take(320), "DuckDuckGo")
+        }
+        val related = json.optJSONArray("RelatedTopics")
+        if (related != null) {
+            for (i in 0 until related.length()) {
+                if (out.size >= limit) break
+                val item = related.optJSONObject(i) ?: continue
+                val firstUrl = item.optString("FirstURL").trim()
+                val text = item.optString("Text").trim()
+                if (firstUrl.startsWith("http") && text.isNotBlank()) {
+                    val title = text.substringBefore(" - ").take(120)
+                    out += WebSearchHit(title, firstUrl, text.take(320), "DuckDuckGo")
+                }
+            }
+        }
+        return out
     }
 
     private fun searchDuckDuckGoLite(query: String, limit: Int): List<WebSearchHit> {

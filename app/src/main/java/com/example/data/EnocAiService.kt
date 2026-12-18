@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import android.util.Log
 import com.example.core.AttachmentKind
 import com.example.core.ChatAttachment
+import com.example.core.DocumentExtractor
 import com.example.i18n.AppLanguage
 import com.google.firebase.Firebase
 import com.google.firebase.ai.GenerativeModel
@@ -25,6 +26,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
+import java.text.Normalizer
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -340,8 +342,10 @@ class EnocAiService(
             appendLine("[Biblioteca Viva (fuentes de solo lectura cargadas por el usuario)]")
             appendLine("Consulta estos documentos cuando respondan a la pregunta y cita explícitamente el título del documento utilizado. Nunca alteres los datos originales.")
             consultedDocs.forEach { doc ->
-                appendLine("--- DOCUMENTO: ${doc.title} (${doc.fileName}, v${doc.version}) ---")
-                appendLine(doc.content.take(7_000))
+                val cleanTitle = DocumentExtractor.sanitizeText(doc.title)
+                val cleanDocText = DocumentExtractor.sanitizeText(doc.content).take(7_000)
+                appendLine("--- DOCUMENTO: $cleanTitle (${doc.fileName}, v${doc.version}) ---")
+                appendLine(cleanDocText)
                 appendLine("--- FIN DOCUMENTO ---")
             }
         }
@@ -365,7 +369,8 @@ class EnocAiService(
         if (pdfs.isEmpty()) return false
         return pdfs.all { pdf ->
             val hasReadableText = pdf.extractedText.length >= 250 &&
-                !pdf.extractedText.contains("Documento PDF indexado", ignoreCase = true)
+                !pdf.extractedText.contains("Documento PDF indexado", ignoreCase = true) &&
+                !pdf.extractedText.contains("PDF adjuntado (", ignoreCase = true)
             // Always prefer clean extracted text when available so multi-page PDFs (even small KB files like 127 KB / 18 pages)
             // don't explode Gemini's free-tier multimodal page-image token budget.
             hasReadableText
@@ -826,6 +831,23 @@ class EnocAiService(
         settings: UserSettings,
         activeMemories: List<MemoryItem>,
     ): ProjectActionProposal {
+        val lowerInstr = normalizeSearchText(instruction)
+        val fastDelete = Regex("\\b(elimina|eliminar|borra|borrar|quita|quitar|suprime|suprimir|delete|remove)\\b").containsMatchIn(lowerInstr)
+        val fastDuplicate = Regex("\\b(duplica|duplicar|copia|copiar|clona|clonar|duplicate|clone)\\b").containsMatchIn(lowerInstr)
+
+        // Instant deterministic fast-path for destructive/structural commands (no LLM roundtrip needed; never fails on rate limit)
+        if ((fastDelete || fastDuplicate) && allPages.isNotEmpty()) {
+            val quickTarget = resolveTargetProjectPage("", instruction, allPages, currentPage)
+            if (quickTarget != null) {
+                return parseProposalJson(
+                    rawJson = "",
+                    instruction = instruction,
+                    allPages = allPages,
+                    currentPage = currentPage,
+                )
+            }
+        }
+
         val pagesSummary = if (allPages.isEmpty()) {
             "(Espacio de Proyectos actualmente vacío)"
         } else {
@@ -881,7 +903,7 @@ class EnocAiService(
             if (attachedSourceText.isNotBlank()) {
                 appendLine()
                 appendLine("[Material o archivo proporcionado para transcribir/analizar]")
-                appendLine(attachedSourceText.take(6_000))
+                appendLine(DocumentExtractor.sanitizeText(attachedSourceText).take(6_000))
             }
             appendLine()
             appendLine("Instrucción del usuario: \"$instruction\"")
@@ -908,14 +930,22 @@ class EnocAiService(
             if (geminiErr is CancellationException && geminiErr !is TimeoutCancellationException) {
                 throw geminiErr
             }
-            externalAiClient.generateWithRotation(
-                systemPrompt = sysPrompt,
-                historyMessages = emptyList(),
-                userPrompt = plannerPrompt,
-                attachments = emptyList(),
-                effortLevel = EffortLevel.FAST,
-                onDelta = {},
-            ).first
+            runCatching {
+                externalAiClient.generateWithRotation(
+                    systemPrompt = sysPrompt,
+                    historyMessages = emptyList(),
+                    userPrompt = plannerPrompt,
+                    attachments = emptyList(),
+                    effortLevel = EffortLevel.FAST,
+                    onDelta = {},
+                ).first
+            }.getOrElse { extErr ->
+                if (extErr is CancellationException && extErr !is TimeoutCancellationException) {
+                    throw extErr
+                }
+                Log.w(TAG, "Project planner LLM fallback triggered: ${extErr.localizedMessage}")
+                ""
+            }
         }
 
         return parseProposalJson(
@@ -924,6 +954,68 @@ class EnocAiService(
             allPages = allPages,
             currentPage = currentPage,
         )
+    }
+
+    private fun normalizeSearchText(raw: String): String {
+        val decomposed = Normalizer.normalize(raw.lowercase(Locale.ROOT), Normalizer.Form.NFD)
+        return decomposed
+            .replace(Regex("\\p{InCombiningDiacriticalMarks}+"), "")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+    }
+
+    private fun resolveTargetProjectPage(
+        rawTargetId: String,
+        instruction: String,
+        allPages: List<ProjectPage>,
+        currentPage: ProjectPage?,
+    ): ProjectPage? {
+        if (allPages.isEmpty()) return null
+        if (rawTargetId.isNotBlank()) {
+            allPages.firstOrNull { it.id == rawTargetId }?.let { return it }
+        }
+
+        val normInstr = normalizeSearchText(instruction)
+        val instrTokens = normInstr.split(Regex("[^\\p{L}\\p{N}]+"))
+            .filter { it.length >= 3 && it !in setOf("pagina", "subpagina", "proyecto", "proyectos", "esta", "este", "favor", "enoc", "ahora") }
+            .toSet()
+
+        // 1. Explicit "última página" / "reciente"
+        if (Regex("\\b(ultima|ultimo|reciente|mas nueva|ultima creada)\\b").containsMatchIn(normInstr)) {
+            val latest = allPages.maxByOrNull { it.updatedAt?.toDate()?.time ?: it.createdAt?.toDate()?.time ?: 0L }
+            if (latest != null) return latest
+        }
+
+        // 2. Explicit title substring match (prioritize longest matching title so user can delete another page while viewing one)
+        val explicitTitleMatch = allPages
+            .filter { it.title.isNotBlank() }
+            .sortedByDescending { it.title.length }
+            .firstOrNull { page ->
+                val normTitle = normalizeSearchText(page.title)
+                normTitle.length >= 2 && normInstr.contains(normTitle)
+            }
+        if (explicitTitleMatch != null) return explicitTitleMatch
+
+        // 3. Fuzzy token overlap match if user didn't use exact title
+        val fuzzyMatch = allPages.mapNotNull { page ->
+            val titleTokens = normalizeSearchText(page.title)
+                .split(Regex("[^\\p{L}\\p{N}]+"))
+                .filter { it.length >= 3 }
+            if (titleTokens.isEmpty()) return@mapNotNull null
+            val hits = titleTokens.count { it in instrTokens }
+            val ratio = hits.toFloat() / titleTokens.size.toFloat()
+            if (hits > 0 && ratio >= 0.5f) page to (hits * 10 + (ratio * 10).toInt()) else null
+        }.maxByOrNull { it.second }?.first
+        if (fuzzyMatch != null) return fuzzyMatch
+
+        // 4. Current open page
+        if (currentPage != null) return currentPage
+
+        // 5. If user said "bórrala / elimina la página / duplica" and there is only 1 page in Proyectos
+        if (allPages.size == 1 && Regex("\\b(pagina|proyecto|esta|esa|la|borra|elimina|duplica|copia)\\b").containsMatchIn(normInstr)) {
+            return allPages.first()
+        }
+        return null
     }
 
     private fun parseProposalJson(
@@ -937,24 +1029,23 @@ class EnocAiService(
 
         val rawType = obj?.optString("actionType").orEmpty().uppercase(Locale.ROOT)
         val lowerInstr = instruction.lowercase(Locale.ROOT)
+        val normInstr = normalizeSearchText(instruction)
 
         val actionType = EnocProjectActionType.entries.firstOrNull { it.name == rawType } ?: when {
-            Regex("\\b(elimina|borra|quitar|delete|remove)\\b").containsMatchIn(lowerInstr) -> EnocProjectActionType.DELETE_PAGE
-            Regex("\\b(duplica|copia|clona|duplicate|clone)\\b").containsMatchIn(lowerInstr) -> EnocProjectActionType.DUPLICATE_PAGE
-            Regex("\\b(transcribe|transcribir|transcripción|dicta|anota)\\b").containsMatchIn(lowerInstr) -> EnocProjectActionType.APPEND_TRANSCRIPTION
-            Regex("\\b(portada|cover|banner)\\b").containsMatchIn(lowerInstr) -> EnocProjectActionType.UPDATE_COVER
-            Regex("\\b(adjunta|genera|crea|elabora)\\b.{0,24}\\b(pdf|zip|imagen|image|documento|archivo)\\b").containsMatchIn(lowerInstr) -> EnocProjectActionType.ATTACH_GENERATED_FILE
-            Regex("\\b(edita|actualiza|modifica|mejora|añade|agrega|reescribe|edit|update)\\b").containsMatchIn(lowerInstr) && currentPage != null -> EnocProjectActionType.EDIT_PAGE
+            Regex("\\b(elimina|eliminar|borra|borrar|quita|quitar|suprime|delete|remove)\\b").containsMatchIn(normInstr) -> EnocProjectActionType.DELETE_PAGE
+            Regex("\\b(duplica|duplicar|copia|copiar|clona|clonar|duplicate|clone)\\b").containsMatchIn(normInstr) -> EnocProjectActionType.DUPLICATE_PAGE
+            Regex("\\b(transcribe|transcribir|transcripcion|dicta|anota)\\b").containsMatchIn(normInstr) -> EnocProjectActionType.APPEND_TRANSCRIPTION
+            Regex("\\b(portada|cover|banner)\\b").containsMatchIn(normInstr) -> EnocProjectActionType.UPDATE_COVER
+            Regex("\\b(adjunta|genera|crea|elabora)\\b.{0,24}\\b(pdf|zip|imagen|image|documento|archivo)\\b").containsMatchIn(normInstr) -> EnocProjectActionType.ATTACH_GENERATED_FILE
+            Regex("\\b(edita|actualiza|modifica|mejora|anade|agrega|reescribe|edit|update)\\b").containsMatchIn(normInstr) && currentPage != null -> EnocProjectActionType.EDIT_PAGE
             else -> EnocProjectActionType.CREATE_PAGE
         }
 
         val rawTargetId = obj?.optString("targetPageId").orEmpty().trim()
-        val resolvedTarget = allPages.firstOrNull { it.id == rawTargetId }
-            ?: currentPage
-            ?: allPages.firstOrNull { page -> page.title.isNotBlank() && lowerInstr.contains(page.title.lowercase(Locale.ROOT)) }
+        val resolvedTarget = resolveTargetProjectPage(rawTargetId, instruction, allPages, currentPage)
 
         val rawParentId = obj?.optString("parentPageId").orEmpty().trim()
-        val wantsSubpage = lowerInstr.contains("subpágina") || lowerInstr.contains("subpagina") || lowerInstr.contains("subpage")
+        val wantsSubpage = normInstr.contains("subpagina") || normInstr.contains("subpage")
         val resolvedParentId = when {
             allPages.any { it.id == rawParentId } -> rawParentId
             wantsSubpage && currentPage != null -> currentPage.id
@@ -968,7 +1059,11 @@ class EnocAiService(
                 EnocProjectActionType.EDIT_PAGE, EnocProjectActionType.APPEND_TRANSCRIPTION,
                 EnocProjectActionType.UPDATE_COVER, EnocProjectActionType.ATTACH_GENERATED_FILE ->
                     resolvedTarget?.title ?: instruction.take(60)
-                else -> instruction.take(64).ifBlank { "Nuevo Proyecto" }
+                else -> instruction
+                    .replace(Regex("^(crea|créame|creame|hazme|genera|nueva)\\s+(una\\s+)?(página|pagina|subpágina|subpagina|proyecto)\\s*(llamada|titulada|sobre|de)?\\s*", RegexOption.IGNORE_CASE), "")
+                    .trim()
+                    .take(64)
+                    .ifBlank { "Nuevo Proyecto" }
             }
         }
 

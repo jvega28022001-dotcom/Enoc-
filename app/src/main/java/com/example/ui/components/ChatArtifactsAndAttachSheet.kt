@@ -184,28 +184,24 @@ fun AttachmentsPreviewStrip(
                     if (att.kind != AttachmentKind.IMAGE && att.extractedText.isNotBlank()) {
                         IconButton(
                             onClick = { onSaveToLibrary(att) },
-                            modifier = Modifier.size(28.dp),
                         ) {
                             Icon(
                                 imageVector = Icons.Outlined.BookmarkAdd,
                                 contentDescription = "Guardar en Biblioteca",
                                 tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(16.dp),
+                                modifier = Modifier.size(18.dp),
                             )
                         }
                     }
 
                     IconButton(
                         onClick = { onRemove(att.id) },
-                        modifier = Modifier
-                            .size(26.dp)
-                            .clip(CircleShape),
                     ) {
                         Icon(
                             imageVector = Icons.Filled.Close,
                             contentDescription = "Quitar adjunto",
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(15.dp),
+                            modifier = Modifier.size(18.dp),
                         )
                     }
                 }

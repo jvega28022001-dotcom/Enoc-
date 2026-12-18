@@ -75,8 +75,8 @@ class AiHordeTextClient {
             }
         }
 
-        // Poll up to ~40 seconds (every 2.5s)
-        val deadline = System.currentTimeMillis() + 40_000L
+        // Poll up to ~48 seconds (every 2.5s)
+        val deadline = System.currentTimeMillis() + 48_000L
         while (System.currentTimeMillis() < deadline) {
             currentCoroutineContext().ensureActive()
             delay(2_500L)
@@ -119,20 +119,34 @@ class AiHordeTextClient {
         userPrompt: String,
     ): String = buildString {
         append("<|im_start|>system\n")
-        append(systemPrompt.trim().take(2_800))
+        append(sanitizeForJson(systemPrompt).take(2_800))
         append("<|im_end|>\n")
 
         historyMessages.takeLast(4).forEach { msg ->
             val role = if (msg.role == "USER") "user" else "assistant"
-            val snippet = msg.content.trim().take(500)
+            val snippet = sanitizeForJson(msg.content).take(500)
             if (snippet.isNotBlank()) {
                 append("<|im_start|>$role\n$snippet<|im_end|>\n")
             }
         }
 
         append("<|im_start|>user\n")
-        append(userPrompt.trim().take(4_000))
+        append(sanitizeForJson(userPrompt).take(4_000))
         append("<|im_end|>\n<|im_start|>assistant\n")
+    }
+
+    private fun sanitizeForJson(raw: String): String {
+        if (raw.isEmpty()) return ""
+        val sb = StringBuilder(raw.length)
+        for (ch in raw) {
+            when {
+                ch == '\u0000' -> continue
+                ch == '\n' || ch == '\r' || ch == '\t' -> sb.append(ch)
+                ch.code in 1..31 || ch.code == 127 -> sb.append(' ')
+                else -> sb.append(ch)
+            }
+        }
+        return sb.toString().trim()
     }
 
     private fun cleanOutput(raw: String): String {

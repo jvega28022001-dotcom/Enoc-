@@ -1,6 +1,8 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -20,9 +22,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.outlined.CloudDownload
 import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.MenuBook
 import androidx.compose.material.icons.outlined.Psychology
+import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Save
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Terminal
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -30,9 +36,11 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.SecondaryTabRow
+import androidx.compose.material3.SecondaryScrollableTabRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Tab
@@ -48,9 +56,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.CustomCommand
+import com.example.data.LocalWikiArticle
 import com.example.data.MemoryCategory
 import com.example.data.MemoryItem
 import com.example.data.UiState
@@ -60,6 +71,9 @@ import com.example.ui.components.EnocEmptyState
 import com.example.ui.components.GoldSilverDivider
 import com.example.ui.components.MetallicBadge
 import com.example.viewmodel.EnocViewModel
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -71,6 +85,9 @@ fun MemoryScreen(
     val memoriesUi by viewModel.memoriesState.collectAsStateWithLifecycle()
     val commandsUi by viewModel.commandsState.collectAsStateWithLifecycle()
     val settings by viewModel.userSettings.collectAsStateWithLifecycle()
+    val localPrefs by viewModel.localPreferences.collectAsStateWithLifecycle()
+    val wikiState by viewModel.localWikiState.collectAsStateWithLifecycle()
+    val networkStatus by viewModel.networkStatus.collectAsStateWithLifecycle()
 
     val memories = (memoriesUi as? UiState.Success)?.data.orEmpty()
     val commands = (commandsUi as? UiState.Success)?.data.orEmpty()
@@ -133,10 +150,33 @@ fun MemoryScreen(
                             Spacer(Modifier.width(4.dp))
                             Text(strings.addCommand)
                         }
+                        3 -> Button(
+                            onClick = {
+                                if (wikiState.downloadedPacks.isEmpty()) {
+                                    viewModel.downloadAllWikipediaPacks(currentLanguage)
+                                } else {
+                                    viewModel.updateAllWikipediaPacks(currentLanguage)
+                                }
+                            },
+                            enabled = !wikiState.isDownloading,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.testTag("wiki_header_action_button"),
+                        ) {
+                            Icon(
+                                imageVector = if (wikiState.downloadedPacks.isEmpty()) Icons.Outlined.CloudDownload else Icons.Outlined.Refresh,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Text(if (wikiState.downloadedPacks.isEmpty()) "Descargar" else "Actualizar")
+                        }
                     }
                 }
 
-                SecondaryTabRow(selectedTabIndex = selectedTab) {
+                SecondaryScrollableTabRow(
+                    selectedTabIndex = selectedTab,
+                    edgePadding = 12.dp,
+                ) {
                     Tab(
                         selected = selectedTab == 0,
                         onClick = { selectedTab = 0 },
@@ -151,6 +191,15 @@ fun MemoryScreen(
                         selected = selectedTab == 2,
                         onClick = { selectedTab = 2 },
                         text = { Text(strings.tabInstructions, maxLines = 1) },
+                    )
+                    Tab(
+                        selected = selectedTab == 3,
+                        onClick = { selectedTab = 3 },
+                        text = {
+                            val badge = if (wikiState.totalArticles > 0) " (${wikiState.totalArticles})" else ""
+                            Text("Wikipedia Local$badge", maxLines = 1)
+                        },
+                        modifier = Modifier.testTag("tab_local_wikipedia"),
                     )
                 }
             }
@@ -204,7 +253,7 @@ fun MemoryScreen(
                 }
             }
 
-            else -> {
+            2 -> {
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
@@ -317,6 +366,15 @@ fun MemoryScreen(
                         Text(strings.saveChanges)
                     }
                 }
+            }
+
+            else -> {
+                WikipediaLocalTabContent(
+                    viewModel = viewModel,
+                    currentLanguage = currentLanguage,
+                    localWikiEnabled = localPrefs.localWikipediaEnabled,
+                    isOnline = networkStatus.isOnline,
+                )
             }
         }
     }
@@ -563,4 +621,422 @@ private fun AddCommandDialog(
             TextButton(onClick = onDismiss) { Text(strings.cancel) }
         },
     )
+}
+
+@Composable
+private fun WikipediaLocalTabContent(
+    viewModel: EnocViewModel,
+    currentLanguage: AppLanguage,
+    localWikiEnabled: Boolean,
+    isOnline: Boolean,
+) {
+    val wikiState by viewModel.localWikiState.collectAsStateWithLifecycle()
+    val curatedPacks = remember { viewModel.localWikiStore.curatedPacks }
+
+    var customTopic by remember { mutableStateOf("") }
+    var searchQuery by remember { mutableStateOf("") }
+    var searchResults by remember { mutableStateOf<List<LocalWikiArticle>>(emptyList()) }
+    var expandedArticleId by remember { mutableStateOf<Long?>(null) }
+
+    LaunchedEffect(searchQuery, wikiState.totalArticles) {
+        searchResults = if (wikiState.totalArticles > 0) {
+            viewModel.searchLocalWikipediaArticles(searchQuery, limit = 10)
+        } else {
+            emptyList()
+        }
+    }
+
+    val isCurrentlyActiveOffline = !isOnline && localWikiEnabled && wikiState.totalArticles > 0
+    val autoModeLabel = when {
+        !localWikiEnabled -> "Desactivada manualmente"
+        isCurrentlyActiveOffline -> "ACTIVA automáticamente (Modo sin conexión)"
+        isOnline && wikiState.totalArticles > 0 -> "En espera · Desactivada automáticamente (estás Online)"
+        isOnline -> "Lista para descargar · Se activará solo cuando estés Offline"
+        else -> "Sin paquetes aún · Descarga cuando tengas internet"
+    }
+
+    val dateFormatter = remember { SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.getDefault()) }
+
+    LazyColumn(
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+        modifier = Modifier.fillMaxSize(),
+    ) {
+        item(key = "wiki_status_card") {
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = if (isCurrentlyActiveOffline) {
+                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f)
+                } else {
+                    MaterialTheme.colorScheme.surfaceContainer
+                },
+                border = BorderStroke(
+                    1.dp,
+                    if (isCurrentlyActiveOffline) MaterialTheme.colorScheme.primary
+                    else MaterialTheme.colorScheme.outlineVariant,
+                ),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Búsqueda de Enoc en Wikipedia Local",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            Text(
+                                text = "Se activa automáticamente cuando estás sin conexión y se desactiva automáticamente al volver a estar online.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        Switch(
+                            checked = localWikiEnabled,
+                            onCheckedChange = { viewModel.setLocalWikipediaEnabled(it) },
+                            modifier = Modifier.testTag("local_wikipedia_switch"),
+                        )
+                    }
+
+                    GoldSilverDivider()
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        MetallicBadge(
+                            text = autoModeLabel,
+                            icon = Icons.Outlined.MenuBook,
+                            accentGold = isCurrentlyActiveOffline || localWikiEnabled,
+                        )
+                    }
+
+                    Text(
+                        text = "${wikiState.totalArticles} artículos en el dispositivo · ${formatWikiBytes(wikiState.dbSizeBytes)}",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+
+                    AnimatedVisibility(visible = wikiState.isDownloading) {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            LinearProgressIndicator(
+                                progress = { wikiState.progressFraction.coerceIn(0f, 1f) },
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            Text(
+                                text = wikiState.progressLabel.ifBlank { "Descargando artículos de Wikipedia..." },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+
+                    wikiState.lastError?.takeIf { it.isNotBlank() }?.let { err ->
+                        Text(
+                            text = err,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Button(
+                            onClick = { viewModel.downloadAllWikipediaPacks(currentLanguage) },
+                            enabled = !wikiState.isDownloading,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Icon(Icons.Outlined.CloudDownload, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Descargar todo", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        OutlinedButton(
+                            onClick = { viewModel.updateAllWikipediaPacks(currentLanguage) },
+                            enabled = !wikiState.isDownloading && wikiState.downloadedPacks.isNotEmpty(),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Icon(Icons.Outlined.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Actualizar todo", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                }
+            }
+        }
+
+        item(key = "wiki_custom_topic") {
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surfaceContainer,
+                border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = "Descargar paquete por tema específico",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        OutlinedTextField(
+                            value = customTopic,
+                            onValueChange = { customTopic = it },
+                            placeholder = { Text("Ej.: Inteligencia artificial, Anime, Medicina…") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.weight(1f),
+                        )
+                        Button(
+                            onClick = {
+                                val t = customTopic.trim()
+                                if (t.isNotBlank()) {
+                                    customTopic = ""
+                                    viewModel.downloadCustomWikipediaTopic(t, currentLanguage)
+                                }
+                            },
+                            enabled = !wikiState.isDownloading && customTopic.trim().length >= 2,
+                            shape = RoundedCornerShape(12.dp),
+                        ) {
+                            Text("Bajar")
+                        }
+                    }
+                }
+            }
+        }
+
+        item(key = "wiki_packs_header") {
+            Text(
+                text = "Paquetes de enciclopedia (${wikiState.downloadedPacks.size} descargados)",
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.primary,
+                fontWeight = FontWeight.Bold,
+            )
+        }
+
+        items(curatedPacks, key = { "curated_${it.packId}" }) { spec ->
+            val installed = wikiState.downloadedPacks.firstOrNull { it.packId == spec.packId }
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surfaceContainer,
+                border = BorderStroke(
+                    0.75.dp,
+                    if (installed != null) MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+                    else MaterialTheme.colorScheme.outlineVariant,
+                ),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = spec.title,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            Text(
+                                text = spec.description,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        if (installed != null) {
+                            IconButton(onClick = { viewModel.deleteWikipediaPack(installed.packId) }) {
+                                Icon(
+                                    imageVector = Icons.Outlined.DeleteOutline,
+                                    contentDescription = "Eliminar paquete",
+                                    tint = MaterialTheme.colorScheme.error,
+                                )
+                            }
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = if (installed != null) {
+                                "${installed.articleCount} artículos (${installed.lang}) · ${dateFormatter.format(Date(installed.updatedAtMs))}"
+                            } else {
+                                "${spec.topicsEs.size} artículos listos para descargar"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        OutlinedButton(
+                            onClick = { viewModel.downloadWikipediaPack(spec.packId, currentLanguage) },
+                            enabled = !wikiState.isDownloading,
+                            shape = RoundedCornerShape(10.dp),
+                        ) {
+                            Icon(
+                                imageVector = if (installed != null) Icons.Outlined.Refresh else Icons.Outlined.CloudDownload,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Text(if (installed != null) "Actualizar" else "Descargar")
+                        }
+                    }
+                }
+            }
+        }
+
+        val customDownloaded = wikiState.downloadedPacks.filter { it.isCustomTopic }
+        if (customDownloaded.isNotEmpty()) {
+            items(customDownloaded, key = { "custom_${it.packId}" }) { pack ->
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(pack.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                            Text(
+                                "${pack.articleCount} artículos (${pack.lang}) · ${dateFormatter.format(Date(pack.updatedAtMs))}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        IconButton(
+                            onClick = {
+                                val topic = pack.title.removePrefix("Tema: ").trim()
+                                viewModel.downloadCustomWikipediaTopic(topic, currentLanguage)
+                            },
+                            enabled = !wikiState.isDownloading,
+                        ) {
+                            Icon(Icons.Outlined.Refresh, contentDescription = "Actualizar tema")
+                        }
+                        IconButton(onClick = { viewModel.deleteWikipediaPack(pack.packId) }) {
+                            Icon(
+                                Icons.Outlined.DeleteOutline,
+                                contentDescription = "Eliminar tema",
+                                tint = MaterialTheme.colorScheme.error,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        if (wikiState.totalArticles > 0) {
+            item(key = "wiki_local_search") {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "Explorar Wikipedia Local",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        TextButton(onClick = { viewModel.clearAllWikipedia() }) {
+                            Text("Vaciar base", color = MaterialTheme.colorScheme.error)
+                        }
+                    }
+                    OutlinedTextField(
+                        value = searchQuery,
+                        onValueChange = { searchQuery = it },
+                        placeholder = { Text("Buscar artículos descargados sin conexión…") },
+                        leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
+                        singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            }
+
+            items(searchResults, key = { "art_${it.id}" }) { article ->
+                val expanded = expandedArticleId == article.id
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable {
+                            expandedArticleId = if (expanded) null else article.id
+                        },
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = article.title,
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.primary,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.weight(1f),
+                            )
+                            MetallicBadge(text = article.lang)
+                        }
+                        Text(
+                            text = if (expanded) article.body else article.summary,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = if (expanded) Int.MAX_VALUE else 3,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        if (expanded && article.url.isNotBlank()) {
+                            Text(
+                                text = article.url,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.secondary,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun formatWikiBytes(bytes: Long): String = when {
+    bytes <= 0L -> "0 KB"
+    bytes < 1024L * 1024L -> "${(bytes / 1024L).coerceAtLeast(1L)} KB"
+    else -> String.format(Locale.US, "%.2f MB", bytes / (1024.0 * 1024.0))
 }

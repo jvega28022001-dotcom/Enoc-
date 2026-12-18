@@ -9,9 +9,11 @@ import com.example.core.ArtifactGenerator
 import com.example.core.AttachmentKind
 import com.example.core.ChatAttachment
 import com.example.core.GeneratedArtifact
+import com.example.core.LocalPreferences
 import com.example.core.NetworkMonitor
 import com.example.core.NetworkStatus
 import com.example.core.NotificationHelper
+import com.example.core.PreferencesManager
 import com.example.core.ProjectAttachmentMeta
 import com.example.core.ProjectMediaStore
 import com.example.core.TaskScheduler
@@ -28,6 +30,9 @@ import com.example.data.EnocProjectActionType
 import com.example.data.EnocRepository
 import com.example.data.LibraryCategory
 import com.example.data.LibraryDocument
+import com.example.data.LocalWikiArticle
+import com.example.data.LocalWikiSnapshot
+import com.example.data.LocalWikipediaStore
 import com.example.data.MemoryCategory
 import com.example.data.MemoryItem
 import com.example.data.PersistentTask
@@ -125,6 +130,17 @@ class EnocViewModel(
 
     private val _artifacts = MutableStateFlow<List<GeneratedArtifact>>(emptyList())
     val artifacts: StateFlow<List<GeneratedArtifact>> = _artifacts.asStateFlow()
+
+    private val prefsManager = PreferencesManager(appContext)
+    val localPreferences: StateFlow<LocalPreferences> = prefsManager.preferencesFlow
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.Eagerly,
+            initialValue = LocalPreferences(),
+        )
+
+    val localWikiStore = LocalWikipediaStore(appContext)
+    val localWikiState: StateFlow<LocalWikiSnapshot> = localWikiStore.state
 
     val networkStatus: StateFlow<NetworkStatus> = NetworkMonitor.observe(appContext)
         .stateIn(
@@ -399,10 +415,19 @@ class EnocViewModel(
         val attachments = _chatUiState.value.attachments
         if ((trimmed.isEmpty() && attachments.isEmpty()) || _chatUiState.value.isGenerating) return
 
-        // Immediate connectivity check (works seamlessly over both Wi-Fi and Mobile Data)
-        if (!NetworkMonitor.currentStatus(appContext).isOnline) {
+        val isOnline = NetworkMonitor.currentStatus(appContext).isOnline
+        val wikiEnabled = localPreferences.value.localWikipediaEnabled
+        val wikiHasArticles = localWikiStore.state.value.totalArticles > 0
+        val useOfflineWikipedia = !isOnline && wikiEnabled && wikiHasArticles
+
+        if (!isOnline && !useOfflineWikipedia && !isExplicitProjectWorkspaceCommand(trimmed)) {
+            val hint = when {
+                !wikiEnabled -> "Wikipedia Local está desactivada; actívala en Memoria → Wikipedia para consultar sin internet."
+                !wikiHasArticles -> "Descarga paquetes en Memoria → Wikipedia para consultar a Enoc sin conexión."
+                else -> "Verifica tu Wi-Fi o datos móviles para conectar con Enoc."
+            }
             _chatUiState.value = _chatUiState.value.copy(
-                errorMessage = "Sin conexión a Internet. Verifica tu Wi-Fi o datos móviles para conectar con Enoc.",
+                errorMessage = "Sin conexión a Internet. $hint",
             )
             return
         }
@@ -526,8 +551,76 @@ class EnocViewModel(
                     lastFailedUserSaved = true
                 }
 
-                when (effectiveMode) {
-                    ChatCreationMode.IMAGE -> {
+                when {
+                    useOfflineWikipedia && (effectiveMode == ChatCreationMode.IMAGE || effectiveMode == ChatCreationMode.ZIP) -> {
+                        _chatUiState.value = _chatUiState.value.copy(
+                            isGenerating = false,
+                            isGeneratingImage = false,
+                            streamingText = "",
+                            errorMessage = "Sin conexión a Internet: generar imágenes o paquetes ZIP requiere conexión, pero puedes hacer consultas en el chat usando Wikipedia Local.",
+                        )
+                        return@launch
+                    }
+
+                    useOfflineWikipedia -> {
+                        val offlineStart = System.currentTimeMillis()
+                        val wikiHits = localWikiStore.searchLocalArticles(cleanedPrompt, limit = 6)
+                        val relevantDocs = aiService.selectRelevantLibraryDocs(cleanedPrompt, libraryDocs)
+                        val offlineReply = localWikiStore.buildOfflineAssistantReply(
+                            rawPrompt = cleanedPrompt,
+                            wikiHits = wikiHits,
+                            libraryDocs = relevantDocs,
+                            language = language,
+                        )
+                        val offlineLatency = (System.currentTimeMillis() - offlineStart).coerceAtLeast(1L)
+                        val cited = buildList {
+                            wikiHits.forEach { add("[Wikipedia Local] ${it.title} · ${it.url}") }
+                            relevantDocs.forEach { add("Biblioteca: ${it.title}") }
+                        }
+
+                        if (effectiveMode == ChatCreationMode.PDF) {
+                            val pdfArtifact = ArtifactGenerator.createPdf(
+                                context = appContext,
+                                conversationId = convId,
+                                title = cleanedPrompt.take(72),
+                                bodyText = offlineReply,
+                                sources = cited,
+                            )
+                            registerArtifact(pdfArtifact)
+                        } else if (effectiveMode == ChatCreationMode.DOCUMENT) {
+                            val docArtifact = ArtifactGenerator.createDocument(
+                                context = appContext,
+                                conversationId = convId,
+                                title = cleanedPrompt.take(72),
+                                bodyText = offlineReply,
+                                extension = "md",
+                                sources = cited,
+                            )
+                            registerArtifact(docArtifact)
+                        }
+
+                        repository.addMessage(
+                            userId = currentUserId,
+                            convId = convId,
+                            role = "ASSISTANT",
+                            content = offlineReply,
+                            usedWebSearch = false,
+                            modelUsed = "Wikipedia Local (Offline)",
+                            latencyMs = offlineLatency,
+                            citedSources = cited.take(20),
+                            commandUsed = matchedCommand?.trigger,
+                            effortLevel = effort,
+                        )
+                        repository.addAuditLog(
+                            userId = currentUserId,
+                            actionType = "OFFLINE_WIKIPEDIA",
+                            summary = "Wikipedia Local (${wikiHits.size} artículos): ${cleanedPrompt.take(100)}",
+                            status = "COMPLETED",
+                            latencyMs = offlineLatency,
+                        )
+                    }
+
+                    effectiveMode == ChatCreationMode.IMAGE -> {
                         val inputBitmap = attachments.firstOrNull { it.bitmap != null }?.bitmap
                         val imgRes = aiService.generateImage(
                             promptText = cleanedPrompt,
@@ -562,7 +655,7 @@ class EnocViewModel(
                         showMessage("Imagen generada y lista para guardar o compartir")
                     }
 
-                    ChatCreationMode.ZIP -> {
+                    effectiveMode == ChatCreationMode.ZIP -> {
                         val spec = aiService.generateZipBundleFiles(
                             promptText = cleanedPrompt,
                             attachments = attachments,
@@ -612,7 +705,7 @@ class EnocViewModel(
                         showMessage("Archivo ZIP creado (${spec.files.size} archivos)")
                     }
 
-                    ChatCreationMode.PDF, ChatCreationMode.DOCUMENT, ChatCreationMode.CHAT -> {
+                    else -> {
                         val augmentedPrompt = when (effectiveMode) {
                             ChatCreationMode.PDF ->
                                 "Redacta un documento editorial completo, claro y bien estructurado (con título, secciones, puntos clave y conclusiones) listo para compilar en PDF sobre: $cleanedPrompt"
@@ -726,13 +819,13 @@ class EnocViewModel(
                 lastFailedPrompt = rawPrompt
                 lastFailedAttachments = attachments
                 lastFailedMode = effectiveMode
+                val attNote = if (attachments.isNotEmpty()) " (pulsa Reintentar para reenviar con tus adjuntos)" else ""
                 _chatUiState.value = _chatUiState.value.copy(
                     isGenerating = false,
                     isGeneratingImage = false,
                     streamingText = "",
-                    attachments = attachments,
                     canRetryLast = true,
-                    errorMessage = "La generación tardó demasiado. Verifica tu conexión Wi-Fi o datos móviles e intenta nuevamente.",
+                    errorMessage = "La generación tardó demasiado. Verifica tu conexión Wi-Fi o datos móviles e intenta nuevamente$attNote.",
                 )
             } catch (e: CancellationException) {
                 throw e
@@ -742,6 +835,7 @@ class EnocViewModel(
                 lastFailedAttachments = attachments
                 lastFailedMode = effectiveMode
                 val rawErr = e.localizedMessage ?: "Error al conectar con el modelo de IA."
+                val attNote = if (attachments.isNotEmpty()) "\n(Pulsa Reintentar para conservar tus archivos adjuntos)" else ""
                 val friendlyErr = when {
                     rawErr.contains("Gemini:", ignoreCase = true) -> rawErr
                     rawErr.contains("FREE_LIMIT", ignoreCase = true) || rawErr.contains("402") -> {
@@ -755,12 +849,11 @@ class EnocViewModel(
                         }
                     }
                     else -> rawErr
-                }
+                } + attNote
                 _chatUiState.value = _chatUiState.value.copy(
                     isGenerating = false,
                     isGeneratingImage = false,
                     streamingText = "",
-                    attachments = attachments,
                     canRetryLast = true,
                     errorMessage = friendlyErr,
                 )
@@ -979,6 +1072,89 @@ class EnocViewModel(
             }
         }
     }
+
+    // ---- Wikipedia Local (Offline Auto-Switch + On-Demand Downloader) ----
+
+    fun setLocalWikipediaEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            prefsManager.setLocalWikipediaEnabled(enabled)
+            val statusMsg = if (enabled) {
+                "Wikipedia Local activada (se usará automáticamente sin conexión y se pausará al volver online)"
+            } else {
+                "Búsqueda de Enoc en Wikipedia Local desactivada"
+            }
+            showMessage(statusMsg)
+        }
+    }
+
+    fun downloadWikipediaPack(packId: String, language: AppLanguage) {
+        if (localWikiStore.state.value.isDownloading) return
+        if (!NetworkMonitor.currentStatus(appContext).isOnline) {
+            showMessage("Necesitas Wi-Fi o datos móviles para descargar paquetes de Wikipedia.")
+            return
+        }
+        viewModelScope.launch {
+            val res = localWikiStore.downloadCuratedPack(packId, language)
+            res.onSuccess { count -> showMessage("Wikipedia Local: $count artículos guardados") }
+                .onFailure { err -> showMessage(err.localizedMessage ?: "No se pudo descargar el paquete") }
+        }
+    }
+
+    fun downloadAllWikipediaPacks(language: AppLanguage) {
+        if (localWikiStore.state.value.isDownloading) return
+        if (!NetworkMonitor.currentStatus(appContext).isOnline) {
+            showMessage("Necesitas Wi-Fi o datos móviles para descargar Wikipedia Local.")
+            return
+        }
+        viewModelScope.launch {
+            val res = localWikiStore.downloadAllCuratedPacks(language)
+            res.onSuccess { count -> showMessage("Enciclopedia descargada ($count artículos disponibles sin conexión)") }
+                .onFailure { err -> showMessage(err.localizedMessage ?: "Error al descargar Wikipedia") }
+        }
+    }
+
+    fun updateAllWikipediaPacks(language: AppLanguage) {
+        if (localWikiStore.state.value.isDownloading) return
+        if (!NetworkMonitor.currentStatus(appContext).isOnline) {
+            showMessage("Necesitas conexión a internet para actualizar los artículos de Wikipedia.")
+            return
+        }
+        viewModelScope.launch {
+            val res = localWikiStore.updateAllDownloadedPacks(language)
+            res.onSuccess { count -> showMessage("Wikipedia Local actualizada ($count artículos frescos)") }
+                .onFailure { err -> showMessage(err.localizedMessage ?: "Error al actualizar Wikipedia") }
+        }
+    }
+
+    fun downloadCustomWikipediaTopic(topic: String, language: AppLanguage) {
+        if (localWikiStore.state.value.isDownloading) return
+        if (!NetworkMonitor.currentStatus(appContext).isOnline) {
+            showMessage("Necesitas Wi-Fi o datos móviles para descargar el tema de Wikipedia.")
+            return
+        }
+        viewModelScope.launch {
+            val res = localWikiStore.downloadCustomTopic(topic, language)
+            res.onSuccess { count -> showMessage("Tema \"$topic\" guardado ($count artículos offline)") }
+                .onFailure { err -> showMessage(err.localizedMessage ?: "No se pudo descargar el tema") }
+        }
+    }
+
+    fun deleteWikipediaPack(packId: String) {
+        viewModelScope.launch {
+            localWikiStore.deletePack(packId)
+            showMessage("Paquete eliminado de Wikipedia Local")
+        }
+    }
+
+    fun clearAllWikipedia() {
+        viewModelScope.launch {
+            localWikiStore.clearAll()
+            showMessage("Base local de Wikipedia vaciada")
+        }
+    }
+
+    suspend fun searchLocalWikipediaArticles(query: String, limit: Int = 8): List<LocalWikiArticle> =
+        localWikiStore.searchLocalArticles(query, limit)
 
     // ---- Independent Expandable Biblioteca Viva ----
 
@@ -1217,9 +1393,12 @@ class EnocViewModel(
 
     private fun isExplicitProjectWorkspaceCommand(prompt: String): Boolean {
         val lower = prompt.lowercase()
-        val mentionsSpace = listOf("en proyectos", "en mi proyecto", "en el proyecto", "sección proyectos", "seccion proyectos", "subpágina", "subpagina")
-            .any { it in lower }
-        val mentionsAction = Regex("\\b(crea|creame|créame|edita|modifica|elimina|borra|duplica|copia|transcribe|transcribir|agrega|añade|adjunta|cambia|genera)\\b")
+        val mentionsSpace = listOf(
+            "en proyectos", "en mi proyecto", "en el proyecto", "sección proyectos", "seccion proyectos",
+            "la página", "la pagina", "esta página", "esta pagina", "esa página", "esa pagina",
+            "una página", "una pagina", "subpágina", "subpagina", "de proyectos", "página llamada", "pagina llamada"
+        ).any { it in lower }
+        val mentionsAction = Regex("\\b(crea|creame|créame|edita|modifica|elimina|eliminar|borra|borrar|quita|quitar|duplica|duplicar|copia|transcribe|transcribir|agrega|añade|adjunta|cambia|genera)\\b")
             .containsMatchIn(lower)
         return mentionsSpace && mentionsAction
     }
@@ -1419,7 +1598,10 @@ class EnocViewModel(
     ) {
         val clean = instruction.trim()
         if (clean.isBlank() || _isPlanningProjectAction.value || _isExecutingProjectAction.value) return
-        if (!NetworkMonitor.currentStatus(appContext).isOnline) {
+        val norm = clean.lowercase()
+        val isLocalDeterministic = Regex("\\b(elimina|eliminar|borra|borrar|quita|quitar|duplica|duplicar|copia|copiar|clona)\\b")
+            .containsMatchIn(norm)
+        if (!NetworkMonitor.currentStatus(appContext).isOnline && !isLocalDeterministic) {
             showMessage("Sin conexión Wi-Fi ni datos móviles para planificar la acción con Enoc.")
             return
         }
@@ -1443,6 +1625,21 @@ class EnocViewModel(
                     pendingUserAttachmentUri = pendingFileUri,
                     pendingCoverImageUri = pendingCoverUri,
                 )
+
+                val needsTarget = proposal.actionType in listOf(
+                    EnocProjectActionType.DELETE_PAGE,
+                    EnocProjectActionType.DUPLICATE_PAGE,
+                    EnocProjectActionType.EDIT_PAGE,
+                    EnocProjectActionType.UPDATE_COVER,
+                )
+                if (needsTarget && proposal.targetPageId.isBlank()) {
+                    showMessage(
+                        if (allPages.isEmpty()) "Tu espacio de Proyectos está vacío; no hay páginas disponibles para esa acción."
+                        else "Indica el nombre de la página o ábrela primero para que Enoc sepa cuál ${proposal.actionType.labelEs.lowercase()}."
+                    )
+                    return@launch
+                }
+
                 _pendingProjectProposal.value = proposal
             } catch (e: CancellationException) {
                 throw e

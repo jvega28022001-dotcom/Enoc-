@@ -3,8 +3,10 @@ package com.example.core
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.ImageDecoder
 import android.graphics.pdf.PdfRenderer
 import android.net.Uri
+import android.os.Build
 import android.provider.OpenableColumns
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -105,7 +107,7 @@ object DocumentExtractor {
                                 kind = AttachmentKind.PDF,
                                 sizeBytes = actualSize,
                                 inlineBytes = pdfBytes,
-                                extractedText = localExtracted.take(MAX_TEXT_CHARS),
+                                extractedText = sanitizeText(localExtracted).take(MAX_TEXT_CHARS),
                                 summaryBadge = if (pageCount > 0) "$pageCount págs" else "PDF",
                             )
                         )
@@ -119,7 +121,7 @@ object DocumentExtractor {
                                 mimeType = "application/zip",
                                 kind = AttachmentKind.ZIP,
                                 sizeBytes = sizeBytes,
-                                extractedText = zipAnalysis.first.take(MAX_TEXT_CHARS),
+                                extractedText = sanitizeText(zipAnalysis.first).take(MAX_TEXT_CHARS),
                                 summaryBadge = "${zipAnalysis.second} archivos",
                             )
                         )
@@ -136,7 +138,7 @@ object DocumentExtractor {
                                 mimeType = mimeType.take(90),
                                 kind = AttachmentKind.DOCUMENT,
                                 sizeBytes = sizeBytes,
-                                extractedText = officeText.take(MAX_TEXT_CHARS),
+                                extractedText = sanitizeText(officeText).take(MAX_TEXT_CHARS),
                                 summaryBadge = ext.uppercase(Locale.ROOT).ifBlank { "DOC" },
                             )
                         )
@@ -144,9 +146,7 @@ object DocumentExtractor {
 
                     else -> {
                         val rawBytes = readBoundedBytes(resolver.openInputStream(uri), 1_500_000) ?: ByteArray(0)
-                        val decoded = String(rawBytes, StandardCharsets.UTF_8)
-                            .replace('\u0000', ' ')
-                            .trim()
+                        val decoded = sanitizeText(String(rawBytes, StandardCharsets.UTF_8))
                         val safeText = if (decoded.isNotBlank() && isMostlyReadable(decoded)) {
                             decoded.take(MAX_TEXT_CHARS)
                         } else {
@@ -204,7 +204,7 @@ object DocumentExtractor {
                     }
                 }
 
-                val safeContent = extractedText.ifBlank {
+                val safeContent = sanitizeText(extractedText).ifBlank {
                     "Documento cargado: $fileName ($mimeType). Añade notas o texto extraído para consulta detallada."
                 }.take(MAX_TEXT_CHARS)
 
@@ -362,11 +362,28 @@ object DocumentExtractor {
         }
     }
 
+    fun sanitizeText(raw: String): String {
+        if (raw.isEmpty()) return ""
+        val sb = StringBuilder(raw.length)
+        for (ch in raw) {
+            when {
+                ch == '\u0000' -> continue
+                ch == '\n' || ch == '\r' || ch == '\t' -> sb.append(ch)
+                ch.code in 1..31 || ch.code == 127 -> sb.append(' ')
+                else -> sb.append(ch)
+            }
+        }
+        return sb.toString()
+            .replace(Regex("[ \\t]{2,}"), " ")
+            .replace(Regex("\\n{3,}"), "\n\n")
+            .trim()
+    }
+
     private fun isMostlyReadable(text: String): Boolean {
         if (text.isEmpty()) return false
         val sample = text.take(500)
         val printable = sample.count { ch ->
-            ch == '\n' || ch == '\r' || ch == '\t' || !Character.isISOControl(ch)
+            ch == '\n' || ch == '\r' || ch == '\t' || (!Character.isISOControl(ch) && ch != '\u0000')
         }
         return printable.toFloat() / sample.length.toFloat() >= 0.85f
     }
@@ -377,14 +394,14 @@ object DocumentExtractor {
 
         val rawText = try {
             context.contentResolver.openInputStream(uri)?.use { stream ->
-                val pdfBytes = readBoundedBytes(stream, 4_000_000) ?: ByteArray(0)
+                val pdfBytes = readBoundedBytes(stream, 8_000_000) ?: ByteArray(0)
                 val extractedChunks = mutableListOf<String>()
 
                 // 1. Decompress FlateDecode (zlib) streams inside PDF
                 val rawLatin = String(pdfBytes, StandardCharsets.ISO_8859_1)
                 var searchIndex = 0
                 var streamCount = 0
-                while (streamCount < 80) {
+                while (streamCount < 140) {
                     val startMarker = rawLatin.indexOf("stream", searchIndex)
                     if (startMarker < 0) break
                     var dataStart = startMarker + 6
@@ -403,17 +420,15 @@ object DocumentExtractor {
                         String(pdfBytes, dataStart, sliceLen, StandardCharsets.ISO_8859_1)
                     }
                     extractPdfTextOperators(contentStr, extractedChunks)
-                    if (extractedChunks.size >= 1500) break
+                    if (extractedChunks.size >= 2500) break
                 }
 
-                // 2. Also scan top-level uncompressed parentheses strings if needed
+                // 2. Also scan top-level uncompressed strings if needed
                 if (extractedChunks.isEmpty()) {
                     extractPdfTextOperators(rawLatin, extractedChunks)
                 }
 
-                extractedChunks.joinToString(" ")
-                    .replace(Regex("\\s{2,}"), " ")
-                    .trim()
+                sanitizeText(extractedChunks.joinToString(" "))
             } ?: ""
         } catch (_: Exception) {
             ""
@@ -422,12 +437,12 @@ object DocumentExtractor {
         sb.append("[PDF: ").append(fileName)
         if (pageCount > 0) sb.append(" · ").append(pageCount).append(" páginas")
         sb.append("]\n")
-        if (rawText.isNotBlank()) {
+        if (rawText.length >= 24) {
             sb.append(rawText.take(60_000))
         } else {
-            sb.append("Documento PDF indexado ($pageCount páginas). También puedes adjuntarlo directamente en el Chat para lectura multimodal completa con Gemini.")
+            sb.append("PDF adjuntado ($pageCount páginas). Su contenido está codificado como gráficos o páginas escaneadas sin texto ASCII directo; usa el motor multimodal o indica qué aspecto deseas revisar.")
         }
-        return sb.toString()
+        return sanitizeText(sb.toString())
     }
 
     private fun tryInflate(source: ByteArray, offset: Int, length: Int): ByteArray? {
@@ -452,24 +467,63 @@ object DocumentExtractor {
         }
     }
 
+    private fun decodePdfLiteralText(rawLatin: String): String {
+        val unescaped = rawLatin
+            .replace("\\(", "(")
+            .replace("\\)", ")")
+            .replace("\\n", "\n")
+            .replace("\\r", " ")
+            .replace("\\t", " ")
+            .replace("\\\\", "\\")
+        val bytes = unescaped.toByteArray(StandardCharsets.ISO_8859_1)
+        val hasUtf16Bom = bytes.size >= 2 && bytes[0] == 0xFE.toByte() && bytes[1] == 0xFF.toByte()
+        val nulCount = bytes.count { it == 0.toByte() }
+        val decoded = if (hasUtf16Bom || (bytes.size >= 4 && nulCount * 3 >= bytes.size)) {
+            val start = if (hasUtf16Bom) 2 else 0
+            String(bytes, start, bytes.size - start, StandardCharsets.UTF_16BE)
+        } else {
+            unescaped
+        }
+        return sanitizeText(decoded)
+    }
+
+    private fun decodePdfHexText(hexRaw: String): String {
+        val hex = hexRaw.filter { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }
+        if (hex.length < 4 || hex.length % 2 != 0) return ""
+        val bytes = ByteArray(hex.length / 2) { i ->
+            hex.substring(i * 2, i * 2 + 2).toInt(16).toByte()
+        }
+        val nulCount = bytes.count { it == 0.toByte() }
+        val decoded = if (nulCount * 3 >= bytes.size) {
+            String(bytes, StandardCharsets.UTF_16BE)
+        } else {
+            String(bytes, StandardCharsets.UTF_8)
+        }
+        return sanitizeText(decoded)
+    }
+
     private fun extractPdfTextOperators(streamText: String, target: MutableList<String>) {
-        val regex = Regex("\\(([^()\\\\]*(?:\\\\.[^()\\\\]*)*)\\)")
-        regex.findAll(streamText).forEach { m ->
-            val raw = m.groupValues[1]
-                .replace("\\(", "(")
-                .replace("\\)", ")")
-                .replace("\\n", "\n")
-                .replace("\\r", " ")
-                .replace("\\t", " ")
-                .replace("\\\\", "\\")
-                .trim()
-            if (raw.length >= 2 &&
-                raw.any { it.isLetterOrDigit() } &&
-                !raw.startsWith("PDF") &&
-                !raw.contains("Adobe", ignoreCase = true) &&
-                isMostlyReadable(raw)
+        // Parenthesized PDF string operators: (Hello) Tj / [(Hello) -20 (World)] TJ
+        val parenRegex = Regex("\\(([^()\\\\]*(?:\\\\.[^()\\\\]*)*)\\)")
+        parenRegex.findAll(streamText).forEach { m ->
+            val clean = decodePdfLiteralText(m.groupValues[1])
+            if (clean.length >= 2 &&
+                clean.any { it.isLetterOrDigit() } &&
+                !clean.startsWith("PDF") &&
+                !clean.contains("Adobe", ignoreCase = true) &&
+                isMostlyReadable(clean)
             ) {
-                target.add(raw)
+                target.add(clean)
+            }
+        }
+        // Hex-encoded PDF text operators: <00480065006C006C006F> Tj
+        if (target.size < 200) {
+            val hexRegex = Regex("<([0-9A-Fa-f]{4,240})>\\s*(?:Tj|'|\"|\\])")
+            hexRegex.findAll(streamText).forEach { m ->
+                val clean = decodePdfHexText(m.groupValues[1])
+                if (clean.length >= 2 && clean.any { it.isLetterOrDigit() } && isMostlyReadable(clean)) {
+                    target.add(clean)
+                }
             }
         }
     }
@@ -482,13 +536,32 @@ object DocumentExtractor {
                     BitmapFactory.decodeStream(it, null, bounds)
                 }
                 var sampleSize = 1
-                while (bounds.outWidth / sampleSize > maxDim || bounds.outHeight / sampleSize > maxDim) {
-                    sampleSize *= 2
+                if (bounds.outWidth > 0 && bounds.outHeight > 0) {
+                    while (bounds.outWidth / sampleSize > maxDim || bounds.outHeight / sampleSize > maxDim) {
+                        sampleSize *= 2
+                    }
+                    val opts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+                    val decoded = context.contentResolver.openInputStream(uri)?.use {
+                        BitmapFactory.decodeStream(it, null, opts)
+                    }
+                    if (decoded != null) return@withContext decoded
                 }
-                val opts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
-                context.contentResolver.openInputStream(uri)?.use {
-                    BitmapFactory.decodeStream(it, null, opts)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    val src = ImageDecoder.createSource(context.contentResolver, uri)
+                    return@withContext ImageDecoder.decodeBitmap(src) { decoder, info, _ ->
+                        val w = info.size.width
+                        val h = info.size.height
+                        if (w > maxDim || h > maxDim) {
+                            val ratio = maxDim.toFloat() / maxOf(w, h).toFloat()
+                            decoder.setTargetSize(
+                                (w * ratio).toInt().coerceAtLeast(1),
+                                (h * ratio).toInt().coerceAtLeast(1),
+                            )
+                        }
+                        decoder.isMutableRequired = false
+                    }
                 }
+                null
             } catch (_: Exception) {
                 null
             }

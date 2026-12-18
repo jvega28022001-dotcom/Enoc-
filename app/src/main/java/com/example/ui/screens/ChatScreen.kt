@@ -113,6 +113,8 @@ fun ChatScreen(
 
     val chatUi by viewModel.chatUiState.collectAsStateWithLifecycle()
     val networkStatus by viewModel.networkStatus.collectAsStateWithLifecycle()
+    val localPrefs by viewModel.localPreferences.collectAsStateWithLifecycle()
+    val localWikiState by viewModel.localWikiState.collectAsStateWithLifecycle()
     val allArtifacts by viewModel.artifacts.collectAsStateWithLifecycle()
     val convsUi by viewModel.conversationsState.collectAsStateWithLifecycle()
     val messagesUi by viewModel.activeMessagesState.collectAsStateWithLifecycle()
@@ -134,6 +136,7 @@ fun ChatScreen(
     }
 
     var inputText by remember { mutableStateOf("") }
+    var isAttachingFile by remember { mutableStateOf(false) }
     var showHistorySheet by remember { mutableStateOf(false) }
     var showAttachCreateSheet by remember { mutableStateOf(false) }
     var showArtifactsSheet by remember { mutableStateOf(false) }
@@ -148,9 +151,16 @@ fun ChatScreen(
     ) { uri ->
         if (uri != null) {
             scope.launch {
-                val res = DocumentExtractor.extractChatAttachment(context, uri)
-                res.onSuccess { viewModel.addAttachment(it) }
-                    .onFailure { viewModel.showMessage(it.localizedMessage ?: "No se pudo cargar la imagen") }
+                isAttachingFile = true
+                try {
+                    val res = DocumentExtractor.extractChatAttachment(context, uri)
+                    res.onSuccess { att ->
+                        viewModel.addAttachment(att)
+                        viewModel.showMessage("Imagen adjuntada: ${att.fileName}")
+                    }.onFailure { viewModel.showMessage(it.localizedMessage ?: "No se pudo cargar la imagen") }
+                } finally {
+                    isAttachingFile = false
+                }
             }
         }
     }
@@ -161,12 +171,17 @@ fun ChatScreen(
     ) { uri ->
         if (uri != null) {
             scope.launch {
-                val res = DocumentExtractor.extractChatAttachment(context, uri)
-                res.onSuccess { att ->
-                    viewModel.addAttachment(att)
-                    viewModel.showMessage("Adjuntado: ${att.fileName}")
-                }.onFailure { err ->
-                    viewModel.showMessage(err.localizedMessage ?: "No se pudo leer el archivo")
+                isAttachingFile = true
+                try {
+                    val res = DocumentExtractor.extractChatAttachment(context, uri)
+                    res.onSuccess { att ->
+                        viewModel.addAttachment(att)
+                        viewModel.showMessage("Adjuntado: ${att.fileName}")
+                    }.onFailure { err ->
+                        viewModel.showMessage(err.localizedMessage ?: "No se pudo leer el archivo")
+                    }
+                } finally {
+                    isAttachingFile = false
                 }
             }
         }
@@ -400,16 +415,21 @@ fun ChatScreen(
             }
         }
 
-        // Offline Banner (alerts cleanly without blocking cached chat history)
+        // Offline Banner (automatically signals Wikipedia Local when active offline)
+        val offlineWikiReady = !networkStatus.isOnline && localPrefs.localWikipediaEnabled && localWikiState.totalArticles > 0
         AnimatedVisibility(visible = !networkStatus.isOnline) {
             Surface(
-                color = MaterialTheme.colorScheme.errorContainer,
+                color = if (offlineWikiReady) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.errorContainer,
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Text(
-                    text = "Sin conexión Wi-Fi ni datos móviles. Puedes leer tu historial en caché y abrir archivos ya generados; reconecta para consultar a Enoc.",
+                    text = if (offlineWikiReady) {
+                        "Sin conexión · Wikipedia Local ACTIVA automáticamente (${localWikiState.totalArticles} artículos disponibles en el chat)."
+                    } else {
+                        "Sin conexión Wi-Fi ni datos móviles. Puedes leer tu historial en caché o activar/descargar Wikipedia Local en Memoria → Wikipedia."
+                    },
                     style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onErrorContainer,
+                    color = if (offlineWikiReady) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onErrorContainer,
                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
                 )
             }
@@ -656,6 +676,30 @@ fun ChatScreen(
                             modifier = Modifier.size(18.dp),
                         )
                     }
+                }
+            }
+        }
+
+        // Attachment extraction feedback pill
+        AnimatedVisibility(visible = isAttachingFile) {
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 4.dp),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                    Text(
+                        text = "Procesando y limpiando archivo adjunto…",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
                 }
             }
         }

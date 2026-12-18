@@ -19,6 +19,7 @@ data class LocalPreferences(
     val language: AppLanguage = AppLanguage.ES,
     val biometricLockEnabled: Boolean = false,
     val notificationsEnabled: Boolean = true,
+    val localWikipediaEnabled: Boolean = true,
 )
 
 class PreferencesManager(private val context: Context) {
@@ -26,6 +27,7 @@ class PreferencesManager(private val context: Context) {
     private val langKey = stringPreferencesKey("language")
     private val biometricKey = booleanPreferencesKey("biometric_lock")
     private val notificationsKey = booleanPreferencesKey("notifications_enabled")
+    private val localWikiKey = booleanPreferencesKey("local_wikipedia_enabled")
 
     val preferencesFlow: Flow<LocalPreferences> = context.enocDataStore.data.map { prefs ->
         val theme = ThemeMode.entries.firstOrNull { it.name == prefs[themeKey] } ?: ThemeMode.AUTO
@@ -35,6 +37,7 @@ class PreferencesManager(private val context: Context) {
             language = lang,
             biometricLockEnabled = prefs[biometricKey] ?: false,
             notificationsEnabled = prefs[notificationsKey] ?: true,
+            localWikipediaEnabled = prefs[localWikiKey] ?: true,
         )
     }
 
@@ -52,5 +55,9 @@ class PreferencesManager(private val context: Context) {
 
     suspend fun setNotificationsEnabled(enabled: Boolean) {
         context.enocDataStore.edit { it[notificationsKey] = enabled }
+    }
+
+    suspend fun setLocalWikipediaEnabled(enabled: Boolean) {
+        context.enocDataStore.edit { it[localWikiKey] = enabled }
     }
 }
