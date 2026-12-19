@@ -1045,9 +1045,20 @@ class EnocAiService(
         val resolvedTarget = resolveTargetProjectPage(rawTargetId, instruction, allPages, currentPage)
 
         val rawParentId = obj?.optString("parentPageId").orEmpty().trim()
-        val wantsSubpage = normInstr.contains("subpagina") || normInstr.contains("subpage")
+        val wantsSubpage = normInstr.contains("subpagina") || normInstr.contains("subpage") ||
+            Regex("\\bdentro de\\b").containsMatchIn(normInstr)
+        val namedParentId = if (wantsSubpage) {
+            allPages
+                .filter { it.title.isNotBlank() }
+                .sortedByDescending { it.title.length }
+                .firstOrNull { page ->
+                    val normTitle = normalizeSearchText(page.title)
+                    normTitle.length >= 2 && normInstr.contains(normTitle)
+                }?.id.orEmpty()
+        } else ""
         val resolvedParentId = when {
             allPages.any { it.id == rawParentId } -> rawParentId
+            namedParentId.isNotBlank() && actionType == EnocProjectActionType.CREATE_PAGE -> namedParentId
             wantsSubpage && currentPage != null -> currentPage.id
             else -> ""
         }
@@ -1097,19 +1108,28 @@ class EnocAiService(
             "${actionType.labelEs}: $proposedTitle"
         }
 
+        val subpagesToRemoveCount = if (actionType == EnocProjectActionType.DELETE_PAGE && resolvedTarget != null) {
+            allPages.count { it.parentId == resolvedTarget.id }
+        } else 0
+
         val explanation = obj?.optString("humanExplanation").orEmpty().trim().ifBlank {
             when (actionType) {
-                EnocProjectActionType.CREATE_PAGE ->
-                    if (resolvedParentId.isNotBlank()) "Enoc creará la subpágina \"$proposedTitle\" dentro del proyecto actual."
+                EnocProjectActionType.CREATE_PAGE -> {
+                    val parentTitle = allPages.firstOrNull { it.id == resolvedParentId }?.title
+                    if (!parentTitle.isNullOrBlank()) "Enoc creará la subpágina \"$proposedTitle\" dentro de \"$parentTitle\"."
+                    else if (resolvedParentId.isNotBlank()) "Enoc creará la subpágina \"$proposedTitle\" dentro del proyecto actual."
                     else "Enoc creará la nueva página de proyecto \"$proposedTitle\" con estructura inicial."
+                }
                 EnocProjectActionType.EDIT_PAGE ->
                     "Enoc actualizará el contenido y propiedades de \"${resolvedTarget?.title ?: proposedTitle}\"."
                 EnocProjectActionType.APPEND_TRANSCRIPTION ->
                     "Enoc transcribirá y anexará la información organizada dentro de \"${resolvedTarget?.title ?: proposedTitle}\"."
                 EnocProjectActionType.DUPLICATE_PAGE ->
                     "Enoc creará una copia independiente de \"${resolvedTarget?.title ?: proposedTitle}\" con su contenido y adjuntos."
-                EnocProjectActionType.DELETE_PAGE ->
-                    "Enoc eliminará permanentemente \"${resolvedTarget?.title ?: proposedTitle}\" y sus subpáginas asociadas."
+                EnocProjectActionType.DELETE_PAGE -> {
+                    val subNote = if (subpagesToRemoveCount > 0) " junto con $subpagesToRemoveCount subpágina(s)" else ""
+                    "Enoc eliminará permanentemente \"${resolvedTarget?.title ?: proposedTitle}\"$subNote."
+                }
                 EnocProjectActionType.UPDATE_COVER ->
                     "Enoc actualizará la portada visual de \"${resolvedTarget?.title ?: proposedTitle}\"."
                 EnocProjectActionType.ATTACH_GENERATED_FILE ->
@@ -1137,7 +1157,7 @@ class EnocAiService(
             artifactFormat = artifactFormat,
             imagePrompt = obj?.optString("imagePrompt").orEmpty().trim().ifBlank {
                 if (actionType == EnocProjectActionType.UPDATE_COVER || artifactFormat == "IMAGE") {
-                    "Editorial minimalist cover art in antique gold and obsidian dark aesthetic for: $proposedTitle"
+                    "Minimalist editorial cover art in matte charcoal black, refined slate gray, and subtle white accents for: $proposedTitle"
                 } else ""
             },
         )

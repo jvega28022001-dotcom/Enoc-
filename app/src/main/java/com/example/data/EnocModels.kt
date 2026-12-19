@@ -256,10 +256,10 @@ enum class ProjectPageStatus(val labelEs: String) {
 }
 
 enum class ProjectCoverTheme(val labelEs: String) {
-    OBSIDIAN_GOLD("Oro Antiguo"),
-    ROYAL_SILVER("Plata Antigua"),
+    OBSIDIAN_GOLD("Carbón"),
+    ROYAL_SILVER("Gris Pizarra"),
     EMERALD_INK("Esmeralda"),
-    CRIMSON_BRONZE("Bronce Carmesí"),
+    CRIMSON_BRONZE("Grafito"),
     MIDNIGHT_SLATE("Pizarra Nocturna"),
     CUSTOM_IMAGE("Imagen Propia");
 

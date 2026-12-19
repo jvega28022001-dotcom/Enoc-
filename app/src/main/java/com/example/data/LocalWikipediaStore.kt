@@ -209,7 +209,8 @@ class LocalWikipediaStore(context: Context) {
         withContext(Dispatchers.IO) {
             val spec = curatedPacks.firstOrNull { it.packId == packId }
                 ?: return@withContext Result.failure(IllegalArgumentException("Paquete desconocido: $packId"))
-            val langHost = resolveWikiLangHost(language)
+            // Curated packs provide verified titles in Spanish and English so PT/FR fall back to English cleanly
+            val langHost = if (language == AppLanguage.ES) "es" else "en"
             val titles = if (langHost == "es") spec.topicsEs else spec.topicsEn
             downloadTitleListIntoPack(
                 packId = spec.packId,
@@ -307,35 +308,63 @@ class LocalWikipediaStore(context: Context) {
                 progressFraction = 0.05f,
                 lastError = null,
             )
-            val chunks = titles.distinct().chunked(15)
-            val fetched = mutableListOf<LocalWikiArticle>()
+            val chunks = titles.distinct().chunked(12)
+            val fetchedByTitle = linkedMapOf<String, LocalWikiArticle>()
             val nowMs = System.currentTimeMillis()
+            var chunkFailures = 0
 
             chunks.forEachIndexed { idx, batch ->
-                val batchArticles = fetchWikipediaBatch(batch, langHost, packId, nowMs)
-                fetched.addAll(batchArticles)
-                val doneCount = ((idx + 1) * 15).coerceAtMost(titles.size)
+                val batchArticles = runCatching {
+                    fetchWikipediaBatch(batch, langHost, packId, nowMs)
+                }.onFailure { err ->
+                    chunkFailures++
+                    Log.w(WIKI_TAG, "Batch ${idx + 1} failed (${err.localizedMessage}); retrying individually")
+                }.getOrDefault(emptyList())
+
+                batchArticles.forEach { art ->
+                    fetchedByTitle[normalizeText(art.title)] = art
+                }
+
+                // If a batch returned very few results (or failed), retry missing items individually via REST summary fallback
+                if (batchArticles.size < (batch.size / 2).coerceAtLeast(1)) {
+                    batch.forEach { singleTitle ->
+                        if (!fetchedByTitle.containsKey(normalizeText(singleTitle))) {
+                            runCatching { fetchSingleSummaryFallback(singleTitle, langHost, packId, nowMs) }
+                                .getOrNull()
+                                ?.let { fetchedByTitle[normalizeText(it.title)] = it }
+                        }
+                    }
+                }
+
+                val doneCount = ((idx + 1) * 12).coerceAtMost(titles.size)
                 val frac = (idx + 1).toFloat() / chunks.size.coerceAtLeast(1).toFloat()
                 refreshSnapshot(
                     isDownloading = true,
-                    progressLabel = "Descargando $packTitle ($doneCount/${titles.size})...",
+                    progressLabel = "Descargando $packTitle ($doneCount/${titles.size}) · ${fetchedByTitle.size} guardados…",
                     progressFraction = frac.coerceIn(0.08f, 0.95f),
                     lastError = null,
                 )
             }
 
+            val fetched = fetchedByTitle.values.toList()
             if (fetched.isEmpty()) {
-                val msg = "No se pudieron descargar artículos de Wikipedia ($langHost)."
+                val msg = if (chunkFailures > 0) {
+                    "No se pudo conectar con Wikipedia ($langHost). Revisa tu conexión e intenta de nuevo."
+                } else {
+                    "No se pudieron descargar artículos de Wikipedia ($langHost)."
+                }
                 refreshSnapshot(isDownloading = false, progressLabel = "", progressFraction = 0f, lastError = msg)
                 return Result.failure(IllegalStateException(msg))
             }
 
             val db = dbHelper.writableDatabase
             db.beginTransaction()
+            var storedPackCount = fetched.size
             try {
-                // Remove previous entries of this pack before inserting fresh updated versions
+                // Delete previous entries of this pack and any colliding (title, lang) explicitly
                 db.delete("articles", "pack_id = ?", arrayOf(packId))
                 fetched.forEach { art ->
+                    db.delete("articles", "title = ? AND lang = ?", arrayOf(art.title, art.lang))
                     val cv = ContentValues().apply {
                         put("pack_id", packId)
                         put("title", art.title)
@@ -346,14 +375,21 @@ class LocalWikipediaStore(context: Context) {
                         put("url", art.url)
                         put("updated_at_ms", nowMs)
                     }
-                    db.insertWithOnConflict("articles", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+                    db.insert("articles", null, cv)
                 }
+                // Rebuild FTS4 external content index so updates never leave stale/broken docids
+                runCatching { db.execSQL("INSERT INTO articles_fts(articles_fts) VALUES('rebuild')") }
+
+                db.rawQuery("SELECT COUNT(*) FROM articles WHERE pack_id = ?", arrayOf(packId)).use { c ->
+                    if (c.moveToFirst()) storedPackCount = c.getInt(0)
+                }
+
                 val packCv = ContentValues().apply {
                     put("pack_id", packId)
                     put("title", packTitle)
                     put("description", packDescription)
                     put("lang", langHost.uppercase(Locale.ROOT))
-                    put("article_count", fetched.size)
+                    put("article_count", storedPackCount)
                     put("updated_at_ms", nowMs)
                 }
                 db.insertWithOnConflict("wiki_packs", null, packCv, SQLiteDatabase.CONFLICT_REPLACE)
@@ -368,7 +404,7 @@ class LocalWikipediaStore(context: Context) {
                 progressFraction = 1f,
                 lastError = null,
             )
-            Result.success(fetched.size)
+            Result.success(storedPackCount)
         } catch (e: Exception) {
             Log.e(WIKI_TAG, "Wikipedia pack download failed: $packId", e)
             refreshSnapshot(
@@ -387,6 +423,7 @@ class LocalWikipediaStore(context: Context) {
         try {
             db.delete("articles", "pack_id = ?", arrayOf(packId))
             db.delete("wiki_packs", "pack_id = ?", arrayOf(packId))
+            runCatching { db.execSQL("INSERT INTO articles_fts(articles_fts) VALUES('rebuild')") }
             db.setTransactionSuccessful()
         } finally {
             db.endTransaction()
@@ -400,6 +437,7 @@ class LocalWikipediaStore(context: Context) {
         try {
             db.delete("articles", null, null)
             db.delete("wiki_packs", null, null)
+            runCatching { db.execSQL("INSERT INTO articles_fts(articles_fts) VALUES('rebuild')") }
             db.setTransactionSuccessful()
         } finally {
             db.endTransaction()
@@ -548,7 +586,8 @@ class LocalWikipediaStore(context: Context) {
         val url = "https://$langHost.wikipedia.org/w/api.php?action=query&list=search&srsearch=$encoded&srlimit=${limit.coerceIn(1, 20)}&utf8=1&format=json"
         val req = Request.Builder()
             .url(url)
-            .header("User-Agent", "EnocAndroidAssistant/10.2")
+            .header("User-Agent", "EnocAndroidAssistant/10.3 (https://enoc.app; offline-reader)")
+            .header("Accept", "application/json")
             .get()
             .build()
         val body = http.newCall(req).execute().use { resp ->
@@ -572,45 +611,98 @@ class LocalWikipediaStore(context: Context) {
     ): List<LocalWikiArticle> {
         val joinedTitles = titles.joinToString("|")
         val encoded = URLEncoder.encode(joinedTitles, StandardCharsets.UTF_8.name())
-        // exintro=1 permits exlimit=max (up to 20 articles in 1 fast request) with dense clean plaintext encyclopedic summaries
-        val url = "https://$langHost.wikipedia.org/w/api.php?action=query&prop=extracts|info&exintro=1&exlimit=max&explaintext=1&exchars=4000&inprop=url&redirects=1&titles=$encoded&format=json&utf8=1"
+        val collected = linkedMapOf<String, LocalWikiArticle>()
+        var exContinue: String? = null
+        var safetyPages = 0
+
+        // Follow MediaWiki excontinue pagination so batches never silently drop articles
+        while (safetyPages < 6) {
+            safetyPages++
+            val contParam = if (!exContinue.isNullOrBlank()) {
+                "&excontinue=${URLEncoder.encode(exContinue, StandardCharsets.UTF_8.name())}"
+            } else ""
+            val url = "https://$langHost.wikipedia.org/w/api.php?action=query&prop=extracts|info&exintro=1&exlimit=max&explaintext=1&exchars=4000&inprop=url&redirects=1&titles=$encoded&format=json&utf8=1$contParam"
+            val req = Request.Builder()
+                .url(url)
+                .header("User-Agent", "EnocAndroidAssistant/10.3 (https://enoc.app; offline-reader)")
+                .header("Accept", "application/json")
+                .get()
+                .build()
+
+            val body = http.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) throw IllegalStateException("Wikipedia HTTP ${resp.code}")
+                resp.body?.string().orEmpty()
+            }
+            val root = JSONObject(body)
+            val pagesObj = root.optJSONObject("query")?.optJSONObject("pages")
+            if (pagesObj != null) {
+                val keys = pagesObj.keys()
+                while (keys.hasNext()) {
+                    val key = keys.next()
+                    val page = pagesObj.optJSONObject(key) ?: continue
+                    if (page.has("missing")) continue
+                    val title = DocumentExtractor.sanitizeText(page.optString("title")).trim()
+                    val extract = DocumentExtractor.sanitizeText(page.optString("extract")).trim()
+                    val fullUrl = page.optString("fullurl").trim().ifBlank {
+                        "https://$langHost.wikipedia.org/wiki/${URLEncoder.encode(title.replace(' ', '_'), StandardCharsets.UTF_8.name())}"
+                    }
+                    if (title.isNotBlank() && extract.length >= 40) {
+                        val summary = extract.lineSequence().firstOrNull { it.isNotBlank() }?.take(340) ?: extract.take(340)
+                        collected[normalizeText(title)] = LocalWikiArticle(
+                            id = 0L,
+                            packId = packId,
+                            title = title,
+                            lang = langHost.uppercase(Locale.ROOT),
+                            summary = summary,
+                            body = extract,
+                            url = fullUrl,
+                            updatedAtMs = nowMs,
+                        )
+                    }
+                }
+            }
+            val nextCont = root.optJSONObject("continue")?.optString("excontinue").orEmpty()
+            if (nextCont.isBlank() || nextCont == exContinue) break
+            exContinue = nextCont
+        }
+        return collected.values.toList()
+    }
+
+    private fun fetchSingleSummaryFallback(
+        title: String,
+        langHost: String,
+        packId: String,
+        nowMs: Long,
+    ): LocalWikiArticle? {
+        val slug = URLEncoder.encode(title.replace(' ', '_'), StandardCharsets.UTF_8.name()).replace("+", "%20")
         val req = Request.Builder()
-            .url(url)
-            .header("User-Agent", "EnocAndroidAssistant/10.2")
+            .url("https://$langHost.wikipedia.org/api/rest_v1/page/summary/$slug")
+            .header("User-Agent", "EnocAndroidAssistant/10.3 (https://enoc.app; offline-reader)")
+            .header("Accept", "application/json")
             .get()
             .build()
-
-        val body = http.newCall(req).execute().use { resp ->
-            if (!resp.isSuccessful) throw IllegalStateException("Wikipedia HTTP ${resp.code}")
-            resp.body?.string().orEmpty()
+        return http.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) return@use null
+            val json = JSONObject(resp.body?.string().orEmpty())
+            val resolvedTitle = DocumentExtractor.sanitizeText(json.optString("title")).trim()
+            val extract = DocumentExtractor.sanitizeText(json.optString("extract")).trim()
+            if (resolvedTitle.isBlank() || extract.length < 40) return@use null
+            val url = json.optJSONObject("content_urls")
+                ?.optJSONObject("desktop")
+                ?.optString("page")
+                .orEmpty()
+                .ifBlank { "https://$langHost.wikipedia.org/wiki/$slug" }
+            LocalWikiArticle(
+                id = 0L,
+                packId = packId,
+                title = resolvedTitle,
+                lang = langHost.uppercase(Locale.ROOT),
+                summary = extract.take(340),
+                body = extract,
+                url = url,
+                updatedAtMs = nowMs,
+            )
         }
-        val pagesObj = JSONObject(body).optJSONObject("query")?.optJSONObject("pages") ?: return emptyList()
-        val out = mutableListOf<LocalWikiArticle>()
-        val keys = pagesObj.keys()
-        while (keys.hasNext()) {
-            val key = keys.next()
-            val page = pagesObj.optJSONObject(key) ?: continue
-            if (page.has("missing")) continue
-            val title = DocumentExtractor.sanitizeText(page.optString("title")).trim()
-            val extract = DocumentExtractor.sanitizeText(page.optString("extract")).trim()
-            val fullUrl = page.optString("fullurl").trim().ifBlank {
-                "https://$langHost.wikipedia.org/wiki/${URLEncoder.encode(title.replace(' ', '_'), StandardCharsets.UTF_8.name())}"
-            }
-            if (title.isNotBlank() && extract.length >= 40) {
-                val summary = extract.lineSequence().firstOrNull { it.isNotBlank() }?.take(340) ?: extract.take(340)
-                out += LocalWikiArticle(
-                    id = 0L,
-                    packId = packId,
-                    title = title,
-                    lang = langHost.uppercase(Locale.ROOT),
-                    summary = summary,
-                    body = extract,
-                    url = fullUrl,
-                    updatedAtMs = nowMs,
-                )
-            }
-        }
-        return out
     }
 
     private fun resolveWikiLangHost(language: AppLanguage): String = when (language) {

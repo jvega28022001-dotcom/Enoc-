@@ -305,7 +305,12 @@ fun ProjectPageDetailView(
                                     ProjectActionProposal(
                                         actionType = EnocProjectActionType.DELETE_PAGE,
                                         summaryTitle = "Eliminar «${page.title}»",
-                                        humanExplanation = "Se eliminará esta página junto con sus subpáginas y archivos locales asociados.",
+                                        humanExplanation = buildString {
+                                            val nested = allPages.count { it.parentId == page.id }
+                                            append("Se eliminará esta página")
+                                            if (nested > 0) append(" junto con $nested subpágina(s)")
+                                            append(" y sus archivos locales asociados.")
+                                        },
                                         originalInstruction = "Eliminar página ${page.title}",
                                         targetPageId = page.id,
                                         targetPageTitle = page.title,
@@ -558,6 +563,23 @@ fun ProjectPageDetailView(
                     allPages = allPages,
                     onOpenSubpage = { viewModel.openProjectPage(it) },
                     onCreateSubpage = { showCreateSubpageDialog = true },
+                    onRequestDeleteSubpage = { child ->
+                        val grandCount = allPages.count { it.parentId == child.id }
+                        viewModel.proposeProjectActionDirectly(
+                            ProjectActionProposal(
+                                actionType = EnocProjectActionType.DELETE_PAGE,
+                                summaryTitle = "Eliminar subpágina «${child.title}»",
+                                humanExplanation = buildString {
+                                    append("Se eliminará la subpágina «${child.title}»")
+                                    if (grandCount > 0) append(" junto con $grandCount subpágina(s) anidadas")
+                                    append(" y sus archivos locales asociados.")
+                                },
+                                originalInstruction = "Eliminar subpágina ${child.title}",
+                                targetPageId = child.id,
+                                targetPageTitle = child.title,
+                            )
+                        )
+                    },
                 )
 
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
@@ -581,7 +603,7 @@ fun ProjectPageDetailView(
                                 proposedTitle = page.title,
                                 proposedContent = contentText.ifBlank { "Resumen estructurado del proyecto ${page.title}" },
                                 artifactFormat = format,
-                                imagePrompt = "Ilustración editorial profesional para el proyecto ${page.title} en estética oro antiguo y obsidiana",
+                                imagePrompt = "Ilustración editorial profesional para el proyecto ${page.title} en estética negro carbón, gris pizarra y blanco minimalista",
                             )
                         )
                     },

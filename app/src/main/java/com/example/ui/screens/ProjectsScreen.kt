@@ -28,6 +28,7 @@ import androidx.compose.material.icons.filled.AccountTree
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.FolderSpecial
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Search
@@ -37,6 +38,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -58,6 +60,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.core.ProjectMediaStore
+import com.example.data.EnocProjectActionType
+import com.example.data.ProjectActionProposal
 import com.example.data.ProjectCoverTheme
 import com.example.data.ProjectIconType
 import com.example.data.ProjectPage
@@ -341,6 +345,22 @@ fun ProjectsScreen(
                                 subpageCount = subCount,
                                 attachmentCount = attCount,
                                 onClick = { viewModel.openProjectPage(page.id) },
+                                onRequestDelete = {
+                                    viewModel.proposeProjectActionDirectly(
+                                        ProjectActionProposal(
+                                            actionType = EnocProjectActionType.DELETE_PAGE,
+                                            summaryTitle = "Eliminar «${page.title}»",
+                                            humanExplanation = buildString {
+                                                append("Se eliminará la página «${page.title}»")
+                                                if (subCount > 0) append(" junto con $subCount subpágina(s)")
+                                                append(" y sus archivos locales asociados.")
+                                            },
+                                            originalInstruction = "Eliminar página ${page.title}",
+                                            targetPageId = page.id,
+                                            targetPageTitle = page.title,
+                                        )
+                                    )
+                                },
                             )
                         }
                     }
@@ -374,6 +394,7 @@ private fun ProjectWorkspaceCard(
     subpageCount: Int,
     attachmentCount: Int,
     onClick: () -> Unit,
+    onRequestDelete: () -> Unit,
 ) {
     val status = ProjectPageStatus.fromRaw(page.status)
     val statusColor = projectStatusColor(status)
@@ -507,7 +528,11 @@ private fun ProjectWorkspaceCard(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
                         Icon(
                             imageVector = Icons.Filled.AttachFile,
                             contentDescription = "Archivos",
@@ -518,6 +543,17 @@ private fun ProjectWorkspaceCard(
                             text = "$attachmentCount archivos",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    IconButton(
+                        onClick = onRequestDelete,
+                        modifier = Modifier.testTag("delete_project_page_button_${page.id}"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.DeleteOutline,
+                            contentDescription = "Solicitar eliminar página",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp),
                         )
                     }
                 }

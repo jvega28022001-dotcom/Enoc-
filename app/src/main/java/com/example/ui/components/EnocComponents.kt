@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -41,19 +40,20 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.ui.theme.AntiqueGold
-import com.example.ui.theme.AntiqueGoldBright
-import com.example.ui.theme.AntiqueGoldDeep
-import com.example.ui.theme.AntiqueSilver
+import com.example.ui.theme.GrayMuted
+import com.example.ui.theme.GrayPrimary
+import com.example.ui.theme.GraySecondary
 import com.example.ui.theme.JetBrainsMonoFontFamily
+import com.example.ui.theme.SlateBorder
 
 @Composable
 fun EnocEmblem(
     size: Dp = 56.dp,
     modifier: Modifier = Modifier,
 ) {
-    val gold = MaterialTheme.colorScheme.primary
-    val silver = MaterialTheme.colorScheme.secondary
+    val edgePrimary = MaterialTheme.colorScheme.primary
+    val edgeSecondary = MaterialTheme.colorScheme.outline
+    val letterColor = MaterialTheme.colorScheme.onSurface
     Box(
         modifier = modifier.size(size),
         contentAlignment = Alignment.Center,
@@ -77,7 +77,7 @@ fun EnocEmblem(
             drawPath(
                 path = octagon,
                 brush = Brush.linearGradient(
-                    colors = listOf(gold.copy(alpha = 0.22f), silver.copy(alpha = 0.12f)),
+                    colors = listOf(edgePrimary.copy(alpha = 0.16f), edgeSecondary.copy(alpha = 0.22f)),
                     start = Offset.Zero,
                     end = Offset(w, h),
                 ),
@@ -85,7 +85,7 @@ fun EnocEmblem(
             drawPath(
                 path = octagon,
                 brush = Brush.linearGradient(
-                    colors = listOf(silver, gold),
+                    colors = listOf(edgeSecondary, edgePrimary),
                     start = Offset.Zero,
                     end = Offset(w, h),
                 ),
@@ -98,13 +98,14 @@ fun EnocEmblem(
                 fontSize = (size.value * 0.44f).sp,
                 fontWeight = FontWeight.Bold,
             ),
-            color = gold,
+            color = letterColor,
         )
     }
 }
 
 @Composable
 fun GoldSilverDivider(modifier: Modifier = Modifier) {
+    val lineColor = MaterialTheme.colorScheme.outline
     Box(
         modifier = modifier
             .fillMaxWidth()
@@ -113,9 +114,9 @@ fun GoldSilverDivider(modifier: Modifier = Modifier) {
                 Brush.horizontalGradient(
                     colors = listOf(
                         Color.Transparent,
-                        AntiqueSilver.copy(alpha = 0.45f),
-                        AntiqueGold.copy(alpha = 0.75f),
-                        AntiqueSilver.copy(alpha = 0.45f),
+                        lineColor.copy(alpha = 0.35f),
+                        lineColor.copy(alpha = 0.72f),
+                        lineColor.copy(alpha = 0.35f),
                         Color.Transparent,
                     )
                 )
@@ -132,15 +133,15 @@ fun MetallicBadge(
 ) {
     val accent = if (accentGold) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondary
     val bg = if (accentGold) {
-        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+        MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.85f)
     } else {
-        MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f)
+        MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.85f)
     }
     Row(
         modifier = modifier
             .clip(RoundedCornerShape(50))
             .background(bg)
-            .border(0.75.dp, accent.copy(alpha = 0.45f), RoundedCornerShape(50))
+            .border(0.75.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f), RoundedCornerShape(50))
             .padding(horizontal = 10.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(5.dp),
@@ -156,7 +157,7 @@ fun MetallicBadge(
         Text(
             text = text,
             style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurface,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
 }
@@ -182,18 +183,18 @@ fun EnocEmptyState(
                 .background(
                     Brush.linearGradient(
                         listOf(
-                            AntiqueGoldDeep.copy(alpha = 0.25f),
-                            AntiqueSilver.copy(alpha = 0.16f),
+                            SlateBorder.copy(alpha = 0.55f),
+                            GrayMuted.copy(alpha = 0.25f),
                         )
                     )
                 )
-                .border(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f), CircleShape),
+                .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f), CircleShape),
             contentAlignment = Alignment.Center,
         ) {
             Icon(
                 imageVector = icon,
                 contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
+                tint = GrayPrimary,
                 modifier = Modifier.size(30.dp),
             )
         }
@@ -223,6 +224,8 @@ fun FormattedAiText(
     textColor: Color = MaterialTheme.colorScheme.onSurface,
     modifier: Modifier = Modifier,
 ) {
+    val headingColor = MaterialTheme.colorScheme.onSurface
+    val inlineCodeColor = MaterialTheme.colorScheme.primary
     val lines = text.split("\n")
     val blocks = mutableListOf<Pair<Boolean, String>>() // isCodeBlock to content
     var inCode = false
@@ -249,7 +252,7 @@ fun FormattedAiText(
             if (isCode) {
                 Surface(
                     shape = RoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
                     border = androidx.compose.foundation.BorderStroke(
                         0.75.dp,
                         MaterialTheme.colorScheme.outlineVariant,
@@ -262,8 +265,7 @@ fun FormattedAiText(
                             fontFamily = JetBrainsMonoFontFamily,
                             lineHeight = 19.sp,
                         ),
-                        color = AntiqueGoldBright.takeIf { MaterialTheme.colorScheme.background.red < 0.2f }
-                            ?: MaterialTheme.colorScheme.onSurface,
+                        color = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.padding(12.dp),
                     )
                 }
@@ -279,10 +281,10 @@ fun FormattedAiText(
                                     SpanStyle(
                                         fontWeight = FontWeight.SemiBold,
                                         fontSize = 15.sp,
-                                        color = AntiqueGold,
+                                        color = headingColor,
                                     )
                                 ) {
-                                    appendInlineMarkdown(trimmed.removePrefix("### "))
+                                    appendInlineMarkdown(trimmed.removePrefix("### "), inlineCodeColor)
                                 }
                             }
                             trimmed.startsWith("## ") -> {
@@ -290,10 +292,10 @@ fun FormattedAiText(
                                     SpanStyle(
                                         fontWeight = FontWeight.Bold,
                                         fontSize = 16.sp,
-                                        color = AntiqueGold,
+                                        color = headingColor,
                                     )
                                 ) {
-                                    appendInlineMarkdown(trimmed.removePrefix("## "))
+                                    appendInlineMarkdown(trimmed.removePrefix("## "), inlineCodeColor)
                                 }
                             }
                             trimmed.startsWith("# ") -> {
@@ -301,25 +303,25 @@ fun FormattedAiText(
                                     SpanStyle(
                                         fontWeight = FontWeight.Bold,
                                         fontSize = 17.sp,
-                                        color = AntiqueGold,
+                                        color = headingColor,
                                     )
                                 ) {
-                                    appendInlineMarkdown(trimmed.removePrefix("# "))
+                                    appendInlineMarkdown(trimmed.removePrefix("# "), inlineCodeColor)
                                 }
                             }
                             trimmed.startsWith("- ") || trimmed.startsWith("* ") -> {
                                 append("•  ")
-                                appendInlineMarkdown(trimmed.drop(2))
+                                appendInlineMarkdown(trimmed.drop(2), inlineCodeColor)
                             }
                             else -> {
-                                appendInlineMarkdown(rawLine)
+                                appendInlineMarkdown(rawLine, inlineCodeColor)
                             }
                         }
                     }
                 }
                 Text(
                     text = annotated,
-                    style = MaterialTheme.typography.bodyLarge,
+                    style = MaterialTheme.typography.bodyLarge.copy(lineHeight = 23.sp),
                     color = textColor,
                 )
             }
@@ -327,7 +329,10 @@ fun FormattedAiText(
     }
 }
 
-private fun androidx.compose.ui.text.AnnotatedString.Builder.appendInlineMarkdown(line: String) {
+private fun androidx.compose.ui.text.AnnotatedString.Builder.appendInlineMarkdown(
+    line: String,
+    codeColor: Color,
+) {
     var i = 0
     while (i < line.length) {
         if (i + 1 < line.length && line[i] == '*' && line[i + 1] == '*') {
@@ -347,7 +352,7 @@ private fun androidx.compose.ui.text.AnnotatedString.Builder.appendInlineMarkdow
                     SpanStyle(
                         fontFamily = JetBrainsMonoFontFamily,
                         fontWeight = FontWeight.Medium,
-                        color = AntiqueGold,
+                        color = codeColor,
                     )
                 ) {
                     append(line.substring(i + 1, end))
@@ -373,7 +378,7 @@ fun CitedSourcesStrip(
         Text(
             text = title,
             style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.secondary,
+            color = GraySecondary,
         )
         FlowRow(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -382,23 +387,22 @@ fun CitedSourcesStrip(
             sources.take(6).forEach { source ->
                 val isLibrary = source.startsWith("Biblioteca:")
                 Surface(
-                    shape = RoundedCornerShape(8.dp),
+                    shape = RoundedCornerShape(10.dp),
                     color = if (isLibrary) {
-                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                        MaterialTheme.colorScheme.surfaceContainerHighest
                     } else {
-                        MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f)
+                        MaterialTheme.colorScheme.surfaceContainerHigh
                     },
                     border = androidx.compose.foundation.BorderStroke(
-                        0.6.dp,
-                        (if (isLibrary) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondary)
-                            .copy(alpha = 0.45f),
+                        0.7.dp,
+                        MaterialTheme.colorScheme.outline.copy(alpha = if (isLibrary) 0.7f else 0.45f),
                     ),
                 ) {
                     Text(
                         text = source.take(54),
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
                     )
                 }
             }

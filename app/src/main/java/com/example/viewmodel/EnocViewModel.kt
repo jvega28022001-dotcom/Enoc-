@@ -1641,6 +1641,7 @@ class EnocViewModel(
                 }
 
                 _pendingProjectProposal.value = proposal
+                emitSentinelProposalNotification(proposal)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -1654,10 +1655,22 @@ class EnocViewModel(
 
     /**
      * Proposes a pre-built action (e.g., transcribing a specific attached file or generating an AI cover)
-     * through the exact same mandatory Aceptar / Denegar permission dialog.
+     * through the exact same mandatory Aceptar / Denegar permission dialog + Sentinel notification.
      */
     fun proposeProjectActionDirectly(proposal: ProjectActionProposal) {
         _pendingProjectProposal.value = proposal
+        emitSentinelProposalNotification(proposal)
+    }
+
+    private fun emitSentinelProposalNotification(proposal: ProjectActionProposal) {
+        if (!localPreferences.value.notificationsEnabled) return
+        NotificationHelper.showNotification(
+            context = appContext,
+            channelId = NotificationHelper.CHANNEL_SENTINEL,
+            notificationId = proposal.id.hashCode(),
+            title = "Sentinel · Permiso requerido (Aceptar / Denegar)",
+            body = "${proposal.summaryTitle} — ${proposal.humanExplanation}".take(200),
+        )
     }
 
     /**

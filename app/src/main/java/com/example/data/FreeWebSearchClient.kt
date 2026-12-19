@@ -310,12 +310,13 @@ class FreeWebSearchClient {
             ingest(academicJob.await())
         }
 
-        // If 5-keyword query returned nothing at all, do a quick 3-keyword Wikipedia + Google News fallback
-        if (mergedHits.isEmpty()) {
+        // If primary 5-keyword pass returned fewer than 2 hits, run a concise 3-keyword fallback across News, Wiki, and DDG API
+        if (mergedHits.size < 2) {
             val shorter = extractSmartKeywords(rawQuery, attachmentHints, maxKeywords = 3)
-            if (shorter != compactQuery && shorter.length >= 2) {
+            if (shorter.length >= 2) {
                 runCatching { searchGoogleNewsRss(shorter, language, 3) }.getOrNull()?.let { ingest(it) }
                 runCatching { searchWikipedia(shorter, language, 3) }.getOrNull()?.let { ingest(it) }
+                runCatching { searchDuckDuckGoInstantAnswer(shorter, 2) }.getOrNull()?.let { ingest(it) }
             }
         }
 
@@ -502,7 +503,7 @@ class FreeWebSearchClient {
         val url = "https://$langHost.wikipedia.org/w/api.php?action=query&list=search&srsearch=$encoded&srlimit=${limit.coerceIn(1, 5)}&utf8=1&format=json"
         val req = Request.Builder()
             .url(url)
-            .header("User-Agent", "EnocAndroidAssistant/4.0")
+            .header("User-Agent", "EnocAndroidAssistant/10.3 (https://enoc.app; multi-source-search)")
             .get()
             .build()
 
@@ -539,7 +540,7 @@ class FreeWebSearchClient {
         val url = "https://www.wikidata.org/w/api.php?action=wbsearchentities&search=$encoded&language=$lang&limit=${limit.coerceIn(1, 4)}&format=json"
         val req = Request.Builder()
             .url(url)
-            .header("User-Agent", "EnocAndroidAssistant/4.0")
+            .header("User-Agent", "EnocAndroidAssistant/10.3 (https://enoc.app; multi-source-search)")
             .get()
             .build()
 
@@ -586,7 +587,7 @@ class FreeWebSearchClient {
         val encoded = URLEncoder.encode(query, StandardCharsets.UTF_8.name())
         val req = Request.Builder()
             .url("https://api.duckduckgo.com/?q=$encoded&format=json&no_html=1&skip_disambig=1")
-            .header("User-Agent", "EnocAndroidAssistant/4.0")
+            .header("User-Agent", "EnocAndroidAssistant/10.3 (https://enoc.app; multi-source-search)")
             .get()
             .build()
 
@@ -711,7 +712,7 @@ class FreeWebSearchClient {
             try {
                 val req = Request.Builder()
                     .url("$base/search?q=$encoded&format=json&safesearch=1")
-                    .header("User-Agent", "EnocAndroidAssistant/4.0")
+                    .header("User-Agent", "EnocAndroidAssistant/10.3 (https://enoc.app; multi-source-search)")
                     .header("Accept", "application/json")
                     .get()
                     .build()
@@ -753,7 +754,7 @@ class FreeWebSearchClient {
         val encoded = URLEncoder.encode(query, StandardCharsets.UTF_8.name())
         val req = Request.Builder()
             .url("https://export.arxiv.org/api/query?search_query=all:$encoded&start=0&max_results=${limit.coerceIn(1, 3)}")
-            .header("User-Agent", "EnocAndroidAssistant/4.0")
+            .header("User-Agent", "EnocAndroidAssistant/10.3 (https://enoc.app; multi-source-search)")
             .get()
             .build()
 
@@ -786,7 +787,7 @@ class FreeWebSearchClient {
         val encoded = URLEncoder.encode(query, StandardCharsets.UTF_8.name())
         val req = Request.Builder()
             .url("https://api.semanticscholar.org/graph/v1/paper/search?query=$encoded&limit=${limit.coerceIn(1, 3)}&fields=title,url,abstract,year")
-            .header("User-Agent", "EnocAndroidAssistant/4.0")
+            .header("User-Agent", "EnocAndroidAssistant/10.3 (https://enoc.app; multi-source-search)")
             .get()
             .build()
 

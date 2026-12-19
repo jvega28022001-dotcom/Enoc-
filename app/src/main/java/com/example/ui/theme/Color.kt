@@ -2,47 +2,40 @@ package com.example.ui.theme
 
 import androidx.compose.ui.graphics.Color
 
-// Enoc Signature Palette — Antique Gold & Antique Silver on Obsidian / Warm Parchment
+// Enoc Signature Palette — Charcoal Black, Dominant Architectural Grays & Restrained Soft White
 
-// Antique Gold Spectrum
-val AntiqueGold = Color(0xFFC9A45C)
-val AntiqueGoldBright = Color(0xFFE0C17E)
-val AntiqueGoldDeep = Color(0xFF8C6D32)
-val AntiqueGoldMuted = Color(0xFF47371B)
-val AntiqueGoldLight = Color(0xFFF6EBD2)
+// Charcoal Black Surface Hierarchy (Dark Mode Base)
+val CharcoalBg = Color(0xFF0E0E10)
+val CharcoalSurface = Color(0xFF141417)
+val CharcoalContainer = Color(0xFF1B1B1F)
+val CharcoalHigh = Color(0xFF232328)
+val CharcoalHighest = Color(0xFF2C2C33)
 
-// Antique Silver Spectrum
-val AntiqueSilver = Color(0xFFB7BDC8)
-val AntiqueSilverBright = Color(0xFFDCE0E8)
-val AntiqueSilverDeep = Color(0xFF5D6472)
-val AntiqueSilverSurface = Color(0xFF232834)
-val AntiqueSilverLight = Color(0xFFE5E8EE)
+// Dominant Gray Spectrum (structure, accents, icons, borders, secondary text)
+val GrayPrimary = Color(0xFFB8BCC6)
+val GraySecondary = Color(0xFF9195A1)
+val GrayMuted = Color(0xFF6B6F7B)
+val GrayContainer = Color(0xFF25252C)
+val SlateBorder = Color(0xFF393A44)
+val SlateBorderVariant = Color(0xFF292A32)
 
-// Dark Mode Obsidian Surfaces
-val ObsidianBg = Color(0xFF0A0C11)
-val ObsidianSurface = Color(0xFF11141C)
-val ObsidianSurfaceContainer = Color(0xFF171B25)
-val ObsidianSurfaceHigh = Color(0xFF1F2432)
-val ObsidianSurfaceHighest = Color(0xFF282E3F)
-val ObsidianOutline = Color(0xFF3A4052)
-val ObsidianOutlineVariant = Color(0xFF262B3A)
-val ObsidianOnSurface = Color(0xFFF0EDE6)
-val ObsidianOnSurfaceVariant = Color(0xFFA7AEBC)
+// Restrained Soft White (strictly less prominent than gray — key titles & crisp contrast)
+val SoftWhite = Color(0xFFE6E8EC)
 
-// Light Mode Parchment / Marble Surfaces
-val ParchmentBg = Color(0xFFF7F4EE)
-val ParchmentSurface = Color(0xFFFCFBF7)
-val ParchmentSurfaceContainer = Color(0xFFF0ECE3)
-val ParchmentSurfaceHigh = Color(0xFFE7E2D7)
-val ParchmentSurfaceHighest = Color(0xFFDDD6C8)
-val ParchmentOutline = Color(0xFF9C968B)
-val ParchmentOutlineVariant = Color(0xFFD6D0C4)
-val ParchmentOnSurface = Color(0xFF17191F)
-val ParchmentOnSurfaceVariant = Color(0xFF4D5260)
+// Light Mode Monochrome Counterparts
+val MistBg = Color(0xFFF3F4F6)
+val MistSurface = Color(0xFFFAFAFB)
+val MistContainer = Color(0xFFE9EBEF)
+val MistHigh = Color(0xFFDFE2E8)
+val MistHighest = Color(0xFFD3D7DF)
+val MistOutline = Color(0xFF8A8F9B)
+val MistOutlineVariant = Color(0xFFCBCFD8)
+val InkDark = Color(0xFF17181C)
+val InkMuted = Color(0xFF565A66)
 
-// Semantic Status Accents (harmonized with antique luxury palette)
+// Semantic Status Accents (muted to harmonize with charcoal & gray)
 val EmeraldVerified = Color(0xFF4BA37F)
-val EmeraldContainerDark = Color(0xFF163228)
-val AmberWarning = Color(0xFFD89A42)
+val EmeraldContainerDark = Color(0xFF162C24)
+val AmberWarning = Color(0xFFC4924E)
 val CrimsonError = Color(0xFFCF5C5C)
-val CrimsonContainerDark = Color(0xFF3A1A1D)
+val CrimsonContainerDark = Color(0xFF321A1D)

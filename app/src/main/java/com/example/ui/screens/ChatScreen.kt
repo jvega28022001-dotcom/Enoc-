@@ -5,6 +5,7 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -28,6 +29,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Add
@@ -49,17 +51,16 @@ import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Terminal
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TextField
+import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -69,12 +70,17 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.core.ArtifactGenerator
 import com.example.core.DocumentExtractor
@@ -212,7 +218,7 @@ fun ChatScreen(
                 id = "builtin_imagen",
                 trigger = "/imagen",
                 label = "Generar o editar imagen IA",
-                instruction = "Crea una imagen con Gemini (si adjuntas una foto, la edita).",
+                instruction = "Crea una imagen (si adjuntas una foto, la edita).",
             ),
             CustomCommand(
                 id = "builtin_pdf",
@@ -262,25 +268,25 @@ fun ChatScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
             .imePadding(),
     ) {
-        // Top Header Bar
+        // Minimalist Copilot 365 Top Header
         Surface(
-            color = MaterialTheme.colorScheme.surface,
-            tonalElevation = 1.dp,
+            color = MaterialTheme.colorScheme.background,
             modifier = Modifier.fillMaxWidth(),
         ) {
             Column {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                        .padding(horizontal = 8.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
                         modifier = Modifier.weight(1f),
                     ) {
                         IconButton(
@@ -290,21 +296,26 @@ fun ChatScreen(
                             Icon(
                                 imageVector = Icons.Outlined.History,
                                 contentDescription = strings.conversationsTitle,
-                                tint = MaterialTheme.colorScheme.secondary,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(21.dp),
                             )
                         }
-                        EnocEmblem(size = 32.dp)
+                        EnocEmblem(size = 28.dp)
+                        Spacer(Modifier.width(6.dp))
                         Column {
                             Text(
                                 text = strings.appName,
-                                style = MaterialTheme.typography.titleLarge,
-                                color = MaterialTheme.colorScheme.primary,
+                                style = MaterialTheme.typography.titleMedium.copy(
+                                    fontWeight = FontWeight.SemiBold,
+                                    letterSpacing = 0.6.sp,
+                                ),
+                                color = MaterialTheme.colorScheme.onSurface,
                             )
                             Text(
                                 text = if (enabledLibraryCount > 0) {
                                     "$enabledLibraryCount docs activos"
                                 } else {
-                                    "Multi-IA"
+                                    "Multi-IA · Asistente"
                                 },
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -316,7 +327,7 @@ fun ChatScreen(
 
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
                         NetworkStatusBadge(status = networkStatus)
                         IconButton(
@@ -330,119 +341,54 @@ fun ChatScreen(
                                 imageVector = Icons.Filled.Add,
                                 contentDescription = strings.newChat,
                                 tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(22.dp),
                             )
                         }
                     }
                 }
-
-                // Quick Control Strip: Web Search + Effort Levels
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState())
-                        .padding(horizontal = 14.dp, vertical = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    FilterChip(
-                        selected = chatUi.webSearchEnabled,
-                        onClick = { viewModel.toggleWebSearch() },
-                        label = {
-                            Text(
-                                text = if (chatUi.webSearchEnabled) strings.webSearchOn else strings.webSearchOff,
-                                style = MaterialTheme.typography.labelMedium,
-                            )
-                        },
-                        leadingIcon = {
-                            Icon(
-                                imageVector = Icons.Outlined.Language,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp),
-                            )
-                        },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                            selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                            selectedLeadingIconColor = MaterialTheme.colorScheme.primary,
-                        ),
-                        modifier = Modifier.testTag("web_search_toggle"),
-                    )
-
-                    listOf(
-                        EffortLevel.FAST to strings.effortFast,
-                        EffortLevel.BALANCED to strings.effortBalanced,
-                        EffortLevel.DEEP to strings.effortDeep,
-                    ).forEach { (level, label) ->
-                        FilterChip(
-                            selected = chatUi.effortLevel == level,
-                            onClick = { viewModel.setEffortLevel(level) },
-                            label = { Text(label, style = MaterialTheme.typography.labelMedium) },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
-                                selectedLabelColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                            ),
-                            modifier = Modifier.testTag("effort_${level.name.lowercase()}"),
-                        )
-                    }
-
-                    if (allArtifacts.isNotEmpty()) {
-                        FilterChip(
-                            selected = showArtifactsSheet,
-                            onClick = { showArtifactsSheet = true },
-                            label = {
-                                Text(
-                                    text = "Archivos (${allArtifacts.size})",
-                                    style = MaterialTheme.typography.labelMedium,
-                                )
-                            },
-                            leadingIcon = {
-                                Icon(
-                                    imageVector = Icons.Outlined.FolderZip,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(16.dp),
-                                )
-                            },
-                            colors = FilterChipDefaults.filterChipColors(
-                                containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
-                                labelColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                                iconColor = MaterialTheme.colorScheme.primary,
-                            ),
-                            modifier = Modifier.testTag("artifacts_drawer_chip"),
-                        )
-                    }
-                }
-                GoldSilverDivider()
-            }
-        }
-
-        // Offline Banner (automatically signals Wikipedia Local when active offline)
-        val offlineWikiReady = !networkStatus.isOnline && localPrefs.localWikipediaEnabled && localWikiState.totalArticles > 0
-        AnimatedVisibility(visible = !networkStatus.isOnline) {
-            Surface(
-                color = if (offlineWikiReady) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.errorContainer,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Text(
-                    text = if (offlineWikiReady) {
-                        "Sin conexión · Wikipedia Local ACTIVA automáticamente (${localWikiState.totalArticles} artículos disponibles en el chat)."
-                    } else {
-                        "Sin conexión Wi-Fi ni datos móviles. Puedes leer tu historial en caché o activar/descargar Wikipedia Local en Memoria → Wikipedia."
-                    },
-                    style = MaterialTheme.typography.labelSmall,
-                    color = if (offlineWikiReady) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onErrorContainer,
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                HorizontalDivider(
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
+                    thickness = 0.6.dp,
                 )
             }
         }
 
-        // Conversation Messages & Generated Artifacts Area
+        // Offline Banner (signals Wikipedia Local when active offline)
+        val offlineWikiReady = !networkStatus.isOnline && localPrefs.localWikipediaEnabled && localWikiState.totalArticles > 0
+        AnimatedVisibility(visible = !networkStatus.isOnline) {
+            Surface(
+                color = if (offlineWikiReady) {
+                    MaterialTheme.colorScheme.surfaceContainerHigh
+                } else {
+                    MaterialTheme.colorScheme.errorContainer
+                },
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(
+                    text = if (offlineWikiReady) {
+                        "Sin conexión · Wikipedia Local ACTIVA automáticamente (${localWikiState.totalArticles} artículos disponibles)."
+                    } else {
+                        "Sin conexión Wi-Fi ni datos móviles. Puedes consultar tu historial o descargar Wikipedia Local en Memoria → Wikipedia."
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (offlineWikiReady) {
+                        MaterialTheme.colorScheme.onSurface
+                    } else {
+                        MaterialTheme.colorScheme.onErrorContainer
+                    },
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                )
+            }
+        }
+
+        // Conversation Canvas (Copilot 365 editorial reading flow)
         Box(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth(),
         ) {
             if (messages.isEmpty() && !chatUi.isGenerating) {
-                ChatWelcomeCanvas(
+                CopilotWelcomeCanvas(
                     onPromptPicked = { prompt ->
                         inputText = prompt
                         viewModel.sendChatMessage(prompt, currentLanguage)
@@ -454,12 +400,12 @@ fun ChatScreen(
             } else {
                 LazyColumn(
                     state = listState,
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 14.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(20.dp),
                     modifier = Modifier.fillMaxSize(),
                 ) {
                     items(messages, key = { it.id.ifBlank { it.hashCode().toString() } }) { msg ->
-                        ChatMessageBubble(
+                        CopilotMessageItem(
                             message = msg,
                             onCopy = {
                                 clipboard.setText(AnnotatedString(msg.content))
@@ -501,10 +447,10 @@ fun ChatScreen(
 
                     if (chatUi.isGenerating) {
                         item(key = "streaming_bubble") {
-                            StreamingAssistantBubble(
+                            CopilotStreamingItem(
                                 streamingText = chatUi.streamingText,
                                 thinkingLabel = if (chatUi.isGeneratingImage) {
-                                    "Sintetizando imagen IA con Enoc (Multi-Motor)..."
+                                    "Sintetizando imagen IA con Enoc..."
                                 } else {
                                     strings.thinkingStatus
                                 },
@@ -519,13 +465,14 @@ fun ChatScreen(
         AnimatedVisibility(visible = chatUi.errorMessage != null) {
             Surface(
                 color = MaterialTheme.colorScheme.errorContainer,
+                border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.45f)),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 4.dp),
-                shape = RoundedCornerShape(14.dp),
+                    .padding(horizontal = 12.dp, vertical = 4.dp),
+                shape = RoundedCornerShape(16.dp),
             ) {
                 Column(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     Text(
@@ -576,18 +523,18 @@ fun ChatScreen(
         // Slash Command Palette Popup
         AnimatedVisibility(visible = filteredCommands.isNotEmpty()) {
             Surface(
-                shape = RoundedCornerShape(16.dp),
+                shape = RoundedCornerShape(18.dp),
                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
+                border = BorderStroke(0.9.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 4.dp),
+                    .padding(horizontal = 12.dp, vertical = 4.dp),
             ) {
                 Column(modifier = Modifier.padding(vertical = 6.dp)) {
                     Text(
                         text = strings.commandsHint,
                         style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.primary,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp),
                     )
                     filteredCommands.take(6).forEach { cmd ->
@@ -598,15 +545,21 @@ fun ChatScreen(
                                     inputText = "${cmd.trigger} "
                                     showCommandPicker = false
                                 }
-                                .padding(horizontal = 14.dp, vertical = 8.dp),
+                                .padding(horizontal = 14.dp, vertical = 9.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
-                            Text(
-                                text = cmd.trigger,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.primary,
-                            )
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                            ) {
+                                Text(
+                                    text = cmd.trigger,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                )
+                            }
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     text = cmd.label,
@@ -639,15 +592,15 @@ fun ChatScreen(
                 ChatCreationMode.CHAT -> Icons.Outlined.AutoAwesome to ""
             }
             Surface(
-                shape = RoundedCornerShape(12.dp),
-                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f),
-                border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.primary),
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outline),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 4.dp),
+                    .padding(horizontal = 12.dp, vertical = 4.dp),
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                    modifier = Modifier.padding(start = 12.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
@@ -658,13 +611,13 @@ fun ChatScreen(
                         Icon(
                             imageVector = modeIcon,
                             contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(18.dp),
+                            tint = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(16.dp),
                         )
                         Text(
                             text = modeTitle,
                             style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            color = MaterialTheme.colorScheme.onSurface,
                         )
                     }
                     IconButton(
@@ -673,6 +626,7 @@ fun ChatScreen(
                         Icon(
                             imageVector = Icons.Filled.Close,
                             contentDescription = strings.close,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(18.dp),
                         )
                     }
@@ -683,22 +637,26 @@ fun ChatScreen(
         // Attachment extraction feedback pill
         AnimatedVisibility(visible = isAttachingFile) {
             Surface(
-                shape = RoundedCornerShape(12.dp),
+                shape = RoundedCornerShape(14.dp),
                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 4.dp),
+                    .padding(horizontal = 12.dp, vertical = 4.dp),
             ) {
                 Row(
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(15.dp),
+                        strokeWidth = 1.8.dp,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
                     Text(
                         text = "Procesando y limpiando archivo adjunto…",
                         style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.primary,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
             }
@@ -713,50 +671,68 @@ fun ChatScreen(
             )
         }
 
-        // Composer Input Bar
-        Surface(
-            color = MaterialTheme.colorScheme.surfaceContainer,
-            tonalElevation = 2.dp,
-            modifier = Modifier.fillMaxWidth(),
+        // Copilot 365 Quick Control Strip above the floating composer
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 12.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 8.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.Bottom,
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                IconButton(
-                    onClick = { showAttachCreateSheet = true },
-                    modifier = Modifier.testTag("attach_create_button"),
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.AttachFile,
-                        contentDescription = "Adjuntar archivo o crear artefacto",
-                        tint = MaterialTheme.colorScheme.primary,
-                    )
-                }
+            CopilotControlPill(
+                label = if (chatUi.webSearchEnabled) strings.webSearchOn else strings.webSearchOff,
+                selected = chatUi.webSearchEnabled,
+                icon = Icons.Outlined.Language,
+                onClick = { viewModel.toggleWebSearch() },
+                testTag = "web_search_toggle",
+            )
 
-                IconButton(
-                    onClick = { showCommandPicker = !showCommandPicker },
-                    modifier = Modifier.testTag("command_palette_button"),
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Terminal,
-                        contentDescription = strings.commandsHint,
-                        tint = if (showCommandPicker) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondary,
-                    )
-                }
+            listOf(
+                EffortLevel.FAST to strings.effortFast,
+                EffortLevel.BALANCED to strings.effortBalanced,
+                EffortLevel.DEEP to strings.effortDeep,
+            ).forEach { (level, label) ->
+                CopilotControlPill(
+                    label = label,
+                    selected = chatUi.effortLevel == level,
+                    icon = null,
+                    onClick = { viewModel.setEffortLevel(level) },
+                    testTag = "effort_${level.name.lowercase()}",
+                )
+            }
 
-                val dynamicPlaceholder = when (chatUi.creationMode) {
-                    ChatCreationMode.IMAGE -> "Describe la imagen a crear o editar..."
-                    ChatCreationMode.PDF -> "Describe el informe PDF a elaborar..."
-                    ChatCreationMode.DOCUMENT -> "Describe el documento a redactar..."
-                    ChatCreationMode.ZIP -> "Describe el paquete ZIP a construir..."
-                    ChatCreationMode.CHAT -> strings.chatPlaceholder
-                }
+            if (allArtifacts.isNotEmpty()) {
+                CopilotControlPill(
+                    label = "Archivos (${allArtifacts.size})",
+                    selected = showArtifactsSheet,
+                    icon = Icons.Outlined.FolderZip,
+                    onClick = { showArtifactsSheet = true },
+                    testTag = "artifacts_drawer_chip",
+                )
+            }
+        }
 
-                OutlinedTextField(
+        // Unified Floating Copilot 365 Composer Card
+        val dynamicPlaceholder = when (chatUi.creationMode) {
+            ChatCreationMode.IMAGE -> "Describe la imagen a crear o editar…"
+            ChatCreationMode.PDF -> "Describe el informe PDF a elaborar…"
+            ChatCreationMode.DOCUMENT -> "Describe el documento a redactar…"
+            ChatCreationMode.ZIP -> "Describe el paquete ZIP a construir…"
+            ChatCreationMode.CHAT -> strings.chatPlaceholder
+        }
+        val canSend = (inputText.isNotBlank() || chatUi.attachments.isNotEmpty()) && !chatUi.isGenerating
+
+        Surface(
+            shape = RoundedCornerShape(26.dp),
+            color = MaterialTheme.colorScheme.surfaceContainer,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 12.dp, end = 12.dp, top = 2.dp, bottom = 10.dp),
+        ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                TextField(
                     value = inputText,
                     onValueChange = {
                         inputText = it
@@ -766,51 +742,117 @@ fun ChatScreen(
                         Text(
                             text = dynamicPlaceholder,
                             style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
                     },
-                    maxLines = 4,
-                    shape = RoundedCornerShape(20.dp),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = MaterialTheme.colorScheme.primary,
-                        unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
+                    maxLines = 5,
+                    colors = TextFieldDefaults.colors(
+                        focusedContainerColor = Color.Transparent,
+                        unfocusedContainerColor = Color.Transparent,
+                        disabledContainerColor = Color.Transparent,
+                        focusedIndicatorColor = Color.Transparent,
+                        unfocusedIndicatorColor = Color.Transparent,
+                        disabledIndicatorColor = Color.Transparent,
+                        focusedTextColor = MaterialTheme.colorScheme.onSurface,
+                        unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
+                        cursorColor = MaterialTheme.colorScheme.onSurface,
                     ),
                     modifier = Modifier
-                        .weight(1f)
+                        .fillMaxWidth()
+                        .padding(horizontal = 4.dp)
                         .testTag("chat_input_field"),
                 )
 
-                val canSend = (inputText.isNotBlank() || chatUi.attachments.isNotEmpty()) && !chatUi.isGenerating
-                Surface(
-                    shape = CircleShape,
-                    color = if (canSend) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHighest,
+                Row(
                     modifier = Modifier
-                        .size(48.dp)
-                        .testTag("send_message_button"),
-                    onClick = {
-                        if (canSend) {
-                            val toSend = inputText
-                            inputText = ""
-                            showCommandPicker = false
-                            viewModel.sendChatMessage(toSend, currentLanguage)
-                        }
-                    },
+                        .fillMaxWidth()
+                        .padding(start = 6.dp, end = 8.dp, bottom = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        if (chatUi.isGenerating) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(20.dp),
-                                color = MaterialTheme.colorScheme.primary,
-                                strokeWidth = 2.dp,
-                            )
-                        } else {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        IconButton(
+                            onClick = { showAttachCreateSheet = true },
+                            modifier = Modifier.testTag("attach_create_button"),
+                        ) {
                             Icon(
-                                imageVector = Icons.AutoMirrored.Filled.Send,
-                                contentDescription = "Send",
-                                tint = if (canSend) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                imageVector = Icons.Outlined.AttachFile,
+                                contentDescription = "Adjuntar archivo o crear artefacto",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.size(20.dp),
                             )
+                        }
+
+                        IconButton(
+                            onClick = { showCommandPicker = !showCommandPicker },
+                            modifier = Modifier.testTag("command_palette_button"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Terminal,
+                                contentDescription = strings.commandsHint,
+                                tint = if (showCommandPicker) {
+                                    MaterialTheme.colorScheme.onSurface
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+
+                        if (chatUi.attachments.isNotEmpty()) {
+                            Text(
+                                text = "${chatUi.attachments.size} adjunto(s)",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(start = 4.dp),
+                            )
+                        }
+                    }
+
+                    // Crisp Copilot Send Action (Soft white circle with charcoal icon when active)
+                    Surface(
+                        shape = CircleShape,
+                        color = if (canSend) {
+                            MaterialTheme.colorScheme.onSurface
+                        } else {
+                            MaterialTheme.colorScheme.surfaceContainerHighest
+                        },
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("send_message_button"),
+                        onClick = {
+                            if (canSend) {
+                                val toSend = inputText
+                                inputText = ""
+                                showCommandPicker = false
+                                viewModel.sendChatMessage(toSend, currentLanguage)
+                            }
+                        },
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            if (chatUi.isGenerating) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(18.dp),
+                                    color = MaterialTheme.colorScheme.primary,
+                                    strokeWidth = 2.dp,
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.Send,
+                                    contentDescription = "Send",
+                                    tint = if (canSend) {
+                                        MaterialTheme.colorScheme.background
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
+                                    },
+                                    modifier = Modifier.size(19.dp),
+                                )
+                            }
                         }
                     }
                 }
@@ -891,7 +933,7 @@ fun ChatScreen(
                 Text(
                     text = "Archivos creados por Enoc (${allArtifacts.size})",
                     style = MaterialTheme.typography.headlineSmall,
-                    color = MaterialTheme.colorScheme.primary,
+                    color = MaterialTheme.colorScheme.onSurface,
                 )
                 GoldSilverDivider()
                 LazyColumn(
@@ -944,52 +986,147 @@ fun ChatScreen(
 }
 
 @Composable
-private fun ChatWelcomeCanvas(
+private fun CopilotControlPill(
+    label: String,
+    selected: Boolean,
+    icon: ImageVector?,
+    onClick: () -> Unit,
+    testTag: String,
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(999.dp),
+        color = if (selected) {
+            MaterialTheme.colorScheme.surfaceContainerHighest
+        } else {
+            MaterialTheme.colorScheme.surfaceContainer
+        },
+        border = BorderStroke(
+            width = if (selected) 0.9.dp else 0.6.dp,
+            color = if (selected) {
+                MaterialTheme.colorScheme.primary.copy(alpha = 0.7f)
+            } else {
+                MaterialTheme.colorScheme.outlineVariant
+            },
+        ),
+        modifier = Modifier
+            .heightIn(min = 36.dp)
+            .testTag(testTag),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+        ) {
+            if (icon != null) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    modifier = Modifier.size(14.dp),
+                    tint = if (selected) {
+                        MaterialTheme.colorScheme.onSurface
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                )
+            }
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium.copy(
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                ),
+                color = if (selected) {
+                    MaterialTheme.colorScheme.onSurface
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
+                maxLines = 1,
+            )
+        }
+    }
+}
+
+private data class CopilotSuggestion(
+    val icon: ImageVector,
+    val title: String,
+    val subtitle: String,
+    val prompt: String,
+)
+
+@Composable
+private fun CopilotWelcomeCanvas(
     onPromptPicked: (String) -> Unit,
     onOpenAttachCreate: () -> Unit,
     enabledLibraryCount: Int,
 ) {
     val strings = LocalAppStrings.current
-    val quickPrompts = listOf(
-        "/investigar Tendencias clave de IA agentiva en 2026 con fuentes verificables",
-        "/pdf Elabora un informe ejecutivo sobre productividad y gestión del conocimiento",
-        "/zip Crea una plantilla de proyecto de investigación con README, guía y checklist",
-        "/imagen Ilustración editorial elegante en oro antiguo y plata sobre biblioteca futurista",
-    )
+    val suggestions = remember {
+        listOf(
+            CopilotSuggestion(
+                icon = Icons.Outlined.Language,
+                title = "Investigar",
+                subtitle = "Búsqueda web multi-fuente",
+                prompt = "/investigar Tendencias clave de IA agentiva en 2026 con fuentes verificables",
+            ),
+            CopilotSuggestion(
+                icon = Icons.Outlined.PictureAsPdf,
+                title = "Informe PDF",
+                subtitle = "Compilar documento editorial",
+                prompt = "/pdf Elabora un informe ejecutivo sobre productividad y gestión del conocimiento",
+            ),
+            CopilotSuggestion(
+                icon = Icons.Outlined.FolderZip,
+                title = "Paquete ZIP",
+                subtitle = "Plantilla multiarchivo",
+                prompt = "/zip Crea una plantilla de proyecto de investigación con README, guía y checklist",
+            ),
+            CopilotSuggestion(
+                icon = Icons.Outlined.AutoAwesome,
+                title = "Imagen IA",
+                subtitle = "Crear o editar arte",
+                prompt = "/imagen Ilustración editorial minimalista en negro carbón, gris y blanco sobre biblioteca futurista",
+            ),
+        )
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(horizontal = 20.dp, vertical = 16.dp),
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 20.dp, vertical = 20.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
-        EnocEmblem(size = 68.dp)
-        Spacer(Modifier.height(12.dp))
+        EnocEmblem(size = 56.dp)
+        Spacer(Modifier.height(14.dp))
         Text(
             text = strings.emptyChatTitle,
-            style = MaterialTheme.typography.headlineMedium,
-            color = MaterialTheme.colorScheme.primary,
+            style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.SemiBold),
+            color = MaterialTheme.colorScheme.onSurface,
+            textAlign = TextAlign.Center,
         )
         Spacer(Modifier.height(6.dp))
         Text(
             text = strings.emptyChatSubtitle,
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.widthIn(max = 420.dp),
+            textAlign = TextAlign.Center,
+            modifier = Modifier.widthIn(max = 380.dp),
         )
-        Spacer(Modifier.height(10.dp))
+        Spacer(Modifier.height(14.dp))
+
         Row(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Surface(
                 shape = RoundedCornerShape(999.dp),
-                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
-                border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.primary),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)),
                 onClick = onOpenAttachCreate,
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                    modifier = Modifier.padding(horizontal = 13.dp, vertical = 7.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
@@ -1002,7 +1139,7 @@ private fun ChatWelcomeCanvas(
                     Text(
                         text = "Adjuntar PDF/ZIP/Img · Crear archivos",
                         style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
             }
@@ -1010,29 +1147,58 @@ private fun ChatWelcomeCanvas(
                 MetallicBadge(
                     text = "$enabledLibraryCount ${strings.libraryActiveBadge}",
                     icon = Icons.Outlined.MenuBook,
-                    accentGold = true,
+                    accentGold = false,
                 )
             }
         }
-        Spacer(Modifier.height(18.dp))
+
+        Spacer(Modifier.height(24.dp))
+
+        // Copilot 365 2x2 Suggestion Grid
         Column(
             modifier = Modifier.widthIn(max = 520.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            quickPrompts.forEach { suggestion ->
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainer,
-                    border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant),
-                    onClick = { onPromptPicked(suggestion) },
+            suggestions.chunked(2).forEach { rowItems ->
+                Row(
                     modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    Text(
-                        text = suggestion,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp),
-                    )
+                    rowItems.forEach { item ->
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainer,
+                            border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant),
+                            onClick = { onPromptPicked(item.prompt) },
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Icon(
+                                    imageVector = item.icon,
+                                    contentDescription = item.title,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                                Text(
+                                    text = item.title,
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = item.subtitle,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -1040,7 +1206,7 @@ private fun ChatWelcomeCanvas(
 }
 
 @Composable
-private fun ChatMessageBubble(
+private fun CopilotMessageItem(
     message: ChatMessage,
     onCopy: () -> Unit,
     onRemember: () -> Unit,
@@ -1050,222 +1216,189 @@ private fun ChatMessageBubble(
 ) {
     val strings = LocalAppStrings.current
     val isUser = message.role == "USER"
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = if (isUser) Arrangement.End else Arrangement.Start,
-    ) {
-        Surface(
-            shape = RoundedCornerShape(
-                topStart = 18.dp,
-                topEnd = 18.dp,
-                bottomStart = if (isUser) 18.dp else 4.dp,
-                bottomEnd = if (isUser) 4.dp else 18.dp,
-            ),
-            color = if (isUser) {
-                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)
-            } else {
-                MaterialTheme.colorScheme.surfaceContainer
-            },
-            border = BorderStroke(
-                0.75.dp,
-                if (isUser) {
-                    MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
-                } else {
-                    MaterialTheme.colorScheme.outlineVariant
-                },
-            ),
-            modifier = Modifier.widthIn(max = 560.dp),
+
+    if (isUser) {
+        // Right-aligned compact charcoal-gray user bubble
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.End,
         ) {
-            Column(
-                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+            Surface(
+                shape = RoundedCornerShape(20.dp, 20.dp, 6.dp, 20.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)),
+                modifier = Modifier.widthIn(max = 520.dp),
             ) {
-                if (!isUser) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Text(
-                            text = "ENOC",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.primary,
-                        )
-                        if (message.usedWebSearch) {
-                            MetallicBadge(
-                                text = "Web",
-                                icon = Icons.Outlined.Language,
-                                accentGold = false,
-                            )
-                        }
-                        if (!message.commandUsed.isNullOrBlank()) {
-                            MetallicBadge(text = message.commandUsed, accentGold = true)
-                        }
-                        if (message.modelUsed.isNotBlank()) {
-                            Text(
-                                text = message.modelUsed.removePrefix("gemini-"),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.secondary,
-                            )
-                        }
-                        if (message.latencyMs > 0L) {
-                            Text(
-                                text = "${message.latencyMs}ms",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
+                Column(
+                    modifier = Modifier.padding(horizontal = 15.dp, vertical = 11.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    if (!message.commandUsed.isNullOrBlank()) {
+                        MetallicBadge(text = message.commandUsed, accentGold = false)
                     }
-                } else if (!message.commandUsed.isNullOrBlank()) {
-                    MetallicBadge(text = message.commandUsed, accentGold = true)
-                }
-
-                FormattedAiText(
-                    text = message.content,
-                    textColor = if (isUser) {
-                        MaterialTheme.colorScheme.onPrimaryContainer
-                    } else {
-                        MaterialTheme.colorScheme.onSurface
-                    },
-                )
-
-                if (!isUser && message.citedSources.isNotEmpty()) {
-                    CitedSourcesStrip(
-                        title = strings.sourcesLabel,
-                        sources = message.citedSources,
+                    FormattedAiText(
+                        text = message.content,
+                        textColor = MaterialTheme.colorScheme.onSurface,
                     )
                 }
-
-                if (!isUser) {
-                    Row(
-                        modifier = Modifier.horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(2.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        TextButton(
-                            onClick = onCopy,
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.ContentCopy,
-                                contentDescription = strings.copyAction,
-                                modifier = Modifier.size(14.dp),
-                                tint = MaterialTheme.colorScheme.secondary,
-                            )
-                            Spacer(Modifier.width(4.dp))
-                            Text(
-                                text = strings.copyAction,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.secondary,
-                            )
-                        }
-                        TextButton(
-                            onClick = onRemember,
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.BookmarkAdd,
-                                contentDescription = strings.rememberAction,
-                                modifier = Modifier.size(14.dp),
-                                tint = MaterialTheme.colorScheme.primary,
-                            )
-                            Spacer(Modifier.width(4.dp))
-                            Text(
-                                text = strings.rememberAction,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.primary,
-                            )
-                        }
-                        TextButton(
-                            onClick = onExportPdf,
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.PictureAsPdf,
-                                contentDescription = "Exportar PDF",
-                                modifier = Modifier.size(14.dp),
-                                tint = MaterialTheme.colorScheme.primary,
-                            )
-                            Spacer(Modifier.width(3.dp))
-                            Text(
-                                text = "PDF",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.primary,
-                            )
-                        }
-                        TextButton(
-                            onClick = onExportDoc,
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.Description,
-                                contentDescription = "Exportar Documento",
-                                modifier = Modifier.size(14.dp),
-                                tint = MaterialTheme.colorScheme.secondary,
-                            )
-                            Spacer(Modifier.width(3.dp))
-                            Text(
-                                text = "Doc",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.secondary,
-                            )
-                        }
-                        TextButton(
-                            onClick = onExportZip,
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.FolderZip,
-                                contentDescription = "Exportar ZIP",
-                                modifier = Modifier.size(14.dp),
-                                tint = MaterialTheme.colorScheme.secondary,
-                            )
-                            Spacer(Modifier.width(3.dp))
-                            Text(
-                                text = "ZIP",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.secondary,
-                            )
-                        }
-                    }
+            }
+        }
+    } else {
+        // Full-width left-aligned Copilot 365 editorial reading response (no outer box clutter)
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .widthIn(max = 640.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+            ) {
+                EnocEmblem(size = 20.dp)
+                Text(
+                    text = "ENOC",
+                    style = MaterialTheme.typography.labelMedium.copy(
+                        fontWeight = FontWeight.SemiBold,
+                        letterSpacing = 0.5.sp,
+                    ),
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                if (message.usedWebSearch) {
+                    MetallicBadge(
+                        text = "Web",
+                        icon = Icons.Outlined.Language,
+                        accentGold = false,
+                    )
+                }
+                if (!message.commandUsed.isNullOrBlank()) {
+                    MetallicBadge(text = message.commandUsed, accentGold = false)
+                }
+                if (message.modelUsed.isNotBlank()) {
+                    Text(
+                        text = message.modelUsed.removePrefix("gemini-"),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                if (message.latencyMs > 0L) {
+                    Text(
+                        text = "${message.latencyMs}ms",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
+                    )
                 }
             }
+
+            FormattedAiText(
+                text = message.content,
+                textColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.94f),
+            )
+
+            if (message.citedSources.isNotEmpty()) {
+                CitedSourcesStrip(
+                    title = strings.sourcesLabel,
+                    sources = message.citedSources,
+                )
+            }
+
+            Row(
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                CopilotInlineAction(
+                    icon = Icons.Outlined.ContentCopy,
+                    label = strings.copyAction,
+                    onClick = onCopy,
+                )
+                CopilotInlineAction(
+                    icon = Icons.Outlined.BookmarkAdd,
+                    label = strings.rememberAction,
+                    onClick = onRemember,
+                )
+                CopilotInlineAction(
+                    icon = Icons.Outlined.PictureAsPdf,
+                    label = "PDF",
+                    onClick = onExportPdf,
+                )
+                CopilotInlineAction(
+                    icon = Icons.Outlined.Description,
+                    label = "Doc",
+                    onClick = onExportDoc,
+                )
+                CopilotInlineAction(
+                    icon = Icons.Outlined.FolderZip,
+                    label = "ZIP",
+                    onClick = onExportZip,
+                )
+            }
+
+            HorizontalDivider(
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+                thickness = 0.5.dp,
+            )
         }
     }
 }
 
 @Composable
-private fun StreamingAssistantBubble(
+private fun CopilotInlineAction(
+    icon: ImageVector,
+    label: String,
+    onClick: () -> Unit,
+) {
+    TextButton(
+        onClick = onClick,
+        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = label,
+            modifier = Modifier.size(14.dp),
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Spacer(Modifier.width(4.dp))
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+@Composable
+private fun CopilotStreamingItem(
     streamingText: String,
     thinkingLabel: String,
 ) {
-    Surface(
-        shape = RoundedCornerShape(18.dp, 18.dp, 18.dp, 4.dp),
-        color = MaterialTheme.colorScheme.surfaceContainer,
-        border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)),
-        modifier = Modifier.widthIn(max = 560.dp),
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .widthIn(max = 640.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                CircularProgressIndicator(
-                    modifier = Modifier.size(14.dp),
-                    strokeWidth = 2.dp,
-                    color = MaterialTheme.colorScheme.primary,
-                )
-                Text(
-                    text = if (streamingText.isBlank()) thinkingLabel else "ENOC · streaming",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.primary,
-                )
-            }
-            if (streamingText.isNotBlank()) {
-                FormattedAiText(text = streamingText)
-            }
+            CircularProgressIndicator(
+                modifier = Modifier.size(14.dp),
+                strokeWidth = 1.8.dp,
+                color = MaterialTheme.colorScheme.primary,
+            )
+            Text(
+                text = if (streamingText.isBlank()) thinkingLabel else "ENOC · escribiendo…",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        if (streamingText.isNotBlank()) {
+            FormattedAiText(
+                text = streamingText,
+                textColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.94f),
+            )
         }
     }
 }
@@ -1294,7 +1427,7 @@ private fun ConversationHistorySheet(
             Text(
                 text = strings.conversationsTitle,
                 style = MaterialTheme.typography.headlineSmall,
-                color = MaterialTheme.colorScheme.primary,
+                color = MaterialTheme.colorScheme.onSurface,
             )
             TextButton(onClick = onNewChat) {
                 Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -1323,7 +1456,7 @@ private fun ConversationHistorySheet(
                     Surface(
                         shape = RoundedCornerShape(14.dp),
                         color = if (selected) {
-                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                            MaterialTheme.colorScheme.surfaceContainerHighest
                         } else {
                             MaterialTheme.colorScheme.surfaceContainer
                         },
@@ -1358,14 +1491,14 @@ private fun ConversationHistorySheet(
                                 Text(
                                     text = "${conv.messageCount} msgs · ${conv.effortLevel}",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.secondary,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
                             IconButton(onClick = { onTogglePin(conv) }) {
                                 Icon(
                                     imageVector = if (conv.pinned) Icons.Filled.PushPin else Icons.Outlined.PushPin,
                                     contentDescription = "Pin",
-                                    tint = if (conv.pinned) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    tint = if (conv.pinned) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
                             IconButton(onClick = { onDelete(conv) }) {

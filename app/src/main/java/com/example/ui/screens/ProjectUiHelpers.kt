@@ -18,18 +18,15 @@ import com.example.data.ProjectCoverTheme
 import com.example.data.ProjectIconType
 import com.example.data.ProjectPageStatus
 import com.example.ui.theme.AmberWarning
-import com.example.ui.theme.AntiqueGold
-import com.example.ui.theme.AntiqueGoldDeep
-import com.example.ui.theme.AntiqueGoldMuted
-import com.example.ui.theme.AntiqueSilver
-import com.example.ui.theme.AntiqueSilverDeep
-import com.example.ui.theme.AntiqueSilverSurface
-import com.example.ui.theme.CrimsonContainerDark
-import com.example.ui.theme.CrimsonError
+import com.example.ui.theme.CharcoalContainer
+import com.example.ui.theme.CharcoalHigh
+import com.example.ui.theme.CharcoalHighest
 import com.example.ui.theme.EmeraldContainerDark
 import com.example.ui.theme.EmeraldVerified
-import com.example.ui.theme.ObsidianSurfaceContainer
-import com.example.ui.theme.ObsidianSurfaceHighest
+import com.example.ui.theme.GrayMuted
+import com.example.ui.theme.GrayPrimary
+import com.example.ui.theme.GraySecondary
+import com.example.ui.theme.SlateBorder
 
 data class ProjectQuickTemplate(
     val id: String,
@@ -95,30 +92,30 @@ fun projectIconVector(type: ProjectIconType): ImageVector = when (type) {
 
 fun projectCoverBrush(theme: ProjectCoverTheme): Brush = when (theme) {
     ProjectCoverTheme.OBSIDIAN_GOLD -> Brush.linearGradient(
-        listOf(AntiqueGoldDeep, AntiqueGoldMuted, ObsidianSurfaceContainer)
+        listOf(SlateBorder, CharcoalHighest, CharcoalContainer)
     )
     ProjectCoverTheme.ROYAL_SILVER -> Brush.linearGradient(
-        listOf(AntiqueSilverDeep, AntiqueSilverSurface, ObsidianSurfaceContainer)
+        listOf(GrayMuted.copy(alpha = 0.72f), CharcoalHighest, CharcoalContainer)
     )
     ProjectCoverTheme.EMERALD_INK -> Brush.linearGradient(
-        listOf(EmeraldVerified.copy(alpha = 0.72f), EmeraldContainerDark, ObsidianSurfaceContainer)
+        listOf(EmeraldVerified.copy(alpha = 0.55f), EmeraldContainerDark, CharcoalContainer)
     )
     ProjectCoverTheme.CRIMSON_BRONZE -> Brush.linearGradient(
-        listOf(CrimsonError.copy(alpha = 0.7f), CrimsonContainerDark, AntiqueGoldMuted)
+        listOf(Color(0xFF454854), Color(0xFF2B2D35), CharcoalContainer)
     )
     ProjectCoverTheme.MIDNIGHT_SLATE -> Brush.linearGradient(
-        listOf(ObsidianSurfaceHighest, AntiqueSilverSurface, ObsidianSurfaceContainer)
+        listOf(CharcoalHighest, CharcoalHigh, CharcoalContainer)
     )
     ProjectCoverTheme.CUSTOM_IMAGE -> Brush.linearGradient(
-        listOf(AntiqueGoldDeep, ObsidianSurfaceHighest)
+        listOf(SlateBorder, CharcoalHigh)
     )
 }
 
 fun projectStatusColor(status: ProjectPageStatus): Color = when (status) {
-    ProjectPageStatus.ACTIVE -> AntiqueGold
+    ProjectPageStatus.ACTIVE -> GrayPrimary
     ProjectPageStatus.IN_PROGRESS -> AmberWarning
     ProjectPageStatus.COMPLETED -> EmeraldVerified
-    ProjectPageStatus.ARCHIVED -> AntiqueSilver
+    ProjectPageStatus.ARCHIVED -> GraySecondary
 }
 
 fun formatFileSize(bytes: Long): String = when {

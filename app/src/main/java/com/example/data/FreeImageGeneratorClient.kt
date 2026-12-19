@@ -143,7 +143,7 @@ class FreeImageGeneratorClient {
         val submitReq = Request.Builder()
             .url("https://aihorde.net/api/v2/generate/async")
             .header("apikey", "0000000000")
-            .header("Client-Agent", "EnocAndroid:8.1:aistudio")
+            .header("Client-Agent", "EnocAndroid:10.3:aistudio")
             .header("Content-Type", "application/json")
             .post(payload.toString().toRequestBody(JSON_TYPE))
             .build()
@@ -166,7 +166,7 @@ class FreeImageGeneratorClient {
 
             val checkReq = Request.Builder()
                 .url("https://aihorde.net/api/v2/generate/check/$jobId")
-                .header("Client-Agent", "EnocAndroid:8.1:aistudio")
+                .header("Client-Agent", "EnocAndroid:10.3:aistudio")
                 .get()
                 .build()
 
@@ -184,7 +184,7 @@ class FreeImageGeneratorClient {
             if (done) {
                 val statusReq = Request.Builder()
                     .url("https://aihorde.net/api/v2/generate/status/$jobId")
-                    .header("Client-Agent", "EnocAndroid:8.1:aistudio")
+                    .header("Client-Agent", "EnocAndroid:10.3:aistudio")
                     .get()
                     .build()
 

@@ -152,11 +152,14 @@ object ArtifactGenerator {
         bodyText: String,
         sources: List<String> = emptyList(),
     ): GeneratedArtifact = withContext(Dispatchers.IO) {
-        val slug = sanitizeSlug(title, "enoc_informe")
+        val cleanTitle = DocumentExtractor.sanitizeText(title).ifBlank { "Informe Enoc" }
+        val cleanBody = DocumentExtractor.sanitizeText(bodyText)
+        val cleanSources = sources.map { DocumentExtractor.sanitizeText(it) }.filter { it.isNotBlank() }
+        val slug = sanitizeSlug(cleanTitle, "enoc_informe")
         val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
         val fileName = "${slug}_$stamp.pdf"
         val file = File(artifactsDir(context), fileName)
-        val pdfBytes = renderPdfBytes(title, bodyText, sources)
+        val pdfBytes = renderPdfBytes(cleanTitle, cleanBody, cleanSources)
         file.writeBytes(pdfBytes)
         val artifact = GeneratedArtifact(
             conversationId = conversationId,
@@ -389,9 +392,9 @@ object ArtifactGenerator {
         val topMargin = 54f
         val bottomLimit = pageHeight - 54f
 
-        val goldColor = Color.rgb(168, 128, 56)
-        val silverColor = Color.rgb(138, 143, 152)
-        val inkColor = Color.rgb(28, 30, 36)
+        val accentColor = Color.rgb(66, 70, 82)
+        val silverColor = Color.rgb(122, 126, 138)
+        val inkColor = Color.rgb(20, 21, 26)
 
         val headerTitlePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             color = inkColor
@@ -399,13 +402,13 @@ object ArtifactGenerator {
             typeface = Typeface.create(Typeface.SERIF, Typeface.BOLD)
         }
         val brandPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = goldColor
+            color = accentColor
             textSize = 10f
             typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
             letterSpacing = 0.14f
         }
         val headingPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = goldColor
+            color = accentColor
             textSize = 13f
             typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
         }
@@ -419,7 +422,7 @@ object ArtifactGenerator {
             textSize = 9f
         }
         val rulePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = goldColor
+            color = accentColor
             strokeWidth = 1.2f
         }
 
@@ -558,11 +561,11 @@ object ArtifactGenerator {
               <meta charset="utf-8" />
               <title>$escapedTitle</title>
               <style>
-                body { font-family: Georgia, serif; max-width: 780px; margin: 36px auto; padding: 0 20px; color: #1E1F24; line-height: 1.65; }
-                header { border-bottom: 2px solid #B08D57; padding-bottom: 12px; margin-bottom: 24px; }
-                .brand { font-family: sans-serif; font-size: 11px; letter-spacing: 2px; color: #B08D57; font-weight: bold; }
-                h1, h2, h3 { color: #2B2418; }
-                footer { margin-top: 32px; border-top: 1px solid #C0C5CE; padding-top: 10px; font-size: 12px; color: #6B7280; }
+                body { font-family: Georgia, serif; max-width: 780px; margin: 36px auto; padding: 0 20px; color: #16171C; line-height: 1.65; }
+                header { border-bottom: 2px solid #3A3D47; padding-bottom: 12px; margin-bottom: 24px; }
+                .brand { font-family: sans-serif; font-size: 11px; letter-spacing: 2px; color: #525663; font-weight: bold; }
+                h1, h2, h3 { color: #14151A; }
+                footer { margin-top: 32px; border-top: 1px solid #C6C9D2; padding-top: 10px; font-size: 12px; color: #6B7280; }
               </style>
             </head>
             <body>

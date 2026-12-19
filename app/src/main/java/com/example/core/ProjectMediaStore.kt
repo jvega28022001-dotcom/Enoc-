@@ -3,7 +3,9 @@ package com.example.core
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.ImageDecoder
 import android.net.Uri
+import android.os.Build
 import android.provider.OpenableColumns
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -86,11 +88,39 @@ object ProjectMediaStore {
 
     suspend fun saveCoverFromUri(context: Context, uri: Uri): Result<String> = withContext(Dispatchers.IO) {
         runCatching {
-            val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
-                ?: throw IllegalStateException("No se pudo leer la imagen de portada.")
-            val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+            val bitmap = decodeScaledBitmapFromUri(context, uri, maxDim = 1400)
                 ?: throw IllegalStateException("Formato de imagen no compatible.")
             saveCoverBitmap(context, bitmap).getOrThrow()
+        }
+    }
+
+    private fun decodeScaledBitmapFromUri(context: Context, uri: Uri, maxDim: Int): Bitmap? {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            runCatching {
+                val source = ImageDecoder.createSource(context.contentResolver, uri)
+                return ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
+                    val w = info.size.width
+                    val h = info.size.height
+                    val largest = maxOf(w, h)
+                    if (largest > maxDim && maxDim > 0) {
+                        val ratio = maxDim.toFloat() / largest.toFloat()
+                        decoder.setTargetSize(
+                            (w * ratio).toInt().coerceAtLeast(1),
+                            (h * ratio).toInt().coerceAtLeast(1),
+                        )
+                    }
+                    decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+                }
+            }
+        }
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+        var sample = 1
+        while (bounds.outWidth / sample > maxDim || bounds.outHeight / sample > maxDim) {
+            sample *= 2
+        }
+        return context.contentResolver.openInputStream(uri)?.use {
+            BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = sample })
         }
     }
 
@@ -164,7 +194,7 @@ object ProjectMediaStore {
                 kind = kind,
                 localPath = targetFile.absolutePath,
                 sizeBytes = targetFile.length(),
-                extractedPreview = extracted?.extractedText?.take(800).orEmpty(),
+                extractedPreview = DocumentExtractor.sanitizeText(extracted?.extractedText.orEmpty()).take(800),
             )
         }
     }

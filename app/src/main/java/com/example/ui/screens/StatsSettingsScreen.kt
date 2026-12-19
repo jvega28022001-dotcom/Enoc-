@@ -65,11 +65,11 @@ import com.example.i18n.AppLanguage
 import com.example.i18n.LocalAppStrings
 import com.example.ui.components.GoldSilverDivider
 import com.example.ui.components.MetallicBadge
-import com.example.ui.theme.AntiqueGold
-import com.example.ui.theme.AntiqueGoldBright
-import com.example.ui.theme.AntiqueGoldDeep
-import com.example.ui.theme.AntiqueSilver
 import com.example.ui.theme.EmeraldVerified
+import com.example.ui.theme.GrayMuted
+import com.example.ui.theme.GrayPrimary
+import com.example.ui.theme.GraySecondary
+import com.example.ui.theme.SlateBorder
 import com.example.ui.theme.ThemeMode
 import com.example.viewmodel.EnocStats
 import com.example.viewmodel.EnocViewModel
@@ -538,9 +538,9 @@ private fun SevenDayActivityChart(buckets: List<Pair<String, Int>>) {
                 drawRoundRect(
                     brush = Brush.verticalGradient(
                         colors = if (value > 0) {
-                            listOf(AntiqueGoldBright, AntiqueGold, AntiqueGoldDeep)
+                            listOf(GrayPrimary, GraySecondary, SlateBorder)
                         } else {
-                            listOf(AntiqueSilver.copy(alpha = 0.25f), AntiqueSilver.copy(alpha = 0.12f))
+                            listOf(GrayMuted.copy(alpha = 0.25f), GrayMuted.copy(alpha = 0.12f))
                         },
                         startY = top,
                         endY = size.height,
@@ -576,10 +576,10 @@ private fun SevenDayActivityChart(buckets: List<Pair<String, Int>>) {
 @Composable
 private fun CapabilityDonutCard(stats: EnocStats) {
     val slices = listOf(
-        Triple("Chat IA", stats.chatActions.coerceAtLeast(0), AntiqueGold),
-        Triple("Búsqueda Web", stats.webActions.coerceAtLeast(0), AntiqueSilver),
+        Triple("Chat IA", stats.chatActions.coerceAtLeast(0), GrayPrimary),
+        Triple("Búsqueda Web", stats.webActions.coerceAtLeast(0), GraySecondary),
         Triple("Biblioteca", stats.libraryActions.coerceAtLeast(0), EmeraldVerified),
-        Triple("Tareas / Sentinel", stats.taskActions.coerceAtLeast(0), AntiqueGoldDeep),
+        Triple("Tareas / Sentinel", stats.taskActions.coerceAtLeast(0), SlateBorder),
     )
     val total = slices.sumOf { it.second }
     val trackColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)

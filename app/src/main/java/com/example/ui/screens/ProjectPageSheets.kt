@@ -228,7 +228,7 @@ fun ProjectCoverPickerDialog(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Text(
-                    text = "Estilos metálicos de Enoc",
+                    text = "Estilos editoriales de Enoc",
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -279,14 +279,14 @@ fun ProjectCoverPickerDialog(
                     value = aiPrompt,
                     onValueChange = { aiPrompt = it },
                     label = { Text("O pedir portada IA a Enoc") },
-                    placeholder = { Text("Ej. Biblioteca clásica minimalista oro y obsidiana") },
+                    placeholder = { Text("Ej. Biblioteca minimalista en negro carbón y gris") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
                 Button(
                     onClick = {
                         val prompt = aiPrompt.trim()
-                            .ifBlank { "Portada editorial minimalista elegante en tonos oro antiguo y obsidiana" }
+                            .ifBlank { "Portada editorial minimalista en negro carbón, gris pizarra y sutiles acentos blancos" }
                         onDismiss()
                         onAskEnocGenerateCover(prompt)
                     },

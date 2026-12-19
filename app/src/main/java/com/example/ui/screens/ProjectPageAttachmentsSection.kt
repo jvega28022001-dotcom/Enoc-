@@ -58,6 +58,7 @@ fun ProjectSubpagesSection(
     allPages: List<ProjectPage>,
     onOpenSubpage: (String) -> Unit,
     onCreateSubpage: () -> Unit,
+    onRequestDeleteSubpage: (ProjectPage) -> Unit,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(
@@ -139,6 +140,17 @@ fun ProjectSubpagesSection(
                                 },
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        IconButton(
+                            onClick = { onRequestDeleteSubpage(child) },
+                            modifier = Modifier.testTag("delete_subpage_button_${child.id}"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.DeleteOutline,
+                                contentDescription = "Solicitar eliminar subpágina",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp),
                             )
                         }
                         Icon(

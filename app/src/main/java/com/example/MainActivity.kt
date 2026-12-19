@@ -286,9 +286,9 @@ private fun EnocAuthenticatedShell(
                                 EnocTab.entries.forEach { tab ->
                                     val selected = selectedTab == tab
                                     val tint = if (selected) {
-                                        MaterialTheme.colorScheme.primary
+                                        MaterialTheme.colorScheme.onSurface
                                     } else {
-                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f)
                                     }
                                     Column(
                                         modifier = Modifier
@@ -307,7 +307,7 @@ private fun EnocAuthenticatedShell(
                                                 .clip(RoundedCornerShape(13.dp))
                                                 .background(
                                                     if (selected) {
-                                                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
+                                                        MaterialTheme.colorScheme.surfaceContainerHighest
                                                     } else {
                                                         MaterialTheme.colorScheme.surface.copy(alpha = 0f)
                                                     }
@@ -327,7 +327,7 @@ private fun EnocAuthenticatedShell(
                                             style = MaterialTheme.typography.labelSmall.copy(
                                                 fontSize = 9.sp,
                                                 letterSpacing = (-0.25).sp,
-                                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
                                             ),
                                             maxLines = 1,
                                             softWrap = false,
