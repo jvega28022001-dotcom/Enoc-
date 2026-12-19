@@ -554,6 +554,187 @@ class EnocAiService(
     }
 
     /**
+     * Zero-cost real-time Deep Research orchestrator:
+     *  1) Runs multi-angle parallel free web/news/wiki/academic search + reads live page excerpts.
+     *  2) Synthesizes a structured editorial research report citing real URLs and source engines.
+     *  3) Rotates automatically across Gemini + Groq + OpenRouter + GitHub Models + DeepSeek + OpenAI + Pollinations + AI Horde.
+     */
+    suspend fun runDeepResearch(
+        topic: String,
+        attachments: List<ChatAttachment>,
+        language: AppLanguage,
+        settings: UserSettings,
+        activeMemories: List<MemoryItem>,
+        libraryDocs: List<LibraryDocument>,
+        onDelta: (String) -> Unit,
+    ): AiReplyResult {
+        val startMs = System.currentTimeMillis()
+        val consultedDocs = selectRelevantLibraryDocs(topic, libraryDocs)
+        val attachmentHints = attachments.map { it.fileName }
+
+        onDelta("Iniciando **Deep Research gratuito en tiempo real** sobre: *${topic.take(80)}*…\n")
+        val research = webSearchClient.deepResearch(
+            rawTopic = topic,
+            language = language,
+            attachmentHints = attachmentHints,
+            onProgress = { status ->
+                onDelta("**Deep Research** · $status\n")
+            },
+        )
+
+        val enginesLabel = research.enginesUsed.joinToString(", ").ifBlank { "Fuentes abiertas" }
+        onDelta(
+            "**Deep Research** · ${research.hits.size} fuentes recopiladas ($enginesLabel) · ${research.reads.size} lecturas en vivo. Redactando informe profundo…\n\n"
+        )
+
+        val deepSystemPrompt = buildString {
+            val today = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+            appendLine("Eres Enoc en modo DEEP RESEARCH (Investigación Profunda en Tiempo Real). Fecha actual: $today.")
+            appendLine(language.aiLanguageInstruction)
+            appendLine("Tu objetivo es elaborar un dossier exhaustivo, riguroso, objetivo y editorialmente claro usando la evidencia real recopilada abajo.")
+            appendLine("Reglas estrictas de veracidad:")
+            appendLine("- Basa los datos, cifras, fechas y afirmaciones concretas en las fuentes en tiempo real, lecturas extraídas, adjuntos y Biblioteca Viva proporcionados.")
+            appendLine("- Si una fuente no confirma un dato o hay información contradictoria, decláralo explícitamente.")
+            appendLine("- Incluye citas claras indicando el motor/fuente y URL cuando corresponda.")
+            appendLine("Estructura obligatoria del informe:")
+            appendLine("## 1. Resumen ejecutivo")
+            appendLine("## 2. Panorama actual y hallazgos clave en tiempo real")
+            appendLine("## 3. Análisis profundo por dimensiones")
+            appendLine("## 4. Contrastes, riesgos y perspectivas en debate")
+            appendLine("## 5. Vacíos de información y puntos por verificar")
+            appendLine("## 6. Fuentes consultadas")
+
+            if (settings.aboutMe.isNotBlank()) {
+                appendLine("\n[Contexto del usuario]\n${settings.aboutMe.trim()}")
+            }
+            if (settings.responseStyle.isNotBlank()) {
+                appendLine("\n[Preferencias de estilo]\n${settings.responseStyle.trim()}")
+            }
+            if (activeMemories.isNotEmpty()) {
+                appendLine("\n[Memoria activa]")
+                activeMemories.take(15).forEach { appendLine("- ${it.title}: ${it.content}") }
+            }
+            if (consultedDocs.isNotEmpty()) {
+                appendLine("\n[Documentos relevantes de tu Biblioteca Viva]")
+                consultedDocs.forEach { doc ->
+                    appendLine("--- ${DocumentExtractor.sanitizeText(doc.title)} ---")
+                    appendLine(DocumentExtractor.sanitizeText(doc.content).take(4_000))
+                }
+            }
+            appendLine("\n[Resultados web multi-ángulo (${research.hits.size} fuentes · Motores: $enginesLabel)]")
+            research.hits.forEachIndexed { idx, hit ->
+                appendLine("${idx + 1}. [${hit.engine}] ${hit.title} — ${hit.url}")
+                if (hit.snippet.isNotBlank()) appendLine("   Extracto: ${hit.snippet}")
+            }
+            if (research.reads.isNotEmpty()) {
+                appendLine("\n[Lecturas directas en tiempo real de páginas seleccionadas]")
+                research.reads.forEachIndexed { idx, read ->
+                    appendLine("--- LECTURA ${idx + 1}: [${read.engine}] ${read.title} (${read.url}) ---")
+                    appendLine(read.excerpt)
+                }
+            }
+        }
+
+        val userTaskPrompt = buildString {
+            appendLine("Realiza una investigación profunda (Deep Research) completa y actualizada sobre: $topic")
+            appendLine("Subconsultas ejecutadas: ${research.subQueries.joinToString(" | ")}")
+            attachments.forEach { att ->
+                if (att.extractedText.isNotBlank()) {
+                    appendLine("\n[Contexto de archivo adjunto: ${att.fileName}]")
+                    appendLine(sampleForGemini(att.extractedText, 6_000))
+                }
+            }
+        }
+
+        val geminiCandidates = candidateCascadeFor(EffortLevel.DEEP)
+        val (fullText, usedModel) = try {
+            runAcrossGeminiPool(
+                candidates = geminiCandidates,
+                modelFactory = { cand -> buildFreeTierModel(cand.modelName, cand.thinkingLevel, deepSystemPrompt) },
+            ) { model, modelName ->
+                val buffer = StringBuilder()
+                model.generateContentStream(userTaskPrompt).collect { chunk ->
+                    val delta = chunk.text
+                    if (!delta.isNullOrEmpty()) {
+                        buffer.append(delta)
+                        onDelta(buffer.toString())
+                    }
+                }
+                buffer.toString() to modelName
+            }
+        } catch (geminiErr: Exception) {
+            if (geminiErr is CancellationException && geminiErr !is TimeoutCancellationException) {
+                throw geminiErr
+            }
+            val geminiNote = summarizeGeminiFailure(geminiErr)
+            Log.w(TAG, "$geminiNote; rotating Deep Research to external free AI providers")
+            try {
+                externalAiClient.generateWithRotation(
+                    systemPrompt = deepSystemPrompt,
+                    historyMessages = emptyList(),
+                    userPrompt = userTaskPrompt,
+                    attachments = attachments,
+                    effortLevel = EffortLevel.DEEP,
+                    onDelta = onDelta,
+                )
+            } catch (extErr: Exception) {
+                if (extErr is CancellationException && extErr !is TimeoutCancellationException) {
+                    throw extErr
+                }
+                // Even if ALL free LLMs are momentarily busy/rate-limited, never discard real-time search results!
+                if (research.hits.isNotEmpty()) {
+                    val fallbackReport = buildOfflineSearchDigest(topic, research, geminiNote)
+                    onDelta(fallbackReport)
+                    fallbackReport to "Resumen Web Directo (Sin LLM)"
+                } else {
+                    throw IllegalStateException("$geminiNote | Respaldo: ${extErr.localizedMessage ?: "sin respuesta"}")
+                }
+            }
+        }
+
+        val elapsed = (System.currentTimeMillis() - startMs).coerceAtLeast(1L)
+        val combinedCitations = buildList {
+            add("Deep Research (${research.hits.size} fuentes · ${research.reads.size} lecturas en vivo)")
+            attachments.forEach { add("Adjunto: ${it.fileName}") }
+            consultedDocs.forEach { add("Biblioteca: ${it.title}") }
+            research.hits.forEach { add("[${it.engine}] ${it.title} · ${it.url}") }
+        }.take(20)
+
+        return AiReplyResult(
+            text = fullText.trim(),
+            modelUsed = "Deep Research · $usedModel",
+            latencyMs = elapsed,
+            citedSources = combinedCitations,
+            consultedLibraryDocIds = consultedDocs.map { it.id }.filter { it.isNotBlank() },
+        )
+    }
+
+    private fun buildOfflineSearchDigest(
+        topic: String,
+        research: DeepResearchOutcome,
+        note: String,
+    ): String = buildString {
+        appendLine("## Deep Research en tiempo real: $topic")
+        appendLine()
+        appendLine("_Los motores de redacción IA estuvieron saturados momentáneamente ($note), pero Enoc sí completó la búsqueda gratuita en vivo y recopiló **${research.hits.size} fuentes** en **${research.enginesUsed.joinToString(", ")}**:_")
+        appendLine()
+        if (research.reads.isNotEmpty()) {
+            appendLine("### Lecturas destacadas")
+            research.reads.forEach { read ->
+                appendLine("#### ${read.title} *(${read.engine})*")
+                appendLine(read.excerpt.take(600) + if (read.excerpt.length > 600) "…" else "")
+                appendLine("- ${read.url}")
+                appendLine()
+            }
+        }
+        appendLine("### Fuentes recopiladas")
+        research.hits.forEachIndexed { idx, hit ->
+            appendLine("${idx + 1}. **[${hit.engine}] ${hit.title}** — ${hit.snippet.take(200)}")
+            appendLine("   ${hit.url}")
+        }
+    }
+
+    /**
      * Generates or edits an image at runtime using a zero-cost multi-engine cascade:
      *  1) Firebase AI Logic (gemini-nano-banana-2.1) — supports both text-to-image and photo editing.
      *  2) Zero-cost keyless fallback (Pollinations Flux / Turbo -> AI Horde anonymous GPU cluster)

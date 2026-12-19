@@ -75,6 +75,7 @@ enum class ChatCreationMode {
     PDF,
     DOCUMENT,
     ZIP,
+    DEEP_RESEARCH,
 }
 
 data class EnocStats(
@@ -532,6 +533,7 @@ class EnocViewModel(
                         ChatCreationMode.PDF -> "[Elaborar PDF] "
                         ChatCreationMode.DOCUMENT -> "[Elaborar Documento] "
                         ChatCreationMode.ZIP -> "[Elaborar ZIP] "
+                        ChatCreationMode.DEEP_RESEARCH -> "[Deep Research] "
                         ChatCreationMode.CHAT -> ""
                     }
                     repository.addMessage(
@@ -539,11 +541,11 @@ class EnocViewModel(
                         convId = convId,
                         role = "USER",
                         content = "$modeTag$attachmentPrefix$promptText".trim(),
-                        usedWebSearch = useWeb && effectiveMode == ChatCreationMode.CHAT,
+                        usedWebSearch = (useWeb && effectiveMode == ChatCreationMode.CHAT) || effectiveMode == ChatCreationMode.DEEP_RESEARCH,
                         modelUsed = "",
                         latencyMs = 0L,
                         citedSources = emptyList(),
-                        commandUsed = matchedCommand?.trigger,
+                        commandUsed = matchedCommand?.trigger ?: if (effectiveMode == ChatCreationMode.DEEP_RESEARCH) "/deep" else null,
                         updatedTitle = if (isFirstMessage) cleanedPrompt.replace("\n", " ").take(64) else null,
                         effortLevel = effort,
                     )
@@ -703,6 +705,57 @@ class EnocViewModel(
                             latencyMs = spec.latencyMs,
                         )
                         showMessage("Archivo ZIP creado (${spec.files.size} archivos)")
+                    }
+
+                    effectiveMode == ChatCreationMode.DEEP_RESEARCH -> {
+                        val reply = aiService.runDeepResearch(
+                            topic = cleanedPrompt,
+                            attachments = attachments,
+                            language = language,
+                            settings = settings,
+                            activeMemories = activeMemories,
+                            libraryDocs = libraryDocs,
+                            onDelta = { accumulated ->
+                                _chatUiState.value = _chatUiState.value.copy(streamingText = accumulated)
+                            },
+                        )
+
+                        if (reply.text.isBlank()) {
+                            _chatUiState.value = _chatUiState.value.copy(
+                                isGenerating = false,
+                                isGeneratingImage = false,
+                                streamingText = "",
+                                errorMessage = "Deep Research no devolvió contenido. Intenta nuevamente.",
+                            )
+                            return@launch
+                        }
+
+                        repository.addMessage(
+                            userId = currentUserId,
+                            convId = convId,
+                            role = "ASSISTANT",
+                            content = reply.text,
+                            usedWebSearch = true,
+                            modelUsed = reply.modelUsed,
+                            latencyMs = reply.latencyMs,
+                            citedSources = reply.citedSources.take(20),
+                            commandUsed = "/deep",
+                            effortLevel = EffortLevel.DEEP,
+                        )
+
+                        val libDelta = reply.consultedLibraryDocIds.size.toLong()
+                        repository.incrementUsageCounters(currentUserId, 1L, libDelta)
+                        reply.consultedLibraryDocIds.forEach { docId ->
+                            repository.incrementLibraryDocQueryCount(currentUserId, docId)
+                        }
+                        repository.addAuditLog(
+                            userId = currentUserId,
+                            actionType = "WEB_SEARCH",
+                            summary = "Deep Research (${reply.modelUsed}): ${cleanedPrompt.take(120)}",
+                            status = "COMPLETED",
+                            latencyMs = reply.latencyMs,
+                        )
+                        showMessage("Deep Research completado con fuentes en tiempo real")
                     }
 
                     else -> {
@@ -895,6 +948,8 @@ class EnocViewModel(
         ).containsMatchIn(lower)
 
         return when {
+            lower.startsWith("/deep ") || lower.startsWith("/deepresearch ") || lower.startsWith("/investigar ") ->
+                ChatCreationMode.DEEP_RESEARCH to raw.substringAfter(" ").trim()
             lower.startsWith("/imagen ") || lower.startsWith("/image ") ->
                 ChatCreationMode.IMAGE to raw.substringAfter(" ").trim()
             lower.startsWith("/pdf ") ->
@@ -904,6 +959,8 @@ class EnocViewModel(
             lower.startsWith("/zip ") ->
                 ChatCreationMode.ZIP to raw.substringAfter(" ").trim()
             currentMode != ChatCreationMode.CHAT -> currentMode to raw
+            Regex("\\b(deep\\s*research|investigaci[oó]n\\s+profunda|investiga(?:r)?\\s+a\\s+fondo|b[uú]squeda\\s+profunda|an[aá]lisis\\s+en\\s+tiempo\\s+real|research\\s+in\\s+depth)\\b").containsMatchIn(lower) ->
+                ChatCreationMode.DEEP_RESEARCH to raw
             Regex("\\b(crea|créame|creame|genera|generame|genérame|elabora|hazme|armame|ármame|build|create|generate)\\b.{0,30}\\b(zip|archivo zip|paquete zip)\\b").containsMatchIn(lower) ->
                 ChatCreationMode.ZIP to raw
             wantsImage ->

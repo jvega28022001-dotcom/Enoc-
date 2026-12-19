@@ -1,6 +1,7 @@
 package com.example.data
 
 import android.util.Log
+import com.example.core.DocumentExtractor
 import com.example.core.SecretKeyResolver
 import com.example.i18n.AppLanguage
 import kotlinx.coroutines.Dispatchers
@@ -33,6 +34,21 @@ data class WebSearchHit(
 data class WebSearchOutcome(
     val queryUsed: String,
     val hits: List<WebSearchHit>,
+    val enginesUsed: List<String>,
+)
+
+data class DeepResearchRead(
+    val title: String,
+    val url: String,
+    val engine: String,
+    val excerpt: String,
+)
+
+data class DeepResearchOutcome(
+    val topic: String,
+    val subQueries: List<String>,
+    val hits: List<WebSearchHit>,
+    val reads: List<DeepResearchRead>,
     val enginesUsed: List<String>,
 )
 
@@ -333,6 +349,173 @@ class FreeWebSearchClient {
         language: AppLanguage,
         maxResults: Int = 6,
     ): List<WebSearchHit> = searchUnified(query, language, emptyList(), maxResults).hits
+
+    /**
+     * Zero-cost real-time Deep Research pipeline:
+     *  1) Generates 3 complementary search angles (core topic, latest year news, analytical/academic).
+     *  2) Queries all free web/news/wiki/academic engines in parallel and deduplicates up to 16 hits.
+     *  3) Reads real-time content excerpts from up to 4 top readable URLs (Wikipedia API + lightweight HTML reader).
+     */
+    suspend fun deepResearch(
+        rawTopic: String,
+        language: AppLanguage,
+        attachmentHints: List<String> = emptyList(),
+        onProgress: (String) -> Unit = {},
+    ): DeepResearchOutcome = withContext(Dispatchers.IO) {
+        val coreKeywords = extractSmartKeywords(rawTopic, attachmentHints, maxKeywords = 5)
+        val currentYear = java.util.Calendar.getInstance().get(java.util.Calendar.YEAR).toString()
+        val (newsWord, analysisWord) = when (language) {
+            AppLanguage.ES -> "noticias" to "analisis estudio"
+            AppLanguage.EN -> "latest news" to "analysis research"
+            AppLanguage.PT -> "noticias" to "analise estudo"
+            AppLanguage.FR -> "actualites" to "analyse etude"
+        }
+        val shortTopic = extractSmartKeywords(rawTopic, attachmentHints, maxKeywords = 3)
+        val subQueries = listOf(
+            coreKeywords,
+            if (shortTopic.contains(currentYear)) "$shortTopic $newsWord" else "$shortTopic $currentYear $newsWord",
+            "$shortTopic $analysisWord",
+        ).map { it.trim() }.filter { it.length >= 2 }.distinct()
+
+        onProgress("Buscando en tiempo real en fuentes abiertas (${subQueries.size} ángulos)...")
+
+        val mergedHits = linkedMapOf<String, WebSearchHit>()
+        val enginesUsed = linkedSetOf<String>()
+
+        coroutineScope {
+            val searchJobs = subQueries.mapIndexed { idx, sq ->
+                async {
+                    withTimeoutOrNull(10_500L) {
+                        val isCore = idx == 0
+                        val outcome = searchUnified(
+                            rawQuery = sq,
+                            language = language,
+                            attachmentHints = if (isCore) attachmentHints else emptyList(),
+                            maxResults = if (isCore) 10 else 6,
+                        )
+                        outcome
+                    }
+                }
+            }
+            searchJobs.awaitAll().filterNotNull().forEach { outcome ->
+                outcome.enginesUsed.forEach { enginesUsed.add(it) }
+                outcome.hits.forEach { hit ->
+                    val normUrl = hit.url.trim().trimEnd('/').lowercase()
+                    if (normUrl.startsWith("http") && !mergedHits.containsKey(normUrl)) {
+                        mergedHits[normUrl] = hit
+                    }
+                }
+            }
+        }
+
+        // Also run a direct Wikipedia intro search in English if Spanish hits were sparse
+        if (mergedHits.size < 4 && language != AppLanguage.EN) {
+            runCatching { searchWikipedia(shortTopic, AppLanguage.EN, 4) }.getOrNull()?.forEach { hit ->
+                val normUrl = hit.url.trim().trimEnd('/').lowercase()
+                if (!mergedHits.containsKey(normUrl)) {
+                    mergedHits[normUrl] = hit
+                    enginesUsed.add(hit.engine)
+                }
+            }
+        }
+
+        val allHits = mergedHits.values.take(16)
+        onProgress("Analizando ${allHits.size} fuentes encontradas y leyendo extractos en vivo...")
+
+        // Pick top 4 readable URLs (skip raw news RSS redirects or PDFs)
+        val candidatesToRead = allHits.filter { hit ->
+            val u = hit.url.lowercase()
+            !u.contains("news.google.com/rss/") &&
+                !u.endsWith(".pdf") &&
+                !u.contains("youtube.com") &&
+                !u.contains("twitter.com") &&
+                !u.contains("x.com/")
+        }.take(4)
+
+        val reads = coroutineScope {
+            candidatesToRead.map { hit ->
+                async {
+                    withTimeoutOrNull(4_800L) {
+                        runCatching { fetchReadableExcerpt(hit) }.getOrNull()
+                    }
+                }
+            }.awaitAll().filterNotNull()
+        }
+
+        DeepResearchOutcome(
+            topic = rawTopic.trim(),
+            subQueries = subQueries,
+            hits = allHits,
+            reads = reads,
+            enginesUsed = enginesUsed.toList(),
+        )
+    }
+
+    private fun fetchReadableExcerpt(hit: WebSearchHit): DeepResearchRead? {
+        val lowerUrl = hit.url.lowercase()
+        // Fast clean REST summary extraction for Wikipedia pages
+        val wikiMatch = Regex("https?://([a-z]{2,3})\\.wikipedia\\.org/wiki/([^?#]+)").find(hit.url)
+        if (wikiMatch != null) {
+            val langHost = wikiMatch.groupValues[1]
+            val slug = wikiMatch.groupValues[2]
+            val apiReq = Request.Builder()
+                .url("https://$langHost.wikipedia.org/api/rest_v1/page/summary/$slug")
+                .header("User-Agent", "EnocAndroidAssistant/10.4 (https://enoc.app; deep-research)")
+                .header("Accept", "application/json")
+                .get()
+                .build()
+            val extract = client.newCall(apiReq).execute().use { resp ->
+                if (!resp.isSuccessful) ""
+                else runCatching {
+                    JSONObject(resp.body?.string().orEmpty()).optString("extract")
+                }.getOrDefault("")
+            }
+            val clean = DocumentExtractor.sanitizeText(extract).trim()
+            if (clean.length >= 80) {
+                return DeepResearchRead(hit.title, hit.url, hit.engine, clean.take(1_400))
+            }
+        }
+
+        if (lowerUrl.contains("arxiv.org/abs/")) {
+            // arXiv API already gives the clean abstract inside hit.snippet
+            if (hit.snippet.length >= 60) {
+                return DeepResearchRead(hit.title, hit.url, hit.engine, DocumentExtractor.sanitizeText(hit.snippet))
+            }
+        }
+
+        // Lightweight capped HTML article reader for web pages (keeps mobile data lean)
+        val req = Request.Builder()
+            .url(hit.url)
+            .header(
+                "User-Agent",
+                "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0 Mobile Safari/537.36"
+            )
+            .header("Accept", "text/html,application/xhtml+xml")
+            .get()
+            .build()
+
+        return client.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) return@use null
+            val contentType = resp.header("Content-Type").orEmpty().lowercase()
+            if (!contentType.contains("text/html") && !contentType.contains("text/plain")) return@use null
+            val source = resp.body?.byteStream() ?: return@use null
+            val buffer = ByteArray(140_000)
+            var total = 0
+            while (total < buffer.size) {
+                val r = source.read(buffer, total, buffer.size - total)
+                if (r <= 0) break
+                total += r
+            }
+            val rawHtml = String(buffer, 0, total, StandardCharsets.UTF_8)
+            val stripped = rawHtml
+                .replace(Regex("<script[^>]*>.*?</script>", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)), " ")
+                .replace(Regex("<style[^>]*>.*?</style>", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)), " ")
+                .replace(Regex("<noscript[^>]*>.*?</noscript>", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)), " ")
+                .replace(Regex("<(nav|header|footer|aside)[^>]*>.*?</\\1>", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)), " ")
+            val plain = DocumentExtractor.sanitizeText(cleanHtmlText(stripped)).take(1_250)
+            if (plain.length < 120) null else DeepResearchRead(hit.title, hit.url, hit.engine, plain)
+        }
+    }
 
     // ==================== TIER 1: FREE-TIER SEARCH APIs ====================
 

@@ -24,7 +24,7 @@ import java.util.concurrent.TimeUnit
 
 private const val WIKI_TAG = "LocalWikipediaStore"
 private const val WIKI_DB_NAME = "enoc_local_wikipedia.db"
-private const val WIKI_DB_VERSION = 1
+private const val WIKI_DB_VERSION = 2
 
 data class CuratedWikiPackSpec(
     val packId: String,
@@ -375,10 +375,10 @@ class LocalWikipediaStore(context: Context) {
                         put("url", art.url)
                         put("updated_at_ms", nowMs)
                     }
-                    db.insert("articles", null, cv)
+                    db.insertWithOnConflict("articles", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
                 }
-                // Rebuild FTS4 external content index so updates never leave stale/broken docids
-                runCatching { db.execSQL("INSERT INTO articles_fts(articles_fts) VALUES('rebuild')") }
+                // Sync standalone FTS4 index cleanly (avoids SQLITE_ERROR from legacy external-content triggers)
+                syncFtsIndex(db)
 
                 db.rawQuery("SELECT COUNT(*) FROM articles WHERE pack_id = ?", arrayOf(packId)).use { c ->
                     if (c.moveToFirst()) storedPackCount = c.getInt(0)
@@ -423,7 +423,7 @@ class LocalWikipediaStore(context: Context) {
         try {
             db.delete("articles", "pack_id = ?", arrayOf(packId))
             db.delete("wiki_packs", "pack_id = ?", arrayOf(packId))
-            runCatching { db.execSQL("INSERT INTO articles_fts(articles_fts) VALUES('rebuild')") }
+            syncFtsIndex(db)
             db.setTransactionSuccessful()
         } finally {
             db.endTransaction()
@@ -437,12 +437,24 @@ class LocalWikipediaStore(context: Context) {
         try {
             db.delete("articles", null, null)
             db.delete("wiki_packs", null, null)
-            runCatching { db.execSQL("INSERT INTO articles_fts(articles_fts) VALUES('rebuild')") }
+            syncFtsIndex(db)
             db.setTransactionSuccessful()
         } finally {
             db.endTransaction()
         }
         refreshSnapshot(lastError = null)
+    }
+
+    private fun syncFtsIndex(db: SQLiteDatabase) {
+        runCatching {
+            db.execSQL("CREATE VIRTUAL TABLE IF NOT EXISTS articles_fts USING fts4(title, summary, body)")
+            db.execSQL("DELETE FROM articles_fts")
+            db.execSQL(
+                "INSERT INTO articles_fts(docid, title, summary, body) SELECT id, title, summary, body FROM articles"
+            )
+        }.onFailure { err ->
+            Log.w(WIKI_TAG, "Standalone FTS sync skipped: ${err.localizedMessage}")
+        }
     }
 
     suspend fun searchLocalArticles(query: String, limit: Int = 6): List<LocalWikiArticle> =
@@ -767,40 +779,58 @@ class LocalWikipediaStore(context: Context) {
             )
             db.execSQL("CREATE INDEX IF NOT EXISTS idx_articles_pack ON articles(pack_id)")
             db.execSQL("CREATE INDEX IF NOT EXISTS idx_articles_norm_title ON articles(norm_title)")
-            db.execSQL(
-                """
-                CREATE VIRTUAL TABLE IF NOT EXISTS articles_fts USING fts4(
-                    content='articles',
-                    title,
-                    summary,
-                    body
-                )
-                """.trimIndent()
-            )
-            db.execSQL(
-                """
-                CREATE TRIGGER IF NOT EXISTS articles_ai AFTER INSERT ON articles BEGIN
-                    INSERT INTO articles_fts(docid, title, summary, body) VALUES (new.id, new.title, new.summary, new.body);
-                END
-                """.trimIndent()
-            )
-            db.execSQL(
-                """
-                CREATE TRIGGER IF NOT EXISTS articles_ad AFTER DELETE ON articles BEGIN
-                    INSERT INTO articles_fts(articles_fts, docid, title, summary, body) VALUES('delete', old.id, old.title, old.summary, old.body);
-                END
-                """.trimIndent()
-            )
-            db.execSQL(
-                """
-                CREATE TRIGGER IF NOT EXISTS articles_au AFTER UPDATE ON articles BEGIN
-                    INSERT INTO articles_fts(articles_fts, docid, title, summary, body) VALUES('delete', old.id, old.title, old.summary, old.body);
-                    INSERT INTO articles_fts(docid, title, summary, body) VALUES (new.id, new.title, new.summary, new.body);
-                END
-                """.trimIndent()
-            )
+            ensureStandaloneFtsSchema(db)
         }
 
-        override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+        override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+            // Migrate v1 -> v2 cleanly: remove broken external-content FTS4 triggers while keeping all downloaded articles
+            ensureStandaloneFtsSchema(db)
+        }
+
+        override fun onOpen(db: SQLiteDatabase) {
+            super.onOpen(db)
+            if (!db.isReadOnly) {
+                ensureStandaloneFtsSchema(db)
+            }
+        }
+
+        private fun ensureStandaloneFtsSchema(db: SQLiteDatabase) {
+            runCatching {
+                db.execSQL("DROP TRIGGER IF EXISTS articles_ai")
+                db.execSQL("DROP TRIGGER IF EXISTS articles_ad")
+                db.execSQL("DROP TRIGGER IF EXISTS articles_au")
+
+                var needsRecreate = false
+                var tableExists = false
+                db.rawQuery(
+                    "SELECT sql FROM sqlite_master WHERE type='table' AND name='articles_fts'",
+                    null,
+                ).use { c ->
+                    if (c.moveToFirst()) {
+                        tableExists = true
+                        val sql = c.getString(0).orEmpty()
+                        if (sql.contains("content=", ignoreCase = true)) {
+                            needsRecreate = true
+                        }
+                    }
+                }
+
+                if (needsRecreate) {
+                    db.execSQL("DROP TABLE IF EXISTS articles_fts")
+                    tableExists = false
+                }
+
+                if (!tableExists) {
+                    db.execSQL(
+                        "CREATE VIRTUAL TABLE IF NOT EXISTS articles_fts USING fts4(title, summary, body)"
+                    )
+                    db.execSQL(
+                        "INSERT INTO articles_fts(docid, title, summary, body) SELECT id, title, summary, body FROM articles"
+                    )
+                }
+            }.onFailure { err ->
+                Log.w(WIKI_TAG, "ensureStandaloneFtsSchema warning: ${err.localizedMessage}")
+            }
+        }
     }
 }

@@ -119,16 +119,21 @@ fun MemoryScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
                         Text(
                             text = strings.memoryTitle,
-                            style = MaterialTheme.typography.headlineMedium,
-                            color = MaterialTheme.colorScheme.primary,
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
                         )
                         Text(
-                            text = "Preferencias persistentes · Comandos estilo ChatGPT",
+                            text = "Preferencias persistentes · Comandos /",
                             style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.secondary,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
                     when (selectedTab) {
@@ -756,21 +761,23 @@ private fun WikipediaLocalTabContent(
                             onClick = { viewModel.downloadAllWikipediaPacks(currentLanguage) },
                             enabled = !wikiState.isDownloading,
                             shape = RoundedCornerShape(12.dp),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
                             modifier = Modifier.weight(1f),
                         ) {
                             Icon(Icons.Outlined.CloudDownload, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Descargar todo", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Spacer(Modifier.width(5.dp))
+                            Text("Descargar", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                         }
                         OutlinedButton(
                             onClick = { viewModel.updateAllWikipediaPacks(currentLanguage) },
                             enabled = !wikiState.isDownloading && wikiState.downloadedPacks.isNotEmpty(),
                             shape = RoundedCornerShape(12.dp),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
                             modifier = Modifier.weight(1f),
                         ) {
                             Icon(Icons.Outlined.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Actualizar todo", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Spacer(Modifier.width(5.dp))
+                            Text("Actualizar", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                         }
                     }
                 }

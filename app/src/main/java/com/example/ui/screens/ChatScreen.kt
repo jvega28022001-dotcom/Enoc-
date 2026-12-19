@@ -215,6 +215,12 @@ fun ChatScreen(
     val builtInArtifactCommands = remember {
         listOf(
             CustomCommand(
+                id = "builtin_deep_research",
+                trigger = "/deep",
+                label = "Deep Research en tiempo real",
+                instruction = "Investiga a fondo en múltiples fuentes abiertas gratuitas, lee páginas en vivo y redacta un dossier citado.",
+            ),
+            CustomCommand(
                 id = "builtin_imagen",
                 trigger = "/imagen",
                 label = "Generar o editar imagen IA",
@@ -585,6 +591,7 @@ fun ChatScreen(
         // Active Creation Mode Pill (Imagen IA / PDF / Documento / ZIP)
         AnimatedVisibility(visible = chatUi.creationMode != ChatCreationMode.CHAT) {
             val (modeIcon, modeTitle) = when (chatUi.creationMode) {
+                ChatCreationMode.DEEP_RESEARCH -> Icons.Outlined.Language to "Modo Deep Research gratuito (Tiempo real)"
                 ChatCreationMode.IMAGE -> Icons.Outlined.AutoAwesome to "Modo Crear / Editar Imagen IA"
                 ChatCreationMode.PDF -> Icons.Outlined.PictureAsPdf to "Modo Elaborar PDF Editorial"
                 ChatCreationMode.DOCUMENT -> Icons.Outlined.Description to "Modo Elaborar Documento (.md)"
@@ -688,6 +695,21 @@ fun ChatScreen(
                 testTag = "web_search_toggle",
             )
 
+            CopilotControlPill(
+                label = "Deep Research",
+                selected = chatUi.creationMode == ChatCreationMode.DEEP_RESEARCH,
+                icon = Icons.Outlined.AutoAwesome,
+                onClick = {
+                    val next = if (chatUi.creationMode == ChatCreationMode.DEEP_RESEARCH) {
+                        ChatCreationMode.CHAT
+                    } else {
+                        ChatCreationMode.DEEP_RESEARCH
+                    }
+                    viewModel.setCreationMode(next)
+                },
+                testTag = "deep_research_toggle",
+            )
+
             listOf(
                 EffortLevel.FAST to strings.effortFast,
                 EffortLevel.BALANCED to strings.effortBalanced,
@@ -715,6 +737,7 @@ fun ChatScreen(
 
         // Unified Floating Copilot 365 Composer Card
         val dynamicPlaceholder = when (chatUi.creationMode) {
+            ChatCreationMode.DEEP_RESEARCH -> "Tema para Deep Research en tiempo real…"
             ChatCreationMode.IMAGE -> "Describe la imagen a crear o editar…"
             ChatCreationMode.PDF -> "Describe el informe PDF a elaborar…"
             ChatCreationMode.DOCUMENT -> "Describe el documento a redactar…"
@@ -1064,9 +1087,9 @@ private fun CopilotWelcomeCanvas(
         listOf(
             CopilotSuggestion(
                 icon = Icons.Outlined.Language,
-                title = "Investigar",
-                subtitle = "Búsqueda web multi-fuente",
-                prompt = "/investigar Tendencias clave de IA agentiva en 2026 con fuentes verificables",
+                title = "Deep Research",
+                subtitle = "Investigación real gratuita",
+                prompt = "/deep Tendencias clave de IA agentiva en 2026 con fuentes verificables",
             ),
             CopilotSuggestion(
                 icon = Icons.Outlined.PictureAsPdf,
