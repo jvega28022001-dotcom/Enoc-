@@ -18,7 +18,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -111,6 +110,7 @@ import kotlinx.coroutines.launch
 fun ChatScreen(
     viewModel: EnocViewModel,
     currentLanguage: AppLanguage,
+    isImeVisible: Boolean = false,
 ) {
     val strings = LocalAppStrings.current
     val context = LocalContext.current
@@ -274,8 +274,7 @@ fun ChatScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
-            .imePadding(),
+            .background(MaterialTheme.colorScheme.background),
     ) {
         // Minimalist Copilot 365 Top Header
         Surface(
@@ -402,6 +401,7 @@ fun ChatScreen(
                     },
                     onOpenAttachCreate = { showAttachCreateSheet = true },
                     enabledLibraryCount = enabledLibraryCount,
+                    isImeVisible = isImeVisible,
                 )
             } else {
                 LazyColumn(
@@ -752,7 +752,12 @@ fun ChatScreen(
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)),
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 12.dp, end = 12.dp, top = 2.dp, bottom = 10.dp),
+                .padding(
+                    start = 12.dp,
+                    end = 12.dp,
+                    top = 2.dp,
+                    bottom = if (isImeVisible) 4.dp else 10.dp,
+                ),
         ) {
             Column(modifier = Modifier.fillMaxWidth()) {
                 TextField(
@@ -1081,6 +1086,7 @@ private fun CopilotWelcomeCanvas(
     onPromptPicked: (String) -> Unit,
     onOpenAttachCreate: () -> Unit,
     enabledLibraryCount: Int,
+    isImeVisible: Boolean = false,
 ) {
     val strings = LocalAppStrings.current
     val suggestions = remember {
@@ -1116,19 +1122,22 @@ private fun CopilotWelcomeCanvas(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 20.dp, vertical = 20.dp),
+            .padding(
+                horizontal = 20.dp,
+                vertical = if (isImeVisible) 10.dp else 20.dp,
+            ),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
+        verticalArrangement = if (isImeVisible) Arrangement.Top else Arrangement.Center,
     ) {
-        EnocEmblem(size = 56.dp)
-        Spacer(Modifier.height(14.dp))
+        EnocEmblem(size = if (isImeVisible) 40.dp else 56.dp)
+        Spacer(Modifier.height(if (isImeVisible) 8.dp else 14.dp))
         Text(
             text = strings.emptyChatTitle,
             style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.SemiBold),
             color = MaterialTheme.colorScheme.onSurface,
             textAlign = TextAlign.Center,
         )
-        Spacer(Modifier.height(6.dp))
+        Spacer(Modifier.height(if (isImeVisible) 4.dp else 6.dp))
         Text(
             text = strings.emptyChatSubtitle,
             style = MaterialTheme.typography.bodyMedium,
@@ -1136,7 +1145,7 @@ private fun CopilotWelcomeCanvas(
             textAlign = TextAlign.Center,
             modifier = Modifier.widthIn(max = 380.dp),
         )
-        Spacer(Modifier.height(14.dp))
+        Spacer(Modifier.height(if (isImeVisible) 10.dp else 14.dp))
 
         Row(
             horizontalArrangement = Arrangement.spacedBy(8.dp),

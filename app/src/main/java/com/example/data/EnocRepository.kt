@@ -571,7 +571,10 @@ class EnocRepository(
             val safeTitle = title.trim().ifBlank { "Documento sin título" }.take(160)
             val safeFile = fileName.trim().ifBlank { "nota.txt" }.take(200)
             val safeMime = mimeType.trim().ifBlank { "text/plain" }.take(100)
-            val safeContent = content.trim().ifBlank { "Contenido vacío" }.take(120_000)
+            val safeContent = com.example.core.DocumentExtractor
+                .sanitizeText(content)
+                .ifBlank { "Contenido vacío" }
+                .take(100_000)
             db.collection("users").document(userId)
                 .collection("libraryDocs").document()
                 .set(

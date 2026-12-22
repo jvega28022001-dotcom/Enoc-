@@ -23,6 +23,8 @@ data class ExtractedDocument(
     val mimeType: String,
     val content: String,
     val wordCount: Int,
+    val sizeBytes: Long = 0L,
+    val note: String = "",
 )
 
 enum class AttachmentKind {
@@ -47,9 +49,16 @@ data class ChatAttachment(
 object DocumentExtractor {
     private const val MAX_TEXT_CHARS = 100_000
     private const val MAX_INLINE_PDF_BYTES = 14 * 1024 * 1024 // 14 MB safe under Gemini 20MB inline limit
-    private const val MAX_ZIP_ENTRIES = 120
+    private const val MAX_PDF_SCAN_BYTES = 18 * 1024 * 1024 // 18 MB prefix scan cap for heavy PDFs
+    private const val MAX_PDF_PARSE_MILLIS = 6_500L
+    private const val MAX_TEXT_PREFIX_BYTES = 600_000 // Read first 600 KB safely even for 50 MB TXT/CSV/JSON
+    private const val MAX_ZIP_ENTRIES = 160
     private const val MAX_ZIP_TOTAL_EXTRACTED_BYTES = 2 * 1024 * 1024 // 2 MB cap against zip bombs
-    private const val MAX_SINGLE_ZIP_FILE_BYTES = 120_000
+    private const val MAX_SINGLE_ZIP_FILE_BYTES = 160_000
+    private const val MAX_OFFICE_XML_ENTRY_BYTES = 1_200_000
+
+    private val ASCII_STREAM = "stream".toByteArray(StandardCharsets.US_ASCII)
+    private val ASCII_ENDSTREAM = "endstream".toByteArray(StandardCharsets.US_ASCII)
 
     private val TEXT_EXTENSIONS = setOf(
         "txt", "md", "markdown", "csv", "tsv", "json", "xml", "html", "htm",
@@ -58,6 +67,35 @@ object DocumentExtractor {
         "gradle", "sh", "bat", "c", "cpp", "h", "hpp", "cs", "go", "rs",
         "php", "rb", "swift", "dart", "log", "rtf", "svg",
     )
+
+    fun readFileInfo(context: Context, uri: Uri): Pair<String, Long> {
+        var fileName = "documento_${System.currentTimeMillis()}"
+        var sizeBytes = 0L
+        try {
+            context.contentResolver.query(
+                uri,
+                arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE),
+                null,
+                null,
+                null,
+            )?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val nameIdx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    val sizeIdx = cursor.getColumnIndex(OpenableColumns.SIZE)
+                    if (nameIdx >= 0) fileName = cursor.getString(nameIdx) ?: fileName
+                    if (sizeIdx >= 0 && !cursor.isNull(sizeIdx)) sizeBytes = cursor.getLong(sizeIdx)
+                }
+            }
+            if (sizeBytes <= 0L) {
+                context.contentResolver.openAssetFileDescriptor(uri, "r")?.use { afd ->
+                    if (afd.length > 0L) sizeBytes = afd.length
+                }
+            }
+        } catch (_: Exception) {
+            // Keep defaults if provider doesn't expose metadata
+        }
+        return fileName to sizeBytes
+    }
 
     suspend fun extractChatAttachment(context: Context, uri: Uri): Result<ChatAttachment> =
         withContext(Dispatchers.IO) {
@@ -145,25 +183,35 @@ object DocumentExtractor {
                     }
 
                     else -> {
-                        val rawBytes = readBoundedBytes(resolver.openInputStream(uri), 1_500_000) ?: ByteArray(0)
+                        val (rawBytes, truncated) = readPrefixBytes(resolver.openInputStream(uri), MAX_TEXT_PREFIX_BYTES)
+                        val effectiveSize = if (sizeBytes > 0L) sizeBytes else rawBytes.size.toLong()
                         val decoded = sanitizeText(String(rawBytes, StandardCharsets.UTF_8))
                         val safeText = if (decoded.isNotBlank() && isMostlyReadable(decoded)) {
-                            decoded.take(MAX_TEXT_CHARS)
+                            val prefix = decoded.take(MAX_TEXT_CHARS)
+                            if (truncated || decoded.length > MAX_TEXT_CHARS) {
+                                "$prefix\n\n[Extracto inicial indexado de ${formatBytes(effectiveSize)}]"
+                            } else {
+                                prefix
+                            }
                         } else {
-                            "[Archivo binario adjunto: $fileName ($mimeType, ${formatBytes(if (sizeBytes > 0L) sizeBytes else rawBytes.size.toLong())}). No contiene texto plano UTF-8 directo.]"
+                            "[Archivo binario adjunto: $fileName ($mimeType, ${formatBytes(effectiveSize)}). No contiene texto plano UTF-8 directo.]"
                         }
                         Result.success(
                             ChatAttachment(
                                 fileName = fileName.take(180),
                                 mimeType = mimeType.take(90),
                                 kind = AttachmentKind.DOCUMENT,
-                                sizeBytes = if (sizeBytes > 0L) sizeBytes else rawBytes.size.toLong(),
+                                sizeBytes = effectiveSize,
                                 extractedText = safeText,
                                 summaryBadge = ext.uppercase(Locale.ROOT).ifBlank { "DOC" },
                             )
                         )
                     }
                 }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: OutOfMemoryError) {
+                Result.failure(IllegalStateException("El archivo es demasiado pesado para procesarlo en memoria. Prueba con una versión más ligera."))
             } catch (e: Exception) {
                 Result.failure(e)
             }
@@ -173,39 +221,64 @@ object DocumentExtractor {
         withContext(Dispatchers.IO) {
             try {
                 val resolver = context.contentResolver
-                val mimeType = resolver.getType(uri) ?: "text/plain"
-                var fileName = "documento_${System.currentTimeMillis()}.txt"
-                resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
-                    if (cursor.moveToFirst()) {
-                        val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                        if (idx >= 0) {
-                            fileName = cursor.getString(idx) ?: fileName
-                        }
-                    }
-                }
+                val mimeType = resolver.getType(uri) ?: "application/octet-stream"
+                val (fileName, reportedSize) = readFileInfo(context, uri)
                 val title = fileName.substringBeforeLast('.').ifBlank { fileName }.take(140)
                 val ext = fileName.substringAfterLast('.', "").lowercase(Locale.ROOT)
                 val lowerMime = mimeType.lowercase(Locale.ROOT)
 
+                var actualSize = reportedSize
+                var extractionNote = ""
+
                 val extractedText = when {
-                    lowerMime.contains("pdf") || ext == "pdf" ->
-                        extractPdfSummaryAndText(context, uri, fileName)
-                    lowerMime.contains("zip") || ext == "zip" ->
-                        extractZipArchiveText(resolver.openInputStream(uri), fileName).first
+                    lowerMime.contains("pdf") || ext == "pdf" -> {
+                        val (pdfText, pdfNote, pdfSize) = extractPdfForLibrary(context, uri, fileName, reportedSize)
+                        if (pdfSize > actualSize) actualSize = pdfSize
+                        extractionNote = pdfNote
+                        pdfText
+                    }
+                    lowerMime.contains("zip") || ext == "zip" -> {
+                        val stream = resolver.openInputStream(uri)
+                            ?: return@withContext Result.failure(IllegalStateException("No se pudo abrir el archivo ZIP seleccionado."))
+                        extractZipArchiveText(stream, fileName).first
+                    }
                     ext in setOf("docx", "xlsx", "pptx", "odt") ||
                         lowerMime.contains("wordprocessingml") ||
-                        lowerMime.contains("spreadsheetml") ->
-                        extractOfficeZipDocument(resolver.openInputStream(uri), fileName, ext)
+                        lowerMime.contains("spreadsheetml") ||
+                        lowerMime.contains("presentationml") -> {
+                        val stream = resolver.openInputStream(uri)
+                            ?: return@withContext Result.failure(IllegalStateException("No se pudo abrir el documento Office seleccionado."))
+                        extractOfficeZipDocument(stream, fileName, ext)
+                    }
                     else -> {
-                        resolver.openInputStream(uri)?.use { input ->
-                            val bytes = readBoundedBytes(input, 2_000_000) ?: ByteArray(0)
-                            String(bytes, StandardCharsets.UTF_8).replace('\u0000', ' ').trim()
-                        } ?: ""
+                        val stream = resolver.openInputStream(uri)
+                            ?: return@withContext Result.failure(IllegalStateException("No se pudo abrir el archivo seleccionado. Verifica que siga disponible en el dispositivo."))
+                        val (bytes, truncated) = readPrefixBytes(stream, MAX_TEXT_PREFIX_BYTES)
+                        if (actualSize <= 0L) actualSize = bytes.size.toLong()
+                        val decoded = sanitizeText(String(bytes, StandardCharsets.UTF_8))
+                        when {
+                            decoded.isNotBlank() && isMostlyReadable(decoded) -> {
+                                if (truncated) {
+                                    extractionNote = "Se indexó el extracto inicial de un archivo de ${formatBytes(actualSize)}."
+                                    "${decoded.take(MAX_TEXT_CHARS)}\n\n[Nota: extracto inicial indexado de ${formatBytes(actualSize)}]"
+                                } else if (decoded.length > MAX_TEXT_CHARS) {
+                                    extractionNote = "Texto extenso recortado a ${MAX_TEXT_CHARS} caracteres para consulta rápida."
+                                    "${decoded.take(MAX_TEXT_CHARS)}\n\n[Nota: texto extenso resumido al límite de indexación (${MAX_TEXT_CHARS} caracteres)]"
+                                } else {
+                                    decoded
+                                }
+                            }
+                            else -> {
+                                extractionNote = "Archivo binario (${formatBytes(actualSize)}); se registró su ficha de referencia."
+                                "Archivo de referencia cargado: $fileName ($mimeType · ${formatBytes(actualSize)}). No contiene texto plano UTF-8 directo."
+                            }
+                        }
                     }
                 }
 
                 val safeContent = sanitizeText(extractedText).ifBlank {
-                    "Documento cargado: $fileName ($mimeType). Añade notas o texto extraído para consulta detallada."
+                    extractionNote = extractionNote.ifBlank { "No se encontró texto legible; se guardó la ficha del documento." }
+                    "Documento cargado: $fileName ($mimeType · ${formatBytes(actualSize)}). Añade notas o texto extraído para consulta detallada."
                 }.take(MAX_TEXT_CHARS)
 
                 val words = safeContent.split(Regex("\\s+")).count { it.isNotBlank() }
@@ -217,8 +290,16 @@ object DocumentExtractor {
                         mimeType = mimeType.take(90),
                         content = safeContent,
                         wordCount = words,
+                        sizeBytes = actualSize,
+                        note = extractionNote,
                     )
                 )
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: OutOfMemoryError) {
+                Result.failure(IllegalStateException("El archivo es demasiado pesado para procesarlo en memoria. Prueba con un archivo más ligero o dividido."))
+            } catch (e: SecurityException) {
+                Result.failure(IllegalStateException("Android revocó el acceso al archivo. Vuelve a seleccionarlo."))
             } catch (e: Exception) {
                 Result.failure(e)
             }
@@ -292,7 +373,7 @@ object DocumentExtractor {
                             else -> false
                         }
                         if (!entry.isDirectory && isRelevantXml) {
-                            val bytes = readZipEntryBounded(zis, 500_000)
+                            val bytes = readZipEntryBounded(zis, MAX_OFFICE_XML_ENTRY_BYTES)
                             totalRead += bytes.size
                             val xml = String(bytes, StandardCharsets.UTF_8)
                             val plain = xml
@@ -352,6 +433,28 @@ object DocumentExtractor {
         }
     }
 
+    private fun readPrefixBytes(stream: InputStream?, maxBytes: Int): Pair<ByteArray, Boolean> {
+        if (stream == null) return ByteArray(0) to false
+        return stream.use { input ->
+            val out = ByteArrayOutputStream()
+            val buf = ByteArray(16_384)
+            var total = 0
+            var truncated = false
+            while (total < maxBytes) {
+                val toRead = minOf(buf.size, maxBytes - total)
+                val read = input.read(buf, 0, toRead)
+                if (read <= 0) break
+                out.write(buf, 0, read)
+                total += read
+            }
+            if (total >= maxBytes) {
+                val extra = input.read()
+                if (extra != -1) truncated = true
+            }
+            out.toByteArray() to truncated
+        }
+    }
+
     private fun countPdfPages(context: Context, uri: Uri): Int {
         return try {
             context.contentResolver.openFileDescriptor(uri, "r")?.use { pfd ->
@@ -388,61 +491,172 @@ object DocumentExtractor {
         return printable.toFloat() / sample.length.toFloat() >= 0.85f
     }
 
-    private fun extractPdfSummaryAndText(context: Context, uri: Uri, fileName: String): String {
+    private fun extractPdfSummaryAndText(context: Context, uri: Uri, fileName: String): String =
+        extractPdfForLibrary(context, uri, fileName, 0L).first
+
+    private fun extractPdfForLibrary(
+        context: Context,
+        uri: Uri,
+        fileName: String,
+        reportedSize: Long,
+    ): Triple<String, String, Long> {
         val sb = StringBuilder()
         val pageCount = countPdfPages(context, uri)
+        val startMs = System.currentTimeMillis()
+        var actualSize = reportedSize
+        var wasTruncated = false
+        var hitTimeBudget = false
 
         val rawText = try {
-            context.contentResolver.openInputStream(uri)?.use { stream ->
-                val pdfBytes = readBoundedBytes(stream, 8_000_000) ?: ByteArray(0)
+            val stream = context.contentResolver.openInputStream(uri)
+            if (stream == null) {
+                ""
+            } else {
+                val (pdfBytes, truncated) = readPrefixBytes(stream, MAX_PDF_SCAN_BYTES)
+                wasTruncated = truncated
+                if (actualSize <= 0L) actualSize = pdfBytes.size.toLong()
                 val extractedChunks = mutableListOf<String>()
 
-                // 1. Decompress FlateDecode (zlib) streams inside PDF
-                val rawLatin = String(pdfBytes, StandardCharsets.ISO_8859_1)
+                // Fast byte-level stream scan (avoids duplicating 6-18 MB into ISO-8859-1 String)
                 var searchIndex = 0
                 var streamCount = 0
-                while (streamCount < 140) {
-                    val startMarker = rawLatin.indexOf("stream", searchIndex)
+                while (streamCount < 220 && extractedChunks.size < 3000) {
+                    if (System.currentTimeMillis() - startMs > MAX_PDF_PARSE_MILLIS) {
+                        hitTimeBudget = true
+                        break
+                    }
+                    val startMarker = indexOfAscii(pdfBytes, ASCII_STREAM, searchIndex)
                     if (startMarker < 0) break
-                    var dataStart = startMarker + 6
+                    var dataStart = startMarker + ASCII_STREAM.size
                     if (dataStart < pdfBytes.size && pdfBytes[dataStart] == '\r'.code.toByte()) dataStart++
                     if (dataStart < pdfBytes.size && pdfBytes[dataStart] == '\n'.code.toByte()) dataStart++
-                    val endMarker = rawLatin.indexOf("endstream", dataStart)
+                    val endMarker = indexOfAscii(pdfBytes, ASCII_ENDSTREAM, dataStart)
                     if (endMarker <= dataStart) break
-                    searchIndex = endMarker + 9
+                    searchIndex = endMarker + ASCII_ENDSTREAM.size
                     streamCount++
 
-                    val sliceLen = (endMarker - dataStart).coerceAtMost(512_000)
+                    // Skip image/binary streams cleanly so heavy PDFs parse quickly
+                    if (isBinaryPdfStream(pdfBytes, startMarker, dataStart, endMarker)) continue
+
+                    val sliceLen = (endMarker - dataStart).coerceAtMost(262_144)
                     val inflated = tryInflate(pdfBytes, dataStart, sliceLen)
                     val contentStr = if (inflated != null) {
+                        if (looksLikeBinaryPayload(inflated)) continue
                         String(inflated, StandardCharsets.ISO_8859_1)
                     } else {
+                        // Only scan uncompressed streams that contain PDF text operators
+                        if (!containsPdfTextMarker(pdfBytes, dataStart, sliceLen)) continue
                         String(pdfBytes, dataStart, sliceLen, StandardCharsets.ISO_8859_1)
                     }
-                    extractPdfTextOperators(contentStr, extractedChunks)
-                    if (extractedChunks.size >= 2500) break
-                }
-
-                // 2. Also scan top-level uncompressed strings if needed
-                if (extractedChunks.isEmpty()) {
-                    extractPdfTextOperators(rawLatin, extractedChunks)
+                    extractPdfTextOperatorsLinear(contentStr, extractedChunks)
                 }
 
                 sanitizeText(extractedChunks.joinToString(" "))
-            } ?: ""
+            }
+        } catch (_: OutOfMemoryError) {
+            ""
         } catch (_: Exception) {
             ""
         }
 
         sb.append("[PDF: ").append(fileName)
         if (pageCount > 0) sb.append(" · ").append(pageCount).append(" páginas")
+        if (actualSize > 0L) sb.append(" · ").append(formatBytes(actualSize))
         sb.append("]\n")
+
+        val note = when {
+            rawText.length >= 24 && (wasTruncated || hitTimeBudget) ->
+                "PDF pesado indexado parcialmente (${pageCount.takeIf { it > 0 }?.let { "$it págs · " } ?: ""}${formatBytes(actualSize)})."
+            rawText.length >= 24 -> ""
+            else -> "PDF indexado (${pageCount.takeIf { it > 0 }?.let { "$it págs · " } ?: ""}${formatBytes(actualSize)}) sin capa de texto ASCII directa (ej. escaneado o con gráficos)."
+        }
+
         if (rawText.length >= 24) {
             sb.append(rawText.take(60_000))
+            if (wasTruncated || hitTimeBudget) {
+                sb.append("\n\n[Nota: PDF extenso indexado con límite seguro de tiempo/memoria.]")
+            }
         } else {
-            sb.append("PDF adjuntado ($pageCount páginas). Su contenido está codificado como gráficos o páginas escaneadas sin texto ASCII directo; usa el motor multimodal o indica qué aspecto deseas revisar.")
+            sb.append("PDF adjuntado ($pageCount páginas, ${formatBytes(actualSize)}). Su contenido está codificado como gráficos, fuentes embebidas o páginas escaneadas sin texto ASCII directo; usa el motor multimodal o indica qué aspecto deseas revisar.")
         }
-        return sanitizeText(sb.toString())
+        return Triple(sanitizeText(sb.toString()), note, actualSize)
+    }
+
+    private fun indexOfAscii(haystack: ByteArray, needle: ByteArray, fromIndex: Int): Int {
+        val maxStart = haystack.size - needle.size
+        var i = fromIndex.coerceAtLeast(0)
+        val first = needle[0]
+        while (i <= maxStart) {
+            if (haystack[i] == first) {
+                var match = true
+                for (j in 1 until needle.size) {
+                    if (haystack[i + j] != needle[j]) {
+                        match = false
+                        break
+                    }
+                }
+                if (match) return i
+            }
+            i++
+        }
+        return -1
+    }
+
+    private fun isBinaryPdfStream(
+        pdfBytes: ByteArray,
+        streamMarker: Int,
+        dataStart: Int,
+        dataEnd: Int,
+    ): Boolean {
+        if (dataEnd - dataStart >= 4) {
+            val b0 = pdfBytes[dataStart].toInt() and 0xFF
+            val b1 = pdfBytes[dataStart + 1].toInt() and 0xFF
+            val b2 = pdfBytes[dataStart + 2].toInt() and 0xFF
+            val b3 = pdfBytes[dataStart + 3].toInt() and 0xFF
+            // JPEG, PNG, GIF, RIFF/WEBP
+            if ((b0 == 0xFF && b1 == 0xD8 && b2 == 0xFF) ||
+                (b0 == 0x89 && b1 == 0x50 && b2 == 0x4E && b3 == 0x47) ||
+                (b0 == 0x47 && b1 == 0x49 && b2 == 0x46 && b3 == 0x38) ||
+                (b0 == 0x52 && b1 == 0x49 && b2 == 0x46 && b3 == 0x46)
+            ) {
+                return true
+            }
+        }
+        val headerStart = (streamMarker - 220).coerceAtLeast(0)
+        val header = String(pdfBytes, headerStart, streamMarker - headerStart, StandardCharsets.ISO_8859_1)
+        return header.contains("/Subtype/Image") ||
+            header.contains("/Subtype /Image") ||
+            header.contains("/DCTDecode") ||
+            header.contains("/JPXDecode") ||
+            header.contains("/JBIG2Decode") ||
+            header.contains("/CCITTFaxDecode")
+    }
+
+    private fun looksLikeBinaryPayload(bytes: ByteArray): Boolean {
+        val sample = bytes.size.coerceAtMost(256)
+        if (sample < 16) return false
+        var weird = 0
+        for (i in 0 until sample) {
+            val c = bytes[i].toInt() and 0xFF
+            if (c == 0 || (c < 9) || (c in 14..31)) weird++
+        }
+        return weird * 4 > sample
+    }
+
+    private fun containsPdfTextMarker(bytes: ByteArray, start: Int, len: Int): Boolean {
+        val end = (start + len).coerceAtMost(bytes.size)
+        var i = start
+        while (i + 1 < end) {
+            val a = bytes[i]
+            val b = bytes[i + 1]
+            if ((a == 'B'.code.toByte() && b == 'T'.code.toByte()) ||
+                (a == 'T'.code.toByte() && (b == 'j'.code.toByte() || b == 'J'.code.toByte()))
+            ) {
+                return true
+            }
+            i++
+        }
+        return false
     }
 
     private fun tryInflate(source: ByteArray, offset: Int, length: Int): ByteArray? {
@@ -453,7 +667,7 @@ object DocumentExtractor {
             val out = ByteArrayOutputStream()
             val buf = ByteArray(4096)
             var total = 0
-            while (!inflater.finished() && total < 512_000) {
+            while (!inflater.finished() && total < 262_144) {
                 val count = inflater.inflate(buf)
                 if (count <= 0) break
                 out.write(buf, 0, count)
@@ -502,28 +716,56 @@ object DocumentExtractor {
         return sanitizeText(decoded)
     }
 
-    private fun extractPdfTextOperators(streamText: String, target: MutableList<String>) {
-        // Parenthesized PDF string operators: (Hello) Tj / [(Hello) -20 (World)] TJ
-        val parenRegex = Regex("\\(([^()\\\\]*(?:\\\\.[^()\\\\]*)*)\\)")
-        parenRegex.findAll(streamText).forEach { m ->
-            val clean = decodePdfLiteralText(m.groupValues[1])
-            if (clean.length >= 2 &&
-                clean.any { it.isLetterOrDigit() } &&
-                !clean.startsWith("PDF") &&
-                !clean.contains("Adobe", ignoreCase = true) &&
-                isMostlyReadable(clean)
-            ) {
-                target.add(clean)
-            }
-        }
-        // Hex-encoded PDF text operators: <00480065006C006C006F> Tj
-        if (target.size < 200) {
-            val hexRegex = Regex("<([0-9A-Fa-f]{4,240})>\\s*(?:Tj|'|\"|\\])")
-            hexRegex.findAll(streamText).forEach { m ->
-                val clean = decodePdfHexText(m.groupValues[1])
-                if (clean.length >= 2 && clean.any { it.isLetterOrDigit() } && isMostlyReadable(clean)) {
-                    target.add(clean)
+    // O(n) single-pass parser — eliminates catastrophic regex backtracking on heavy/malformed PDFs
+    private fun extractPdfTextOperatorsLinear(streamText: String, target: MutableList<String>) {
+        val len = streamText.length
+        var i = 0
+        while (i < len && target.size < 3000) {
+            val ch = streamText[i]
+            if (ch == '(') {
+                val start = i + 1
+                var j = start
+                var depth = 1
+                while (j < len && depth > 0 && j - start < 4000) {
+                    val c = streamText[j]
+                    if (c == '\\') {
+                        j += 2
+                        continue
+                    } else if (c == '(') {
+                        depth++
+                    } else if (c == ')') {
+                        depth--
+                    }
+                    j++
                 }
+                if (depth == 0 && j - 1 > start) {
+                    val clean = decodePdfLiteralText(streamText.substring(start, j - 1))
+                    if (clean.length >= 2 &&
+                        clean.any { it.isLetterOrDigit() } &&
+                        !clean.startsWith("PDF") &&
+                        !clean.contains("Adobe", ignoreCase = true) &&
+                        isMostlyReadable(clean)
+                    ) {
+                        target.add(clean)
+                    }
+                }
+                i = j
+            } else if (ch == '<' && target.size < 300 && i + 5 < len && streamText[i + 1] != '<') {
+                val endHex = streamText.indexOf('>', i + 1)
+                if (endHex in (i + 5)..(i + 240)) {
+                    val candidate = streamText.substring(i + 1, endHex)
+                    if (candidate.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' || it == ' ' }) {
+                        val clean = decodePdfHexText(candidate)
+                        if (clean.length >= 2 && clean.any { it.isLetterOrDigit() } && isMostlyReadable(clean)) {
+                            target.add(clean)
+                        }
+                    }
+                    i = endHex + 1
+                } else {
+                    i++
+                }
+            } else {
+                i++
             }
         }
     }

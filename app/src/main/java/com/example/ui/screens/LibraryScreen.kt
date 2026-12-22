@@ -2,6 +2,7 @@ package com.example.ui.screens
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -22,6 +23,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Lock
@@ -30,9 +32,11 @@ import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.UploadFile
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -44,16 +48,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.example.core.DocumentExtractor
 import com.example.data.LibraryCategory
 import com.example.data.LibraryDocument
 import com.example.data.UiState
@@ -62,17 +63,15 @@ import com.example.ui.components.EnocEmptyState
 import com.example.ui.components.GoldSilverDivider
 import com.example.ui.components.MetallicBadge
 import com.example.viewmodel.EnocViewModel
-import kotlinx.coroutines.launch
 
 @Composable
 fun LibraryScreen(
     viewModel: EnocViewModel,
 ) {
     val strings = LocalAppStrings.current
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
 
     val libraryUi by viewModel.libraryState.collectAsStateWithLifecycle()
+    val uploadState by viewModel.libraryUploadState.collectAsStateWithLifecycle()
     val docs = (libraryUi as? UiState.Success)?.data.orEmpty()
 
     var searchQuery by remember { mutableStateOf("") }
@@ -84,22 +83,7 @@ fun LibraryScreen(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
         if (uri != null) {
-            scope.launch {
-                val extracted = DocumentExtractor.extractFromUri(context, uri)
-                extracted.onSuccess { doc ->
-                    viewModel.addLibraryDocument(
-                        title = doc.title,
-                        fileName = doc.fileName,
-                        mimeType = doc.mimeType,
-                        category = if (doc.mimeType.contains("pdf")) LibraryCategory.RESEARCH else LibraryCategory.DOCUMENT,
-                        content = doc.content,
-                        wordCount = doc.wordCount.toLong(),
-                        readOnly = true,
-                    )
-                }.onFailure { err ->
-                    viewModel.showMessage(err.localizedMessage ?: "No se pudo leer el archivo")
-                }
-            }
+            viewModel.uploadLibraryFile(uri)
         }
     }
 
@@ -146,18 +130,30 @@ fun LibraryScreen(
                                     "application/json",
                                     "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
                                     "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                                    "application/vnd.openxmlformats-officedocument.presentationml.presentation",
                                     "*/*",
                                 )
                             )
                         },
+                        enabled = !uploadState.isUploading,
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier
                             .weight(1f)
                             .testTag("upload_library_file_button"),
                     ) {
-                        Icon(Icons.Outlined.UploadFile, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text(strings.uploadDocument, maxLines = 1)
+                        if (uploadState.isUploading) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp,
+                                color = MaterialTheme.colorScheme.onPrimary,
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text("Subiendo…", maxLines = 1)
+                        } else {
+                            Icon(Icons.Outlined.UploadFile, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(strings.uploadDocument, maxLines = 1)
+                        }
                     }
                     OutlinedButton(
                         onClick = { showCreateNoteDialog = true },
@@ -203,7 +199,94 @@ fun LibraryScreen(
         }
         GoldSilverDivider()
 
-        if (filteredDocs.isEmpty()) {
+        // Live upload progress banner (persists even if switching tabs)
+        AnimatedVisibility(visible = uploadState.isUploading) {
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)),
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 10.dp)
+                    .testTag("library_upload_progress"),
+            ) {
+                Column(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(
+                        text = uploadState.fileName.ifBlank { "Procesando documento…" },
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = uploadState.stage.ifBlank { "Leyendo archivo…" },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    LinearProgressIndicator(
+                        modifier = Modifier.fillMaxWidth(),
+                        color = MaterialTheme.colorScheme.primary,
+                        trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                    )
+                }
+            }
+        }
+
+        // Persistent upload error banner
+        AnimatedVisibility(visible = uploadState.errorMessage != null) {
+            Surface(
+                color = MaterialTheme.colorScheme.errorContainer,
+                border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.45f)),
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 8.dp)
+                    .testTag("library_upload_error"),
+            ) {
+                Row(
+                    modifier = Modifier.padding(start = 14.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = uploadState.errorMessage.orEmpty(),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onErrorContainer,
+                        modifier = Modifier.weight(1f),
+                    )
+                    IconButton(onClick = { viewModel.dismissLibraryUploadError() }) {
+                        Icon(
+                            imageVector = Icons.Outlined.Close,
+                            contentDescription = strings.close,
+                            tint = MaterialTheme.colorScheme.onErrorContainer,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
+            }
+        }
+
+        // Surface Firestore list error instead of showing empty state silently
+        val listError = (libraryUi as? UiState.Error)?.message
+        if (listError != null && docs.isEmpty()) {
+            Surface(
+                color = MaterialTheme.colorScheme.errorContainer,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp),
+            ) {
+                Text(
+                    text = listError,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onErrorContainer,
+                    modifier = Modifier.padding(14.dp),
+                )
+            }
+        } else if (filteredDocs.isEmpty()) {
             EnocEmptyState(
                 icon = Icons.Outlined.MenuBook,
                 title = strings.emptyLibraryTitle,

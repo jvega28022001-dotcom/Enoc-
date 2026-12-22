@@ -8,6 +8,7 @@ import androidx.lifecycle.viewModelScope
 import com.example.core.ArtifactGenerator
 import com.example.core.AttachmentKind
 import com.example.core.ChatAttachment
+import com.example.core.DocumentExtractor
 import com.example.core.GeneratedArtifact
 import com.example.core.LocalPreferences
 import com.example.core.NetworkMonitor
@@ -64,6 +65,7 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import java.nio.charset.StandardCharsets
 import java.util.Calendar
 
@@ -108,6 +110,14 @@ data class ChatUiState(
     val errorMessage: String? = null,
     val statusBanner: String? = null,
     val canRetryLast: Boolean = false,
+)
+
+data class LibraryUploadState(
+    val isUploading: Boolean = false,
+    val fileName: String = "",
+    val sizeLabel: String = "",
+    val stage: String = "",
+    val errorMessage: String? = null,
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -158,6 +168,9 @@ class EnocViewModel(
 
     private val _snackbarMessage = MutableStateFlow<String?>(null)
     val snackbarMessage: StateFlow<String?> = _snackbarMessage.asStateFlow()
+
+    private val _libraryUploadState = MutableStateFlow(LibraryUploadState())
+    val libraryUploadState: StateFlow<LibraryUploadState> = _libraryUploadState.asStateFlow()
 
     private fun <T> Flow<T>.toUiState(defaultError: String): StateFlow<UiState<T>> =
         map<T, UiState<T>> { UiState.Success(it) }
@@ -1215,6 +1228,106 @@ class EnocViewModel(
 
     // ---- Independent Expandable Biblioteca Viva ----
 
+    fun dismissLibraryUploadError() {
+        _libraryUploadState.value = _libraryUploadState.value.copy(errorMessage = null)
+    }
+
+    fun uploadLibraryFile(uri: Uri) {
+        if (_libraryUploadState.value.isUploading) {
+            showMessage("Ya se está subiendo otro documento. Espera un momento.")
+            return
+        }
+        viewModelScope.launch {
+            val (rawName, rawSize) = DocumentExtractor.readFileInfo(appContext, uri)
+            val sizeLabel = if (rawSize > 0L) DocumentExtractor.formatBytes(rawSize) else ""
+            _libraryUploadState.value = LibraryUploadState(
+                isUploading = true,
+                fileName = rawName,
+                sizeLabel = sizeLabel,
+                stage = if (sizeLabel.isNotBlank()) "Leyendo y extrayendo texto ($sizeLabel)…" else "Leyendo y extrayendo texto…",
+                errorMessage = null,
+            )
+
+            val extractedResult = withTimeoutOrNull(45_000L) {
+                DocumentExtractor.extractFromUri(appContext, uri)
+            }
+
+            if (extractedResult == null) {
+                val msg = "Tiempo agotado al leer \"$rawName\". Si es un archivo muy pesado o en la nube, descárgalo al dispositivo o divídelo."
+                _libraryUploadState.value = LibraryUploadState(isUploading = false, errorMessage = msg)
+                showMessage(msg)
+                return@launch
+            }
+
+            val doc = extractedResult.getOrElse { err ->
+                val msg = err.localizedMessage?.takeIf { it.isNotBlank() }
+                    ?: "No se pudo leer \"$rawName\"."
+                _libraryUploadState.value = LibraryUploadState(isUploading = false, errorMessage = msg)
+                showMessage(msg)
+                return@launch
+            }
+
+            val finalSizeLabel = if (doc.sizeBytes > 0L) DocumentExtractor.formatBytes(doc.sizeBytes) else sizeLabel
+            _libraryUploadState.value = LibraryUploadState(
+                isUploading = true,
+                fileName = doc.fileName,
+                sizeLabel = finalSizeLabel,
+                stage = "Guardando en la Biblioteca Viva…",
+                errorMessage = null,
+            )
+
+            val saveResult = withTimeoutOrNull(18_000L) {
+                repository.addLibraryDocument(
+                    userId = currentUserId,
+                    title = doc.title,
+                    fileName = doc.fileName,
+                    mimeType = doc.mimeType,
+                    category = if (doc.mimeType.contains("pdf", ignoreCase = true) ||
+                        doc.fileName.endsWith(".pdf", ignoreCase = true)
+                    ) {
+                        LibraryCategory.RESEARCH
+                    } else {
+                        LibraryCategory.DOCUMENT
+                    },
+                    content = doc.content,
+                    wordCount = doc.wordCount.toLong(),
+                    readOnly = true,
+                )
+            }
+
+            when {
+                saveResult == null -> {
+                    val isOnline = NetworkMonitor.currentStatus(appContext).isOnline
+                    val msg = if (!isOnline) {
+                        "\"${doc.fileName}\" se guardó localmente; se sincronizará cuando vuelva la conexión."
+                    } else {
+                        "Tiempo de espera agotado al sincronizar \"${doc.fileName}\". Revisa tu conexión e inténtalo de nuevo."
+                    }
+                    _libraryUploadState.value = LibraryUploadState(
+                        isUploading = false,
+                        errorMessage = if (isOnline) msg else null,
+                    )
+                    showMessage(msg)
+                }
+                saveResult.isSuccess -> {
+                    _libraryUploadState.value = LibraryUploadState(isUploading = false)
+                    val okMsg = if (doc.note.isNotBlank()) {
+                        "Añadido: ${doc.fileName}. ${doc.note}"
+                    } else {
+                        "Documento añadido a la Biblioteca Viva: ${doc.fileName}"
+                    }
+                    showMessage(okMsg)
+                }
+                else -> {
+                    val msg = saveResult.exceptionOrNull()?.localizedMessage?.takeIf { it.isNotBlank() }
+                        ?: "Error al guardar \"${doc.fileName}\" en la Biblioteca Viva."
+                    _libraryUploadState.value = LibraryUploadState(isUploading = false, errorMessage = msg)
+                    showMessage(msg)
+                }
+            }
+        }
+    }
+
     fun addLibraryDocument(
         title: String,
         fileName: String,
@@ -1236,7 +1349,11 @@ class EnocViewModel(
                 readOnly = readOnly,
             )
             if (res.isSuccess) showMessage("Documento añadido a la Biblioteca Viva")
-            else showMessage(res.exceptionOrNull()?.localizedMessage ?: "Error al subir documento")
+            else {
+                val msg = res.exceptionOrNull()?.localizedMessage ?: "Error al subir documento"
+                _libraryUploadState.value = _libraryUploadState.value.copy(errorMessage = msg)
+                showMessage(msg)
+            }
         }
     }
 
