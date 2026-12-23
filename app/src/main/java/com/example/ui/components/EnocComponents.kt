@@ -51,9 +51,8 @@ fun EnocEmblem(
     size: Dp = 56.dp,
     modifier: Modifier = Modifier,
 ) {
-    val edgePrimary = MaterialTheme.colorScheme.primary
-    val edgeSecondary = MaterialTheme.colorScheme.outline
-    val letterColor = MaterialTheme.colorScheme.onSurface
+    val antiqueGold = MaterialTheme.colorScheme.primary
+    val antiqueSilver = MaterialTheme.colorScheme.secondary
     Box(
         modifier = modifier.size(size),
         contentAlignment = Alignment.Center,
@@ -77,7 +76,7 @@ fun EnocEmblem(
             drawPath(
                 path = octagon,
                 brush = Brush.linearGradient(
-                    colors = listOf(edgePrimary.copy(alpha = 0.16f), edgeSecondary.copy(alpha = 0.22f)),
+                    colors = listOf(antiqueSilver.copy(alpha = 0.14f), antiqueGold.copy(alpha = 0.18f)),
                     start = Offset.Zero,
                     end = Offset(w, h),
                 ),
@@ -85,11 +84,11 @@ fun EnocEmblem(
             drawPath(
                 path = octagon,
                 brush = Brush.linearGradient(
-                    colors = listOf(edgeSecondary, edgePrimary),
+                    colors = listOf(antiqueSilver, antiqueGold, antiqueSilver.copy(alpha = 0.8f)),
                     start = Offset.Zero,
                     end = Offset(w, h),
                 ),
-                style = Stroke(width = w * 0.045f),
+                style = Stroke(width = w * 0.048f),
             )
         }
         Text(
@@ -98,14 +97,15 @@ fun EnocEmblem(
                 fontSize = (size.value * 0.44f).sp,
                 fontWeight = FontWeight.Bold,
             ),
-            color = letterColor,
+            color = antiqueGold,
         )
     }
 }
 
 @Composable
 fun GoldSilverDivider(modifier: Modifier = Modifier) {
-    val lineColor = MaterialTheme.colorScheme.outline
+    val gold = MaterialTheme.colorScheme.primary
+    val silver = MaterialTheme.colorScheme.secondary
     Box(
         modifier = modifier
             .fillMaxWidth()
@@ -114,9 +114,9 @@ fun GoldSilverDivider(modifier: Modifier = Modifier) {
                 Brush.horizontalGradient(
                     colors = listOf(
                         Color.Transparent,
-                        lineColor.copy(alpha = 0.35f),
-                        lineColor.copy(alpha = 0.72f),
-                        lineColor.copy(alpha = 0.35f),
+                        silver.copy(alpha = 0.45f),
+                        gold.copy(alpha = 0.72f),
+                        silver.copy(alpha = 0.45f),
                         Color.Transparent,
                     )
                 )
@@ -133,15 +133,20 @@ fun MetallicBadge(
 ) {
     val accent = if (accentGold) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondary
     val bg = if (accentGold) {
-        MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.85f)
+        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f)
     } else {
-        MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.85f)
+        MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.9f)
+    }
+    val borderColor = if (accentGold) {
+        MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+    } else {
+        MaterialTheme.colorScheme.secondary.copy(alpha = 0.4f)
     }
     Row(
         modifier = modifier
             .clip(RoundedCornerShape(50))
             .background(bg)
-            .border(0.75.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f), RoundedCornerShape(50))
+            .border(0.75.dp, borderColor, RoundedCornerShape(50))
             .padding(horizontal = 10.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(5.dp),
@@ -157,7 +162,7 @@ fun MetallicBadge(
         Text(
             text = text,
             style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            color = if (accentGold) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondary,
         )
     }
 }

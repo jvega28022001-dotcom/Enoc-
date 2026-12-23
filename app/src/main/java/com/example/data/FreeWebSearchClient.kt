@@ -57,8 +57,9 @@ data class DeepResearchOutcome(
  * 1) Extracts 3-5 clean high-signal keywords from any natural prompt + attachment hints.
  * 2) Runs optional free-tier Web Search APIs (Tavily, Brave Search, Serper) when configured via AI Studio Secrets.
  * 3) Runs a zero-key, zero-quota open cascade in parallel:
- *    Google News RSS + Wikipedia + Wikidata + DuckDuckGo Lite/HTML + Public SearXNG instances + arXiv + Semantic Scholar.
- * 4) Merges, deduplicates, and ranks hits seamlessly over Wi-Fi or Mobile Data without ever throwing quota walls.
+ *    Google News RSS + Curated RSS Feeds + Wikipedia + Wikidata + DuckDuckGo Lite/HTML + Public SearXNG +
+ *    Hacker News Algolia + arXiv + Semantic Scholar + OpenAlex + Crossref REST + PubMed E-utilities.
+ * 4) Deep Research upgrades live reading via Jina Reader (r.jina.ai) with Wikipedia REST & HTML fallback.
  */
 class FreeWebSearchClient {
 
@@ -276,6 +277,20 @@ class FreeWebSearchClient {
                         .getOrDefault(emptyList())
                 }.orEmpty()
             }
+            val rssJob = async {
+                withTimeoutOrNull(5_500L) {
+                    runCatching { searchCuratedRssFeeds(compactQuery, language, 3) }
+                        .onFailure { Log.w(TAG, "RSS Feeds skipped: ${it.localizedMessage}") }
+                        .getOrDefault(emptyList())
+                }.orEmpty()
+            }
+            val hnJob = async {
+                withTimeoutOrNull(5_000L) {
+                    runCatching { searchHackerNewsAlgolia(compactQuery, 3) }
+                        .onFailure { Log.w(TAG, "HN Algolia skipped: ${it.localizedMessage}") }
+                        .getOrDefault(emptyList())
+                }.orEmpty()
+            }
             val wikiJob = async {
                 withTimeoutOrNull(5_500L) {
                     val wiki = runCatching { searchWikipedia(compactQuery, language, 3) }
@@ -304,24 +319,47 @@ class FreeWebSearchClient {
                 }.orEmpty()
             }
             val academicJob = async {
-                withTimeoutOrNull(5_500L) {
-                    val arxiv = runCatching { searchArxiv(compactQuery, 2) }
-                        .onFailure { Log.w(TAG, "arXiv skipped: ${it.localizedMessage}") }
-                        .getOrDefault(emptyList())
-                    val scholar = if (arxiv.size < 2) {
+                withTimeoutOrNull(6_500L) {
+                    val arxivDeferred = async {
+                        runCatching { searchArxiv(compactQuery, 2) }
+                            .onFailure { Log.w(TAG, "arXiv skipped: ${it.localizedMessage}") }
+                            .getOrDefault(emptyList())
+                    }
+                    val openAlexDeferred = async {
+                        runCatching { searchOpenAlex(compactQuery, 2) }
+                            .onFailure { Log.w(TAG, "OpenAlex skipped: ${it.localizedMessage}") }
+                            .getOrDefault(emptyList())
+                    }
+                    val crossrefDeferred = async {
+                        runCatching { searchCrossref(compactQuery, 2) }
+                            .onFailure { Log.w(TAG, "Crossref skipped: ${it.localizedMessage}") }
+                            .getOrDefault(emptyList())
+                    }
+                    val pubmedDeferred = async {
+                        runCatching { searchPubMed(compactQuery, 2) }
+                            .onFailure { Log.w(TAG, "PubMed skipped: ${it.localizedMessage}") }
+                            .getOrDefault(emptyList())
+                    }
+                    val scholarDeferred = async {
                         runCatching { searchSemanticScholar(compactQuery, 2) }
                             .onFailure { Log.w(TAG, "Semantic Scholar skipped: ${it.localizedMessage}") }
                             .getOrDefault(emptyList())
-                    } else emptyList()
-                    arxiv + scholar
+                    }
+                    arxivDeferred.await() +
+                        openAlexDeferred.await() +
+                        crossrefDeferred.await() +
+                        pubmedDeferred.await() +
+                        scholarDeferred.await()
                 }.orEmpty()
             }
 
-            // Priority ingestion: Free-tier APIs first (highest relevance), then SearXNG/DDG, News, Wiki, Academic
+            // Priority ingestion: Free-tier APIs first, then SearXNG/DDG, News/RSS/HN, Wiki, Academic
             apiJobs.awaitAll().forEach { ingest(it) }
             ingest(searxJob.await())
             ingest(ddgJob.await())
             ingest(newsJob.await())
+            ingest(rssJob.await())
+            ingest(hnJob.await())
             ingest(wikiJob.await())
             ingest(academicJob.await())
         }
@@ -435,11 +473,17 @@ class FreeWebSearchClient {
         val reads = coroutineScope {
             candidatesToRead.map { hit ->
                 async {
-                    withTimeoutOrNull(4_800L) {
+                    withTimeoutOrNull(6_200L) {
                         runCatching { fetchReadableExcerpt(hit) }.getOrNull()
                     }
                 }
             }.awaitAll().filterNotNull()
+        }
+
+        reads.forEach { read ->
+            if (read.engine.contains("Jina Reader")) {
+                enginesUsed.add("Jina Reader")
+            }
         }
 
         DeepResearchOutcome(
@@ -483,7 +527,22 @@ class FreeWebSearchClient {
             }
         }
 
-        // Lightweight capped HTML article reader for web pages (keeps mobile data lean)
+        // Try Jina Reader (r.jina.ai) first for clean Markdown extraction without API key
+        if (!isCooledDown("jina_reader")) {
+            val jinaExcerpt = runCatching { fetchViaJinaReader(hit.url) }
+                .onFailure { Log.w(TAG, "Jina Reader skipped: ${it.localizedMessage}") }
+                .getOrNull()
+            if (!jinaExcerpt.isNullOrBlank()) {
+                return DeepResearchRead(
+                    title = hit.title,
+                    url = hit.url,
+                    engine = "${hit.engine} · Jina Reader",
+                    excerpt = jinaExcerpt,
+                )
+            }
+        }
+
+        // Lightweight capped HTML article reader fallback (keeps mobile data lean)
         val req = Request.Builder()
             .url(hit.url)
             .header(
@@ -514,6 +573,38 @@ class FreeWebSearchClient {
                 .replace(Regex("<(nav|header|footer|aside)[^>]*>.*?</\\1>", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)), " ")
             val plain = DocumentExtractor.sanitizeText(cleanHtmlText(stripped)).take(1_250)
             if (plain.length < 120) null else DeepResearchRead(hit.title, hit.url, hit.engine, plain)
+        }
+    }
+
+    private fun fetchViaJinaReader(targetUrl: String): String? {
+        val req = Request.Builder()
+            .url("https://r.jina.ai/$targetUrl")
+            .header("Accept", "text/plain")
+            .header("X-Return-Format", "markdown")
+            .header("User-Agent", "EnocAndroidAssistant/10.6 (https://enoc.app; deep-research)")
+            .get()
+            .build()
+
+        return client.newCall(req).execute().use { resp ->
+            if (resp.code in listOf(403, 429)) {
+                markCooldown("jina_reader", 180_000L)
+                return@use null
+            }
+            if (!resp.isSuccessful) return@use null
+            val source = resp.body?.byteStream() ?: return@use null
+            val buf = ByteArray(100_000)
+            var total = 0
+            while (total < buf.size) {
+                val r = source.read(buf, total, buf.size - total)
+                if (r <= 0) break
+                total += r
+            }
+            val rawMd = String(buf, 0, total, StandardCharsets.UTF_8)
+            val bodyStart = rawMd.indexOf("Markdown Content:").let { idx ->
+                if (idx >= 0) idx + "Markdown Content:".length else 0
+            }
+            val clean = DocumentExtractor.sanitizeText(rawMd.substring(bodyStart)).trim()
+            if (clean.length < 120) null else clean.take(1_800)
         }
     }
 
@@ -1003,6 +1094,317 @@ class FreeWebSearchClient {
                 }
             }
         }
+    }
+
+    // ==================== REINFORCED ZERO-KEY RESEARCH MODULES ====================
+
+    private fun searchOpenAlex(query: String, limit: Int): List<WebSearchHit> {
+        if (isCooledDown("openalex")) return emptyList()
+        val encoded = URLEncoder.encode(query, StandardCharsets.UTF_8.name())
+        val url = "https://api.openalex.org/works?search=$encoded&per-page=${limit.coerceIn(1, 3)}&mailto=enoc-app@example.com"
+        val req = Request.Builder()
+            .url(url)
+            .header("User-Agent", "EnocAndroidAssistant/10.6 (mailto:enoc-app@example.com)")
+            .header("Accept", "application/json")
+            .get()
+            .build()
+
+        client.newCall(req).execute().use { resp ->
+            if (resp.code in listOf(403, 429)) {
+                markCooldown("openalex", 180_000L)
+                return emptyList()
+            }
+            if (!resp.isSuccessful) return emptyList()
+            val body = resp.body?.string().orEmpty()
+            val arr = JSONObject(body).optJSONArray("results") ?: return emptyList()
+            return buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val title = obj.optString("title").trim()
+                    val year = obj.optInt("publication_year", 0)
+                    val doi = obj.optString("doi").trim()
+                    val idUrl = obj.optString("id").trim()
+                    val hitUrl = when {
+                        doi.startsWith("http") -> doi
+                        idUrl.startsWith("http") -> idUrl
+                        else -> ""
+                    }
+                    val abstractText = reconstructOpenAlexAbstract(obj.optJSONObject("abstract_inverted_index"))
+                    val citedBy = obj.optInt("cited_by_count", 0)
+                    if (title.isNotBlank() && hitUrl.isNotBlank()) {
+                        val suffix = if (year > 0) " ($year)" else ""
+                        val meta = if (citedBy > 0) "[$citedBy citas] " else ""
+                        add(
+                            WebSearchHit(
+                                title = "$title$suffix",
+                                url = hitUrl,
+                                snippet = (meta + abstractText.ifBlank { "Trabajo académico indexado en OpenAlex." }).take(340),
+                                engine = "OpenAlex",
+                            )
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    private fun reconstructOpenAlexAbstract(indexObj: JSONObject?): String {
+        if (indexObj == null) return ""
+        val maxPos = 140
+        val positioned = sortedMapOf<Int, String>()
+        val keys = indexObj.keys()
+        while (keys.hasNext()) {
+            val word = keys.next()
+            val positions = indexObj.optJSONArray(word) ?: continue
+            for (i in 0 until positions.length()) {
+                val pos = positions.optInt(i, -1)
+                if (pos in 0 until maxPos) {
+                    positioned[pos] = word
+                }
+            }
+        }
+        return positioned.values.joinToString(" ").trim()
+    }
+
+    private fun searchCrossref(query: String, limit: Int): List<WebSearchHit> {
+        if (isCooledDown("crossref")) return emptyList()
+        val encoded = URLEncoder.encode(query, StandardCharsets.UTF_8.name())
+        val url = "https://api.crossref.org/works?query=$encoded&rows=${limit.coerceIn(1, 3)}&mailto=enoc-app@example.com"
+        val req = Request.Builder()
+            .url(url)
+            .header("User-Agent", "EnocAndroidAssistant/10.6 (mailto:enoc-app@example.com)")
+            .header("Accept", "application/json")
+            .get()
+            .build()
+
+        client.newCall(req).execute().use { resp ->
+            if (resp.code in listOf(403, 429)) {
+                markCooldown("crossref", 180_000L)
+                return emptyList()
+            }
+            if (!resp.isSuccessful) return emptyList()
+            val body = resp.body?.string().orEmpty()
+            val items = JSONObject(body).optJSONObject("message")?.optJSONArray("items") ?: return emptyList()
+            return buildList {
+                for (i in 0 until items.length()) {
+                    val obj = items.optJSONObject(i) ?: continue
+                    val title = obj.optJSONArray("title")?.optString(0)?.trim().orEmpty()
+                    val urlHit = obj.optString("URL").trim()
+                    val journal = obj.optJSONArray("container-title")?.optString(0)?.trim().orEmpty()
+                    val year = obj.optJSONObject("published-print")?.optJSONArray("date-parts")?.optJSONArray(0)?.optInt(0, 0)
+                        ?: obj.optJSONObject("created")?.optJSONArray("date-parts")?.optJSONArray(0)?.optInt(0, 0)
+                        ?: 0
+                    val rawAbstract = cleanHtmlText(obj.optString("abstract"))
+                    if (title.isNotBlank() && urlHit.startsWith("http")) {
+                        val suffix = if (year > 0) " ($year)" else ""
+                        val prefix = if (journal.isNotBlank()) "[$journal] " else ""
+                        add(
+                            WebSearchHit(
+                                title = "$title$suffix",
+                                url = urlHit,
+                                snippet = (prefix + rawAbstract.ifBlank { "Publicación registrada con DOI en Crossref." }).take(340),
+                                engine = "Crossref",
+                            )
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    private fun searchPubMed(query: String, limit: Int): List<WebSearchHit> {
+        if (isCooledDown("pubmed")) return emptyList()
+        val encoded = URLEncoder.encode(query, StandardCharsets.UTF_8.name())
+        val searchReq = Request.Builder()
+            .url("https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esearch.fcgi?db=pubmed&retmode=json&retmax=${limit.coerceIn(1, 3)}&sort=relevance&term=$encoded")
+            .header("User-Agent", "EnocAndroidAssistant/10.6 (https://enoc.app)")
+            .get()
+            .build()
+
+        val pmids = client.newCall(searchReq).execute().use { resp ->
+            if (resp.code == 429) {
+                markCooldown("pubmed", 120_000L)
+                return emptyList()
+            }
+            if (!resp.isSuccessful) return emptyList()
+            val arr = JSONObject(resp.body?.string().orEmpty())
+                .optJSONObject("esearchresult")
+                ?.optJSONArray("idlist") ?: return emptyList()
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val id = arr.optString(i).trim()
+                    if (id.isNotBlank()) add(id)
+                }
+            }
+        }
+        if (pmids.isEmpty()) return emptyList()
+
+        val summaryReq = Request.Builder()
+            .url("https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esummary.fcgi?db=pubmed&retmode=json&id=${pmids.joinToString(",")}")
+            .header("User-Agent", "EnocAndroidAssistant/10.6 (https://enoc.app)")
+            .get()
+            .build()
+
+        client.newCall(summaryReq).execute().use { resp ->
+            if (!resp.isSuccessful) return emptyList()
+            val resultObj = JSONObject(resp.body?.string().orEmpty()).optJSONObject("result") ?: return emptyList()
+            return buildList {
+                for (pmid in pmids) {
+                    val item = resultObj.optJSONObject(pmid) ?: continue
+                    val title = cleanHtmlText(item.optString("title"))
+                    val source = item.optString("fulljournalname").ifBlank { item.optString("source") }.trim()
+                    val pubDate = item.optString("pubdate").trim()
+                    val authorsArr = item.optJSONArray("authors")
+                    val authors = buildList {
+                        if (authorsArr != null) {
+                            for (a in 0 until minOf(authorsArr.length(), 3)) {
+                                val name = authorsArr.optJSONObject(a)?.optString("name").orEmpty().trim()
+                                if (name.isNotBlank()) add(name)
+                            }
+                        }
+                    }.joinToString(", ")
+                    if (title.isNotBlank()) {
+                        val meta = listOfNotNull(
+                            source.takeIf { it.isNotBlank() },
+                            pubDate.takeIf { it.isNotBlank() },
+                            authors.takeIf { it.isNotBlank() },
+                        ).joinToString(" · ")
+                        add(
+                            WebSearchHit(
+                                title = "$title (PubMed)",
+                                url = "https://pubmed.ncbi.nlm.nih.gov/$pmid/",
+                                snippet = if (meta.isNotBlank()) "Estudio biomédico ($meta)." else "Estudio indexado en PubMed/NCBI.",
+                                engine = "PubMed",
+                            )
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    private fun searchHackerNewsAlgolia(query: String, limit: Int): List<WebSearchHit> {
+        if (isCooledDown("hn_algolia")) return emptyList()
+        val encoded = URLEncoder.encode(query, StandardCharsets.UTF_8.name())
+        val req = Request.Builder()
+            .url("https://hn.algolia.com/api/v1/search?query=$encoded&tags=story&hitsPerPage=${limit.coerceIn(1, 3)}")
+            .header("User-Agent", "EnocAndroidAssistant/10.6 (https://enoc.app)")
+            .get()
+            .build()
+
+        client.newCall(req).execute().use { resp ->
+            if (resp.code == 429) {
+                markCooldown("hn_algolia", 120_000L)
+                return emptyList()
+            }
+            if (!resp.isSuccessful) return emptyList()
+            val arr = JSONObject(resp.body?.string().orEmpty()).optJSONArray("hits") ?: return emptyList()
+            return buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val title = obj.optString("title").trim()
+                    val objectId = obj.optString("objectID").trim()
+                    val storyUrl = obj.optString("url").trim().ifBlank {
+                        if (objectId.isNotBlank()) "https://news.ycombinator.com/item?id=$objectId" else ""
+                    }
+                    val points = obj.optInt("points", 0)
+                    val comments = obj.optInt("num_comments", 0)
+                    val date = obj.optString("created_at").take(10)
+                    if (title.isNotBlank() && storyUrl.startsWith("http")) {
+                        val meta = listOfNotNull(
+                            date.takeIf { it.isNotBlank() },
+                            if (points > 0) "$points pts" else null,
+                            if (comments > 0) "$comments comentarios" else null,
+                        ).joinToString(" · ")
+                        add(
+                            WebSearchHit(
+                                title = title.take(140),
+                                url = storyUrl,
+                                snippet = if (meta.isNotBlank()) "Discusión técnica en Hacker News ($meta): $title" else title,
+                                engine = "Hacker News",
+                            )
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    private fun searchCuratedRssFeeds(query: String, language: AppLanguage, limit: Int): List<WebSearchHit> {
+        val feeds = when (language) {
+            AppLanguage.ES -> listOf(
+                "BBC Mundo" to "https://feeds.bbci.co.uk/mundo/rss.xml",
+                "Xataka" to "https://www.xataka.com/feedburner.xml",
+                "El País" to "https://feeds.elpais.com/mrss-s/pages/ep/site/elpais.com/portada",
+            )
+            AppLanguage.PT -> listOf(
+                "BBC Brasil" to "https://feeds.bbci.co.uk/portuguese/rss.xml",
+                "TechCrunch" to "https://techcrunch.com/feed/",
+            )
+            AppLanguage.FR -> listOf(
+                "France 24" to "https://www.france24.com/fr/rss",
+                "Le Monde" to "https://www.lemonde.fr/rss/une.xml",
+            )
+            AppLanguage.EN -> listOf(
+                "BBC World" to "https://feeds.bbci.co.uk/news/world/rss.xml",
+                "Ars Technica" to "https://feeds.arstechnica.com/arstechnica/index",
+                "ScienceDaily" to "https://www.sciencedaily.com/rss/all.xml",
+            )
+        }
+        val queryTokens = query.lowercase()
+            .split(Regex("[^\\p{L}\\p{N}]+"))
+            .map { normalizeForStopWord(it) }
+            .filter { it.length >= 3 }
+            .distinct()
+        if (queryTokens.isEmpty()) return emptyList()
+
+        val itemRegex = Regex("<item[^>]*>(.*?)</item>", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+        val titleRegex = Regex("<title>(?:<!\\[CDATA\\[)?(.*?)(?:]]>)?</title>", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+        val linkRegex = Regex("<link>(?:<!\\[CDATA\\[)?(.*?)(?:]]>)?</link>", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+        val descRegex = Regex("<description>(?:<!\\[CDATA\\[)?(.*?)(?:]]>)?</description>", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+        val pubDateRegex = Regex("<pubDate>(.*?)</pubDate>", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+
+        val scored = mutableListOf<Pair<Int, WebSearchHit>>()
+        for ((feedName, feedUrl) in feeds) {
+            if (isCooledDown("rss:$feedName")) continue
+            val xml = runCatching {
+                val req = Request.Builder()
+                    .url(feedUrl)
+                    .header("User-Agent", "EnocAndroidAssistant/10.6 (https://enoc.app; rss-reader)")
+                    .get()
+                    .build()
+                client.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) {
+                        markCooldown("rss:$feedName", 300_000L)
+                        return@use ""
+                    }
+                    resp.body?.string().orEmpty().take(180_000)
+                }
+            }.getOrDefault("")
+            if (xml.isBlank()) continue
+
+            itemRegex.findAll(xml).take(25).forEach { m ->
+                val block = m.groupValues[1]
+                val title = cleanHtmlText(titleRegex.find(block)?.groupValues?.get(1).orEmpty())
+                val link = unescapeHtml(linkRegex.find(block)?.groupValues?.get(1).orEmpty().trim())
+                val desc = cleanHtmlText(descRegex.find(block)?.groupValues?.get(1).orEmpty())
+                val pubDate = cleanHtmlText(pubDateRegex.find(block)?.groupValues?.get(1).orEmpty())
+                if (title.isBlank() || !link.startsWith("http")) return@forEach
+
+                val hay = normalizeForStopWord("$title $desc")
+                val score = queryTokens.count { token -> hay.contains(token) }
+                if (score > 0) {
+                    val dateLabel = if (pubDate.isNotBlank()) " · ${pubDate.take(16)}" else ""
+                    scored += score to WebSearchHit(
+                        title = title.take(140),
+                        url = link,
+                        snippet = "[$feedName$dateLabel] ${desc.ifBlank { title }}".take(320),
+                        engine = "Feed RSS",
+                    )
+                }
+            }
+        }
+        return scored.sortedByDescending { it.first }.map { it.second }.distinctBy { it.url }.take(limit)
     }
 
     private fun resolveDdgRedirect(rawUrl: String): String {

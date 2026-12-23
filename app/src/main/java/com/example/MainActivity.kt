@@ -292,9 +292,9 @@ private fun EnocAuthenticatedShell(
                                 EnocTab.entries.forEach { tab ->
                                     val selected = selectedTab == tab
                                     val tint = if (selected) {
-                                        MaterialTheme.colorScheme.onSurface
+                                        MaterialTheme.colorScheme.primary
                                     } else {
-                                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f)
+                                        MaterialTheme.colorScheme.secondary.copy(alpha = 0.72f)
                                     }
                                     Column(
                                         modifier = Modifier
@@ -313,7 +313,7 @@ private fun EnocAuthenticatedShell(
                                                 .clip(RoundedCornerShape(13.dp))
                                                 .background(
                                                     if (selected) {
-                                                        MaterialTheme.colorScheme.surfaceContainerHighest
+                                                        MaterialTheme.colorScheme.primaryContainer
                                                     } else {
                                                         MaterialTheme.colorScheme.surface.copy(alpha = 0f)
                                                     }

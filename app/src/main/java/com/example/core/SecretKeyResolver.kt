@@ -57,5 +57,11 @@ object SecretKeyResolver {
         ProviderKeyStatus("ddg", "DuckDuckGo Lite / HTML (Sin clave · Coste 0)", "SEARCH", keyless = true, configured = true),
         ProviderKeyStatus("searxng", "SearXNG Público (Rotación sin clave)", "SEARCH", keyless = true, configured = true),
         ProviderKeyStatus("academic", "arXiv & Semantic Scholar (Sin clave · Coste 0)", "SEARCH", keyless = true, configured = true),
+        ProviderKeyStatus("jina_reader", "Jina Reader (Lectura Markdown sin clave)", "SEARCH", keyless = true, configured = true),
+        ProviderKeyStatus("openalex", "OpenAlex (Gráfico científico sin clave)", "SEARCH", keyless = true, configured = true),
+        ProviderKeyStatus("crossref", "Crossref REST (DOIs y estudios sin clave)", "SEARCH", keyless = true, configured = true),
+        ProviderKeyStatus("pubmed", "PubMed E-utilities (Biomédica sin clave)", "SEARCH", keyless = true, configured = true),
+        ProviderKeyStatus("hn_algolia", "Hacker News Algolia (Tech/IA sin clave)", "SEARCH", keyless = true, configured = true),
+        ProviderKeyStatus("rss_feeds", "Feeds RSS curados (Noticias sin clave)", "SEARCH", keyless = true, configured = true),
     )
 }
