@@ -47,7 +47,9 @@ import androidx.compose.material.icons.outlined.MenuBook
 import androidx.compose.material.icons.outlined.PictureAsPdf
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Stop
 import androidx.compose.material.icons.outlined.Terminal
+import androidx.compose.material.icons.outlined.VolumeUp
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -126,11 +128,14 @@ fun ChatScreen(
     val messagesUi by viewModel.activeMessagesState.collectAsStateWithLifecycle()
     val commandsUi by viewModel.commandsState.collectAsStateWithLifecycle()
     val libraryUi by viewModel.libraryState.collectAsStateWithLifecycle()
+    val projectsUi by viewModel.projectPagesState.collectAsStateWithLifecycle()
+    val voiceState by viewModel.voiceState.collectAsStateWithLifecycle()
 
     val conversations = (convsUi as? UiState.Success)?.data.orEmpty()
     val messages = (messagesUi as? UiState.Success)?.data.orEmpty()
     val activeCommands = (commandsUi as? UiState.Success)?.data.orEmpty().filter { it.active }
     val enabledLibraryCount = (libraryUi as? UiState.Success)?.data.orEmpty().count { it.enabledForAi }
+    val projectPagesCount = (projectsUi as? UiState.Success)?.data.orEmpty().size
 
     val conversationArtifacts = remember(allArtifacts, chatUi.activeConversationId) {
         val convId = chatUi.activeConversationId
@@ -358,11 +363,12 @@ fun ChatScreen(
             }
         }
 
-        // Offline Banner (signals Wikipedia Local when active offline)
-        val offlineWikiReady = !networkStatus.isOnline && localPrefs.localWikipediaEnabled && localWikiState.totalArticles > 0
+        // Offline Banner (signals 3-Node Local Triad covering Proyectos, Biblioteca Viva & Wikipedia Local)
+        val offlineWikiCount = if (localPrefs.localWikipediaEnabled) localWikiState.totalArticles else 0
+        val offlineTriadReady = !networkStatus.isOnline && (projectPagesCount > 0 || enabledLibraryCount > 0 || offlineWikiCount > 0)
         AnimatedVisibility(visible = !networkStatus.isOnline) {
             Surface(
-                color = if (offlineWikiReady) {
+                color = if (offlineTriadReady) {
                     MaterialTheme.colorScheme.surfaceContainerHigh
                 } else {
                     MaterialTheme.colorScheme.errorContainer
@@ -370,13 +376,13 @@ fun ChatScreen(
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Text(
-                    text = if (offlineWikiReady) {
-                        "Sin conexión · Wikipedia Local ACTIVA automáticamente (${localWikiState.totalArticles} artículos disponibles)."
+                    text = if (offlineTriadReady) {
+                        "Sin conexión · Tríada Local ACTIVA ($projectPagesCount proy · $enabledLibraryCount bib · $offlineWikiCount wiki)."
                     } else {
-                        "Sin conexión Wi-Fi ni datos móviles. Puedes consultar tu historial o descargar Wikipedia Local en Memoria → Wikipedia."
+                        "Sin conexión Wi-Fi ni datos móviles. Guarda páginas en Proyectos, Biblioteca o descarga Wikipedia Local."
                     },
                     style = MaterialTheme.typography.labelSmall,
-                    color = if (offlineWikiReady) {
+                    color = if (offlineTriadReady) {
                         MaterialTheme.colorScheme.onSurface
                     } else {
                         MaterialTheme.colorScheme.onErrorContainer
@@ -411,8 +417,15 @@ fun ChatScreen(
                     modifier = Modifier.fillMaxSize(),
                 ) {
                     items(messages, key = { it.id.ifBlank { it.hashCode().toString() } }) { msg ->
+                        val msgKey = msg.id.ifBlank { msg.hashCode().toString() }
+                        val isVoiceActive = voiceState.activeMessageId == msgKey && (voiceState.isLoading || voiceState.isPlaying)
                         CopilotMessageItem(
                             message = msg,
+                            isSpeaking = isVoiceActive,
+                            isVoiceLoading = voiceState.activeMessageId == msgKey && voiceState.isLoading,
+                            onToggleSpeak = {
+                                viewModel.toggleSpeakMessage(msgKey, msg.content, currentLanguage)
+                            },
                             onCopy = {
                                 clipboard.setText(AnnotatedString(msg.content))
                                 viewModel.showMessage("Copiado al portapapeles")
@@ -1240,6 +1253,9 @@ private fun CopilotWelcomeCanvas(
 @Composable
 private fun CopilotMessageItem(
     message: ChatMessage,
+    isSpeaking: Boolean,
+    isVoiceLoading: Boolean,
+    onToggleSpeak: () -> Unit,
     onCopy: () -> Unit,
     onRemember: () -> Unit,
     onExportPdf: () -> Unit,
@@ -1340,6 +1356,15 @@ private fun CopilotMessageItem(
                 horizontalArrangement = Arrangement.spacedBy(2.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                CopilotInlineAction(
+                    icon = if (isSpeaking) Icons.Outlined.Stop else Icons.Outlined.VolumeUp,
+                    label = when {
+                        isVoiceLoading -> "Voz…"
+                        isSpeaking -> "Detener"
+                        else -> "Escuchar"
+                    },
+                    onClick = onToggleSpeak,
+                )
                 CopilotInlineAction(
                     icon = Icons.Outlined.ContentCopy,
                     label = strings.copyAction,

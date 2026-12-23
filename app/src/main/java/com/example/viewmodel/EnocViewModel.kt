@@ -29,7 +29,10 @@ import com.example.data.EffortLevel
 import com.example.data.EnocAiService
 import com.example.data.EnocProjectActionType
 import com.example.data.EnocRepository
+import com.example.data.EnocVoiceSynthesizer
 import com.example.data.LibraryCategory
+import com.example.data.SphereExecutionSnapshot
+import com.example.data.VoicePlaybackState
 import com.example.data.LibraryDocument
 import com.example.data.LocalWikiArticle
 import com.example.data.LocalWikiSnapshot
@@ -152,6 +155,19 @@ class EnocViewModel(
 
     val localWikiStore = LocalWikipediaStore(appContext)
     val localWikiState: StateFlow<LocalWikiSnapshot> = localWikiStore.state
+
+    private val voiceSynthesizer = EnocVoiceSynthesizer(appContext)
+    val voiceState: StateFlow<VoicePlaybackState> = voiceSynthesizer.state
+
+    val lastSphereSnapshot: StateFlow<SphereExecutionSnapshot> = aiService.lastSphereSnapshot
+
+    fun toggleSpeakMessage(messageId: String, text: String, language: AppLanguage) {
+        voiceSynthesizer.toggleSpeak(messageId, text, language)
+    }
+
+    fun stopSpeaking() {
+        voiceSynthesizer.stop()
+    }
 
     val networkStatus: StateFlow<NetworkStatus> = NetworkMonitor.observe(appContext)
         .stateIn(
@@ -432,16 +448,15 @@ class EnocViewModel(
         val isOnline = NetworkMonitor.currentStatus(appContext).isOnline
         val wikiEnabled = localPreferences.value.localWikipediaEnabled
         val wikiHasArticles = localWikiStore.state.value.totalArticles > 0
-        val useOfflineWikipedia = !isOnline && wikiEnabled && wikiHasArticles
+        val cachedProjects = (projectPagesState.value as? UiState.Success)?.data.orEmpty()
+        val cachedLibrary = (libraryState.value as? UiState.Success)?.data.orEmpty()
+            .filter { it.enabledForAi && it.content.isNotBlank() }
+        val hasAnyLocalSource = cachedProjects.isNotEmpty() || cachedLibrary.isNotEmpty() || (wikiEnabled && wikiHasArticles)
+        val useOfflineLocalTriad = !isOnline && hasAnyLocalSource
 
-        if (!isOnline && !useOfflineWikipedia && !isExplicitProjectWorkspaceCommand(trimmed)) {
-            val hint = when {
-                !wikiEnabled -> "Wikipedia Local está desactivada; actívala en Memoria → Wikipedia para consultar sin internet."
-                !wikiHasArticles -> "Descarga paquetes en Memoria → Wikipedia para consultar a Enoc sin conexión."
-                else -> "Verifica tu Wi-Fi o datos móviles para conectar con Enoc."
-            }
+        if (!isOnline && !useOfflineLocalTriad && !isExplicitProjectWorkspaceCommand(trimmed)) {
             _chatUiState.value = _chatUiState.value.copy(
-                errorMessage = "Sin conexión a Internet. $hint",
+                errorMessage = "Sin conexión a Internet y sin fuentes locales cargadas. Descarga paquetes en Memoria → Wikipedia o guarda documentos en Proyectos/Biblioteca para activar la Tríada Local offline.",
             )
             return
         }
@@ -567,31 +582,40 @@ class EnocViewModel(
                 }
 
                 when {
-                    useOfflineWikipedia && (effectiveMode == ChatCreationMode.IMAGE || effectiveMode == ChatCreationMode.ZIP) -> {
+                    useOfflineLocalTriad && (effectiveMode == ChatCreationMode.IMAGE || effectiveMode == ChatCreationMode.ZIP) -> {
                         _chatUiState.value = _chatUiState.value.copy(
                             isGenerating = false,
                             isGeneratingImage = false,
                             streamingText = "",
-                            errorMessage = "Sin conexión a Internet: generar imágenes o paquetes ZIP requiere conexión, pero puedes hacer consultas en el chat usando Wikipedia Local.",
+                            errorMessage = "Sin conexión a Internet: generar imágenes o paquetes ZIP requiere conexión, pero la Tríada Local sí puede responder en chat y elaborar PDF/Documentos (.md) desde Proyectos, Biblioteca Viva y Wikipedia Local.",
                         )
                         return@launch
                     }
 
-                    useOfflineWikipedia -> {
+                    useOfflineLocalTriad -> {
                         val offlineStart = System.currentTimeMillis()
-                        val wikiHits = localWikiStore.searchLocalArticles(cleanedPrompt, limit = 6)
-                        val relevantDocs = aiService.selectRelevantLibraryDocs(cleanedPrompt, libraryDocs)
-                        val offlineReply = localWikiStore.buildOfflineAssistantReply(
-                            rawPrompt = cleanedPrompt,
-                            wikiHits = wikiHits,
-                            libraryDocs = relevantDocs,
+                        val wikiHits = if (wikiEnabled && wikiHasArticles) {
+                            localWikiStore.searchLocalArticles(cleanedPrompt, limit = 6)
+                        } else {
+                            emptyList()
+                        }
+                        val analysis = aiService.localTriadEngine.analyze(
+                            rawQuery = cleanedPrompt,
+                            projectPages = cachedProjects,
+                            libraryDocs = libraryDocs,
+                            wikiArticles = wikiHits,
+                            maxPerSource = 4,
+                        )
+                        aiService.recordOfflineTriadSnapshot(analysis)
+                        val offlineReply = aiService.localTriadEngine.buildOfflineTriadReply(
+                            analysis = analysis,
+                            totalProjectPages = cachedProjects.size,
+                            totalLibraryDocs = cachedLibrary.size,
+                            totalWikiArticles = localWikiStore.state.value.totalArticles,
                             language = language,
                         )
                         val offlineLatency = (System.currentTimeMillis() - offlineStart).coerceAtLeast(1L)
-                        val cited = buildList {
-                            wikiHits.forEach { add("[Wikipedia Local] ${it.title} · ${it.url}") }
-                            relevantDocs.forEach { add("Biblioteca: ${it.title}") }
-                        }
+                        val cited = analysis.allCitations
 
                         if (effectiveMode == ChatCreationMode.PDF) {
                             val pdfArtifact = ArtifactGenerator.createPdf(
@@ -620,7 +644,7 @@ class EnocViewModel(
                             role = "ASSISTANT",
                             content = offlineReply,
                             usedWebSearch = false,
-                            modelUsed = "Wikipedia Local (Offline)",
+                            modelUsed = "Tríada Local Offline (${analysis.totalHits} hallazgos)",
                             latencyMs = offlineLatency,
                             citedSources = cited.take(20),
                             commandUsed = matchedCommand?.trigger,
@@ -628,8 +652,8 @@ class EnocViewModel(
                         )
                         repository.addAuditLog(
                             userId = currentUserId,
-                            actionType = "OFFLINE_WIKIPEDIA",
-                            summary = "Wikipedia Local (${wikiHits.size} artículos): ${cleanedPrompt.take(100)}",
+                            actionType = "LOCAL_TRIAD_OFFLINE",
+                            summary = "Tríada Local (${analysis.projectHits.size} proy · ${analysis.libraryHits.size} bib · ${analysis.wikiHits.size} wiki): ${cleanedPrompt.take(90)}",
                             status = "COMPLETED",
                             latencyMs = offlineLatency,
                         )
@@ -721,6 +745,9 @@ class EnocViewModel(
                     }
 
                     effectiveMode == ChatCreationMode.DEEP_RESEARCH -> {
+                        val localWikiExchange = if (wikiEnabled && wikiHasArticles) {
+                            localWikiStore.searchLocalArticles(cleanedPrompt, limit = 4)
+                        } else emptyList()
                         val reply = aiService.runDeepResearch(
                             topic = cleanedPrompt,
                             attachments = attachments,
@@ -728,6 +755,8 @@ class EnocViewModel(
                             settings = settings,
                             activeMemories = activeMemories,
                             libraryDocs = libraryDocs,
+                            projectPages = cachedProjects,
+                            localWikiArticles = localWikiExchange,
                             onDelta = { accumulated ->
                                 _chatUiState.value = _chatUiState.value.copy(streamingText = accumulated)
                             },
@@ -780,6 +809,9 @@ class EnocViewModel(
                             else -> cleanedPrompt
                         }
 
+                        val localWikiExchange = if (wikiEnabled && wikiHasArticles) {
+                            localWikiStore.searchLocalArticles(cleanedPrompt, limit = 4)
+                        } else emptyList()
                         val reply = aiService.streamChatReply(
                             historyMessages = currentHistory,
                             userPrompt = augmentedPrompt,
@@ -791,6 +823,8 @@ class EnocViewModel(
                             activeMemories = activeMemories,
                             libraryDocs = libraryDocs,
                             activeCommand = matchedCommand,
+                            projectPages = cachedProjects,
+                            localWikiArticles = localWikiExchange,
                             onDelta = { accumulated ->
                                 _chatUiState.value = _chatUiState.value.copy(streamingText = accumulated)
                             },
@@ -1920,6 +1954,11 @@ class EnocViewModel(
             )
             showMessage("Permiso denegado · Enoc no realizó ningún cambio")
         }
+    }
+
+    override fun onCleared() {
+        voiceSynthesizer.release()
+        super.onCleared()
     }
 }
 

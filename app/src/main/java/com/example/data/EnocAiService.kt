@@ -22,9 +22,16 @@ import com.google.firebase.ai.type.generationConfig
 import com.google.firebase.ai.type.thinkingConfig
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 import java.text.Normalizer
 import java.text.SimpleDateFormat
@@ -36,12 +43,15 @@ private const val TAG = "EnocAiService"
 
 // Official billing-free Gemini models on Firebase AI Logic (each with its own independent free-tier pool)
 private const val MODEL_FLASH_LITE = "gemini-3.5-flash-lite" // Highest free-tier RPM/TPM; supports MINIMAL/LOW
+private const val MODEL_HELIUM = "gemini-helium"             // Fast high-efficiency Gemini 4 refresh; supports MINIMAL/LOW/MEDIUM
 private const val MODEL_HYDROGEN = "gemini-4-hydrogen"       // Flagship efficiency; requires LOW/MEDIUM (never MINIMAL)
 private const val MODEL_FLASH_38 = "gemini-3.8-flash"        // Independent free-tier general model; requires LOW/MEDIUM
+private const val MODEL_FLASH_36 = "gemini-3.6-flash"        // Extra rotation node; auto-cools if deprecated on project
 private const val IMAGE_MODEL = "gemini-nano-banana-2.1"
 
 private const val ATTEMPT_TIMEOUT_FAST_MS = 20_000L
-private const val ATTEMPT_TIMEOUT_STANDARD_MS = 24_000L
+private const val ATTEMPT_TIMEOUT_STANDARD_MS = 25_000L
+private const val MESH_DRAFT_TIMEOUT_MS = 18_000L
 private const val IMAGE_TIMEOUT_MS = 60_000L
 private const val MODEL_COOLDOWN_MS = 65_000L
 private const val LARGE_PDF_BYTES_THRESHOLD = 450_000
@@ -91,22 +101,49 @@ data class ZipBundleSpec(
     val latencyMs: Long,
 )
 
+data class SphereExecutionSnapshot(
+    val modeLabel: String = "En espera",
+    val onlineNodesUsed: List<String> = emptyList(),
+    val synthesizerNode: String = "",
+    val localTriadHits: Int = 0,
+    val localTriadCrossLinks: Int = 0,
+    val webSourcesCount: Int = 0,
+    val offlineOnly: Boolean = false,
+    val timestampMs: Long = 0L,
+)
+
 /**
- * Unified AI & Multi-Source Web Search Orchestrator for Enoc:
- * - Web Search: 3-5 keyword extraction -> Tavily/Brave/Serper (when configured) + Zero-Key Open Cascade
- *   (Google News RSS, Wikipedia/Wikidata, DuckDuckGo Lite/HTML, Public SearXNG, arXiv, Semantic Scholar).
- * - AI Models: Automatic seamless rotation across:
- *   1) 3 Billing-Free Gemini models via Firebase AI Logic (zero key required)
- *   2) External Free-Tier Providers (Groq, OpenRouter :free, GitHub Models [ChatGPT/Copilot/DeepSeek], DeepSeek, OpenAI)
- *   3) Zero-Key Open Community Fallback (Pollinations: ChatGPT-Open / DeepSeek-Open / Mistral-Open)
+ * Unified AI Sphere & Multi-Source Web Search Orchestrator for Enoc:
+ * - Right Sphere (Free Online AI Mesh): Billing-free Gemini pool (4 Hydrogen, Helium, 3.8 Flash, 3.6 Flash,
+ *   3.5 Flash-Lite) + zero-key community mesh (Pollinations, AI Horde), supporting both Rotation and
+ *   parallel multi-model collaborative synthesis.
+ * - Left Sphere (100% Local Triad): Recuperador BM25/FTS4 <-> Analista Semántico <-> Sintetizador Editorial
+ *   across Proyectos, Biblioteca Viva, and Wikipedia Local.
+ * - Research Exchange: 11+ zero-key web/academic/news/RSS/Jina Reader modules feeding the Online Sphere.
  */
 class EnocAiService(
     private val webSearchClient: FreeWebSearchClient = FreeWebSearchClient(),
     private val externalAiClient: ExternalAiProviderClient = ExternalAiProviderClient(),
     private val freeImageClient: FreeImageGeneratorClient = FreeImageGeneratorClient(),
+    val localTriadEngine: LocalTriadEngine = LocalTriadEngine(),
 ) {
 
     private val modelCooldownUntil = ConcurrentHashMap<String, Long>()
+    private val _lastSphereSnapshot = MutableStateFlow(SphereExecutionSnapshot())
+    val lastSphereSnapshot: StateFlow<SphereExecutionSnapshot> = _lastSphereSnapshot.asStateFlow()
+
+    fun recordOfflineTriadSnapshot(analysis: LocalTriadAnalysis) {
+        _lastSphereSnapshot.value = SphereExecutionSnapshot(
+            modeLabel = "Tríada Local (Offline)",
+            onlineNodesUsed = emptyList(),
+            synthesizerNode = "Sintetizador Editorial Local",
+            localTriadHits = analysis.totalHits,
+            localTriadCrossLinks = analysis.crossLinks.size,
+            webSourcesCount = 0,
+            offlineOnly = true,
+            timestampMs = System.currentTimeMillis(),
+        )
+    }
 
     private val imageModel by lazy {
         Firebase.ai.generativeModel(
@@ -137,23 +174,38 @@ class EnocAiService(
         val base = when (effortLevel) {
             EffortLevel.FAST -> listOf(
                 ModelCandidate(MODEL_FLASH_LITE, ThinkingLevel.MINIMAL, ATTEMPT_TIMEOUT_FAST_MS),
+                ModelCandidate(MODEL_HELIUM, ThinkingLevel.MINIMAL, ATTEMPT_TIMEOUT_FAST_MS),
                 ModelCandidate(MODEL_FLASH_38, ThinkingLevel.LOW, ATTEMPT_TIMEOUT_STANDARD_MS),
                 ModelCandidate(MODEL_HYDROGEN, ThinkingLevel.LOW, ATTEMPT_TIMEOUT_STANDARD_MS),
+                ModelCandidate(MODEL_FLASH_36, ThinkingLevel.LOW, ATTEMPT_TIMEOUT_STANDARD_MS),
             )
             EffortLevel.BALANCED -> listOf(
-                ModelCandidate(MODEL_FLASH_LITE, ThinkingLevel.LOW, ATTEMPT_TIMEOUT_FAST_MS),
+                ModelCandidate(MODEL_HELIUM, ThinkingLevel.LOW, ATTEMPT_TIMEOUT_STANDARD_MS),
                 ModelCandidate(MODEL_HYDROGEN, ThinkingLevel.LOW, ATTEMPT_TIMEOUT_STANDARD_MS),
                 ModelCandidate(MODEL_FLASH_38, ThinkingLevel.LOW, ATTEMPT_TIMEOUT_STANDARD_MS),
+                ModelCandidate(MODEL_FLASH_LITE, ThinkingLevel.LOW, ATTEMPT_TIMEOUT_FAST_MS),
+                ModelCandidate(MODEL_FLASH_36, ThinkingLevel.LOW, ATTEMPT_TIMEOUT_STANDARD_MS),
             )
             EffortLevel.DEEP -> listOf(
                 ModelCandidate(MODEL_HYDROGEN, ThinkingLevel.MEDIUM, ATTEMPT_TIMEOUT_STANDARD_MS),
+                ModelCandidate(MODEL_HELIUM, ThinkingLevel.MEDIUM, ATTEMPT_TIMEOUT_STANDARD_MS),
                 ModelCandidate(MODEL_FLASH_38, ThinkingLevel.MEDIUM, ATTEMPT_TIMEOUT_STANDARD_MS),
+                ModelCandidate(MODEL_FLASH_36, ThinkingLevel.LOW, ATTEMPT_TIMEOUT_STANDARD_MS),
                 ModelCandidate(MODEL_FLASH_LITE, ThinkingLevel.LOW, ATTEMPT_TIMEOUT_STANDARD_MS),
             )
         }
         val now = System.currentTimeMillis()
         val (ready, cooling) = base.partition { (modelCooldownUntil[it.modelName] ?: 0L) <= now }
         return ready + cooling
+    }
+
+    private fun shortModelLabel(modelName: String): String = when (modelName) {
+        MODEL_HYDROGEN -> "4-Hydrogen"
+        MODEL_HELIUM -> "Helium"
+        MODEL_FLASH_38 -> "3.8-Flash"
+        MODEL_FLASH_36 -> "3.6-Flash"
+        MODEL_FLASH_LITE -> "3.5-Lite"
+        else -> modelName.removePrefix("gemini-")
     }
 
     private fun isFailoverEligible(e: Exception): Boolean {
@@ -243,7 +295,8 @@ class EnocAiService(
                 val isAppCheck = "app check" in msgLower || "403" in msgLower
                 val eligible = isFailoverEligible(e)
                 if (eligible) {
-                    modelCooldownUntil[candidate.modelName] = System.currentTimeMillis() + MODEL_COOLDOWN_MS
+                    val coolMs = if ("404" in msgLower || "not found" in msgLower) 600_000L else MODEL_COOLDOWN_MS
+                    modelCooldownUntil[candidate.modelName] = System.currentTimeMillis() + coolMs
                 }
                 val hasMore = index < candidates.lastIndex
                 if (!eligible || isAppCheck) {
@@ -256,6 +309,154 @@ class EnocAiService(
             }
         }
         throw lastError ?: IllegalStateException("Gemini temporalmente ocupado")
+    }
+
+    /**
+     * Collaborative Free Online AI Mesh:
+     * Executes 2-3 independent active zero-key Gemini nodes in parallel to draft perspectives,
+     * then converges them through a synthesizer node so the final answer benefits from real
+     * cross-model interaction. Gracefully degrades to a single verified node if peers are busy.
+     */
+    private suspend fun runCollaborativeMesh(
+        candidates: List<ModelCandidate>,
+        systemText: String,
+        userContent: Content,
+        geminiHistory: List<Content>,
+        originalUserPrompt: String,
+        draftNodeCount: Int,
+        onDelta: (String) -> Unit,
+    ): Triple<String, List<String>, String> {
+        val now = System.currentTimeMillis()
+        val readyNodes = candidates.filter { (modelCooldownUntil[it.modelName] ?: 0L) <= now }
+        if (readyNodes.isEmpty()) {
+            throw IllegalStateException("Esfera Gemini en pausa temporal tras agotamiento previo")
+        }
+
+        val meshNodes = readyNodes.take(draftNodeCount.coerceIn(2, 3))
+        if (meshNodes.size < 2) {
+            val single = runAcrossGeminiPool(
+                candidates = candidates,
+                modelFactory = { cand -> buildFreeTierModel(cand.modelName, cand.thinkingLevel, systemText) },
+            ) { model, modelName ->
+                val chat = model.startChat(history = geminiHistory)
+                val buf = StringBuilder()
+                chat.sendMessageStream(userContent).collect { chunk ->
+                    val d = chunk.text
+                    if (!d.isNullOrEmpty()) {
+                        buf.append(d)
+                        onDelta(buf.toString())
+                    }
+                }
+                buf.toString() to modelName
+            }
+            return Triple(single.first, listOf(shortModelLabel(single.second)), shortModelLabel(single.second))
+        }
+
+        onDelta("Esfera Multi-IA · Intercambiando borradores en paralelo (${meshNodes.joinToString(" ⇄ ") { shortModelLabel(it.modelName) }})…\n")
+
+        // Phase 1: Parallel independent perspectives from distinct active zero-key Gemini models
+        val drafts = coroutineScope {
+            meshNodes.map { node ->
+                async {
+                    try {
+                        val model = buildFreeTierModel(node.modelName, node.thinkingLevel, systemText)
+                        val text = withTimeoutOrNull(MESH_DRAFT_TIMEOUT_MS) {
+                            val chat = model.startChat(history = geminiHistory)
+                            val buf = StringBuilder()
+                            chat.sendMessageStream(userContent).collect { chunk ->
+                                val d = chunk.text
+                                if (!d.isNullOrEmpty()) buf.append(d)
+                            }
+                            buf.toString().trim()
+                        }
+                        if (!text.isNullOrBlank()) {
+                            modelCooldownUntil.remove(node.modelName)
+                            node to text
+                        } else {
+                            modelCooldownUntil[node.modelName] = System.currentTimeMillis() + 25_000L
+                            null
+                        }
+                    } catch (e: CancellationException) {
+                        if (e !is TimeoutCancellationException) throw e
+                        modelCooldownUntil[node.modelName] = System.currentTimeMillis() + 25_000L
+                        null
+                    } catch (e: Exception) {
+                        val msgLower = e.message.orEmpty().lowercase()
+                        if ("app check" in msgLower || "403" in msgLower) {
+                            throw e
+                        }
+                        val coolMs = if ("404" in msgLower || "not found" in msgLower) 600_000L else MODEL_COOLDOWN_MS
+                        modelCooldownUntil[node.modelName] = System.currentTimeMillis() + coolMs
+                        Log.w(TAG, "Mesh draft node ${node.modelName} skipped: ${e.localizedMessage}")
+                        null
+                    }
+                }
+            }.awaitAll().filterNotNull()
+        }
+
+        if (drafts.isEmpty()) {
+            // Fall through cleanly to external keyless mesh (Pollinations / AI Horde)
+            throw IllegalStateException("Ningún nodo Gemini respondió en la ronda paralela")
+        }
+
+        if (drafts.size == 1) {
+            val (onlyNode, onlyText) = drafts.first()
+            onDelta(onlyText)
+            val label = shortModelLabel(onlyNode.modelName)
+            return Triple(onlyText, listOf(label), label)
+        }
+
+        val usedLabels = drafts.map { shortModelLabel(it.first.modelName) }
+        onDelta("Esfera Multi-IA · Convergiendo ${drafts.size} perspectivas (${usedLabels.joinToString(" + ")}) en una respuesta verificada…\n\n")
+
+        // Phase 2: Cross-verification & editorial synthesis using Helium/Flash-Lite or first ready node
+        val synthCandidate = readyNodes.firstOrNull { it.modelName == MODEL_HELIUM }
+            ?: readyNodes.firstOrNull { it.modelName == MODEL_FLASH_LITE }
+            ?: drafts.first().first
+
+        val synthesisPrompt = buildString {
+            appendLine("Eres el nodo sintetizador de la Esfera Multi-IA Gratuita de Enoc.")
+            appendLine("Has recibido ${drafts.size} borradores independientes para la misma solicitud del usuario.")
+            appendLine("Combina sus mejores argumentos, elimina repeticiones, corrige contradicciones o imprecisiones usando las fuentes reales disponibles y entrega UNA sola respuesta final más confiable, clara y bien estructurada (sin mencionar que son 'borradores' ni exponer nombres internos de modelos).")
+            appendLine()
+            appendLine("[Solicitud original del usuario]")
+            appendLine(originalUserPrompt.take(1_500))
+            drafts.forEachIndexed { idx, (cand, text) ->
+                appendLine()
+                appendLine("[Perspectiva ${idx + 1} · ${shortModelLabel(cand.modelName)}]")
+                appendLine(text.take(4_500))
+            }
+        }
+
+        val synthesized = try {
+            val synthModel = buildFreeTierModel(synthCandidate.modelName, ThinkingLevel.LOW, systemText)
+            withTimeout(ATTEMPT_TIMEOUT_STANDARD_MS) {
+                val buf = StringBuilder()
+                synthModel.generateContentStream(synthesisPrompt).collect { chunk ->
+                    val d = chunk.text
+                    if (!d.isNullOrEmpty()) {
+                        buf.append(d)
+                        onDelta(buf.toString())
+                    }
+                }
+                buf.toString().trim()
+            }
+        } catch (e: CancellationException) {
+            if (e !is TimeoutCancellationException) throw e
+            ""
+        } catch (e: Exception) {
+            Log.w(TAG, "Mesh synthesis node failed (${e.localizedMessage}); returning best draft")
+            ""
+        }
+
+        return if (synthesized.isNotBlank()) {
+            val synthLabel = shortModelLabel(synthCandidate.modelName)
+            Triple(synthesized, usedLabels, synthLabel)
+        } else {
+            val best = drafts.maxByOrNull { it.second.length }!!
+            onDelta(best.second)
+            Triple(best.second, usedLabels, shortModelLabel(best.first.modelName))
+        }
     }
 
     fun selectRelevantLibraryDocs(
@@ -298,6 +499,7 @@ class EnocAiService(
         consultedDocs: List<LibraryDocument>,
         activeCommand: CustomCommand?,
         webOutcome: WebSearchOutcome? = null,
+        localExchangeContext: String = "",
     ): String = buildString {
         val today = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
         appendLine("Eres Enoc, un asistente personal inteligente, elegante y confiable. Fecha actual: $today.")
@@ -348,6 +550,11 @@ class EnocAiService(
                 appendLine(cleanDocText)
                 appendLine("--- FIN DOCUMENTO ---")
             }
+        }
+
+        if (localExchangeContext.isNotBlank()) {
+            appendLine()
+            appendLine(localExchangeContext)
         }
 
         if (webOutcome != null && webOutcome.hits.isNotEmpty()) {
@@ -455,12 +662,24 @@ class EnocAiService(
         activeMemories: List<MemoryItem>,
         libraryDocs: List<LibraryDocument>,
         activeCommand: CustomCommand?,
+        projectPages: List<ProjectPage> = emptyList(),
+        localWikiArticles: List<LocalWikiArticle> = emptyList(),
         onDelta: (String) -> Unit,
     ): AiReplyResult {
         val startMs = System.currentTimeMillis()
         val consultedDocs = selectRelevantLibraryDocs(userPrompt, libraryDocs)
 
-        // Unified multi-source web search with automatic 3-5 keyword extraction (skipped on pure greetings/openers)
+        // Left Sphere: 100% Local 3-Node Triad analysis for online <-> local exchange
+        val localAnalysis = localTriadEngine.analyze(
+            rawQuery = userPrompt,
+            projectPages = projectPages,
+            libraryDocs = libraryDocs,
+            wikiArticles = localWikiArticles,
+            maxPerSource = 3,
+        )
+        val localExchangeDossier = localTriadEngine.buildOnlineExchangeContext(localAnalysis)
+
+        // Research Modules <-> Online Sphere exchange (skipped on pure greetings/openers)
         val webOutcome = if (enableWebSearch && shouldRunWebSearch(userPrompt, attachments.isNotEmpty())) {
             val attachmentHints = attachments.map { it.fileName }
             webSearchClient.searchUnified(
@@ -480,6 +699,7 @@ class EnocAiService(
             consultedDocs = consultedDocs,
             activeCommand = activeCommand,
             webOutcome = webOutcome,
+            localExchangeContext = localExchangeDossier,
         )
 
         val geminiCandidates = candidateCascadeFor(effortLevel)
@@ -490,35 +710,60 @@ class EnocAiService(
 
         val preferCompactFirst = shouldPreferCompactPdfText(attachments)
         val useInlineInitially = !preferCompactFirst
+        val useCollaborativeMesh = effortLevel != EffortLevel.FAST
 
-        // Unified AI Rotation:
-        // Phase 1 -> 3 billing-free Gemini models via Firebase AI Logic
-        // Phase 2 -> External multi-provider rotation (Groq -> OpenRouter -> GitHub -> DeepSeek -> OpenAI -> Pollinations -> AI Horde)
+        var usedNodes: List<String> = emptyList()
+        var synthNode = ""
+
         val (fullText, usedModel) = try {
             val primaryContent = buildUserContent(userPrompt, attachments, useInlinePdfBytes = useInlineInitially)
-            runAcrossGeminiPool(
-                candidates = geminiCandidates,
-                modelFactory = { cand -> buildFreeTierModel(cand.modelName, cand.thinkingLevel, systemText) },
-            ) { model, modelName ->
-                val chat = model.startChat(history = geminiHistory)
-                val buffer = StringBuilder()
-                chat.sendMessageStream(primaryContent).collect { chunk ->
-                    val delta = chunk.text
-                    if (!delta.isNullOrEmpty()) {
-                        buffer.append(delta)
-                        onDelta(buffer.toString())
-                    }
+            if (useCollaborativeMesh) {
+                val draftCount = if (effortLevel == EffortLevel.DEEP) 3 else 2
+                val (text, nodes, synth) = runCollaborativeMesh(
+                    candidates = geminiCandidates,
+                    systemText = systemText,
+                    userContent = primaryContent,
+                    geminiHistory = geminiHistory,
+                    originalUserPrompt = userPrompt,
+                    draftNodeCount = draftCount,
+                    onDelta = onDelta,
+                )
+                usedNodes = nodes
+                synthNode = synth
+                val label = if (nodes.size >= 2) {
+                    "Esfera (${nodes.joinToString("+")})"
+                } else {
+                    "gemini-${nodes.firstOrNull().orEmpty()}"
                 }
-                buffer.toString() to modelName
+                text to label
+            } else {
+                val res = runAcrossGeminiPool(
+                    candidates = geminiCandidates,
+                    modelFactory = { cand -> buildFreeTierModel(cand.modelName, cand.thinkingLevel, systemText) },
+                ) { model, modelName ->
+                    val chat = model.startChat(history = geminiHistory)
+                    val buffer = StringBuilder()
+                    chat.sendMessageStream(primaryContent).collect { chunk ->
+                        val delta = chunk.text
+                        if (!delta.isNullOrEmpty()) {
+                            buffer.append(delta)
+                            onDelta(buffer.toString())
+                        }
+                    }
+                    buffer.toString() to modelName
+                }
+                usedNodes = listOf(shortModelLabel(res.second))
+                synthNode = shortModelLabel(res.second)
+                res
             }
         } catch (geminiErr: Exception) {
             if (geminiErr is CancellationException && geminiErr !is TimeoutCancellationException) {
                 throw geminiErr
             }
             val geminiNote = summarizeGeminiFailure(geminiErr)
-            Log.w(TAG, "$geminiNote; rotating to external AI providers")
+            Log.w(TAG, "$geminiNote; rotating to keyless community mesh")
             try {
-                externalAiClient.generateWithRotation(
+                val ext = externalAiClient.generateWithRotation(
                     systemPrompt = systemText,
                     historyMessages = historyMessages,
                     userPrompt = userPrompt,
@@ -526,6 +771,9 @@ class EnocAiService(
                     effortLevel = effortLevel,
                     onDelta = onDelta,
                 )
+                usedNodes = listOf(ext.second)
+                synthNode = ext.second
+                ext
             } catch (extErr: Exception) {
                 if (extErr is CancellationException && extErr !is TimeoutCancellationException) {
                     throw extErr
@@ -534,19 +782,41 @@ class EnocAiService(
             }
         }
 
+        _lastSphereSnapshot.value = SphereExecutionSnapshot(
+            modeLabel = if (usedNodes.size >= 2) "Interacción en Esfera (${usedNodes.size} nodos)" else "Rotación Gratuita",
+            onlineNodesUsed = usedNodes,
+            synthesizerNode = synthNode,
+            localTriadHits = localAnalysis.totalHits,
+            localTriadCrossLinks = localAnalysis.crossLinks.size,
+            webSourcesCount = webOutcome?.hits?.size ?: 0,
+            offlineOnly = false,
+            timestampMs = System.currentTimeMillis(),
+        )
+
         val elapsed = (System.currentTimeMillis() - startMs).coerceAtLeast(1L)
         val combinedCitations = buildList {
             attachments.forEach { add("Adjunto: ${it.fileName}") }
-            consultedDocs.forEach { add("Biblioteca: ${it.title}") }
+            if (localAnalysis.totalHits > 0) {
+                add("Intercambio Tríada Local (${localAnalysis.totalHits} fragmentos · ${localAnalysis.crossLinks.size} vínculos)")
+                localAnalysis.allCitations.take(4).forEach { add(it) }
+            } else {
+                consultedDocs.forEach { add("Biblioteca: ${it.title}") }
+            }
             if (webOutcome != null && webOutcome.hits.isNotEmpty()) {
                 add("Búsqueda: \"${webOutcome.queryUsed}\" (${webOutcome.enginesUsed.joinToString(" + ")})")
                 webOutcome.hits.forEach { add("[${it.engine}] ${it.title} · ${it.url}") }
             }
         }.take(20)
 
+        val modelLabelWithTriad = if (localAnalysis.totalHits > 0 && !usedModel.contains("Tríada")) {
+            "$usedModel + Tríada Local"
+        } else {
+            usedModel
+        }
+
         return AiReplyResult(
             text = fullText.trim(),
-            modelUsed = usedModel,
+            modelUsed = modelLabelWithTriad,
             latencyMs = elapsed,
             citedSources = combinedCitations,
             consultedLibraryDocIds = consultedDocs.map { it.id }.filter { it.isNotBlank() },
@@ -566,11 +836,23 @@ class EnocAiService(
         settings: UserSettings,
         activeMemories: List<MemoryItem>,
         libraryDocs: List<LibraryDocument>,
+        projectPages: List<ProjectPage> = emptyList(),
+        localWikiArticles: List<LocalWikiArticle> = emptyList(),
         onDelta: (String) -> Unit,
     ): AiReplyResult {
         val startMs = System.currentTimeMillis()
         val consultedDocs = selectRelevantLibraryDocs(topic, libraryDocs)
         val attachmentHints = attachments.map { it.fileName }
+
+        // Local Triad exchange before Deep Research web synthesis
+        val localAnalysis = localTriadEngine.analyze(
+            rawQuery = topic,
+            projectPages = projectPages,
+            libraryDocs = libraryDocs,
+            wikiArticles = localWikiArticles,
+            maxPerSource = 3,
+        )
+        val localExchangeDossier = localTriadEngine.buildOnlineExchangeContext(localAnalysis)
 
         onDelta("Iniciando **Deep Research gratuito en tiempo real** sobre: *${topic.take(80)}*…\n")
         val research = webSearchClient.deepResearch(
@@ -584,7 +866,7 @@ class EnocAiService(
 
         val enginesLabel = research.enginesUsed.joinToString(", ").ifBlank { "Fuentes abiertas" }
         onDelta(
-            "**Deep Research** · ${research.hits.size} fuentes recopiladas ($enginesLabel) · ${research.reads.size} lecturas en vivo. Redactando informe profundo…\n\n"
+            "**Deep Research** · ${research.hits.size} fuentes recopiladas ($enginesLabel) · ${research.reads.size} lecturas en vivo · Tríada Local (${localAnalysis.totalHits} fragmentos). Sintetizando en la Esfera Multi-IA…\n\n"
         )
 
         val deepSystemPrompt = buildString {
@@ -593,7 +875,7 @@ class EnocAiService(
             appendLine(language.aiLanguageInstruction)
             appendLine("Tu objetivo es elaborar un dossier exhaustivo, riguroso, objetivo y editorialmente claro usando la evidencia real recopilada abajo.")
             appendLine("Reglas estrictas de veracidad:")
-            appendLine("- Basa los datos, cifras, fechas y afirmaciones concretas en las fuentes en tiempo real, lecturas extraídas, adjuntos y Biblioteca Viva proporcionados.")
+            appendLine("- Basa los datos, cifras, fechas y afirmaciones concretas en las fuentes en tiempo real, lecturas extraídas, adjuntos, Biblioteca Viva y Tríada Local proporcionados.")
             appendLine("- Si una fuente no confirma un dato o hay información contradictoria, decláralo explícitamente.")
             appendLine("- Incluye citas claras indicando el motor/fuente y URL cuando corresponda.")
             appendLine("Estructura obligatoria del informe:")
@@ -613,6 +895,9 @@ class EnocAiService(
             if (activeMemories.isNotEmpty()) {
                 appendLine("\n[Memoria activa]")
                 activeMemories.take(15).forEach { appendLine("- ${it.title}: ${it.content}") }
+            }
+            if (localExchangeDossier.isNotBlank()) {
+                appendLine("\n$localExchangeDossier")
             }
             if (consultedDocs.isNotEmpty()) {
                 appendLine("\n[Documentos relevantes de tu Biblioteca Viva]")
@@ -647,29 +932,32 @@ class EnocAiService(
         }
 
         val geminiCandidates = candidateCascadeFor(EffortLevel.DEEP)
+        var usedNodes: List<String> = emptyList()
+        var synthNode = ""
+
         val (fullText, usedModel) = try {
-            runAcrossGeminiPool(
+            val deepContent = content("user") { text(userTaskPrompt) }
+            val (text, nodes, synth) = runCollaborativeMesh(
                 candidates = geminiCandidates,
-                modelFactory = { cand -> buildFreeTierModel(cand.modelName, cand.thinkingLevel, deepSystemPrompt) },
-            ) { model, modelName ->
-                val buffer = StringBuilder()
-                model.generateContentStream(userTaskPrompt).collect { chunk ->
-                    val delta = chunk.text
-                    if (!delta.isNullOrEmpty()) {
-                        buffer.append(delta)
-                        onDelta(buffer.toString())
-                    }
-                }
-                buffer.toString() to modelName
-            }
+                systemText = deepSystemPrompt,
+                userContent = deepContent,
+                geminiHistory = emptyList(),
+                originalUserPrompt = topic,
+                draftNodeCount = 3,
+                onDelta = onDelta,
+            )
+            usedNodes = nodes
+            synthNode = synth
+            val label = if (nodes.size >= 2) "Esfera (${nodes.joinToString("+")})" else "gemini-${nodes.firstOrNull().orEmpty()}"
+            text to label
         } catch (geminiErr: Exception) {
             if (geminiErr is CancellationException && geminiErr !is TimeoutCancellationException) {
                 throw geminiErr
             }
             val geminiNote = summarizeGeminiFailure(geminiErr)
-            Log.w(TAG, "$geminiNote; rotating Deep Research to external free AI providers")
+            Log.w(TAG, "$geminiNote; rotating Deep Research to keyless community mesh")
             try {
-                externalAiClient.generateWithRotation(
+                val ext = externalAiClient.generateWithRotation(
                     systemPrompt = deepSystemPrompt,
                     historyMessages = emptyList(),
                     userPrompt = userTaskPrompt,
@@ -677,14 +965,17 @@ class EnocAiService(
                     effortLevel = EffortLevel.DEEP,
                     onDelta = onDelta,
                 )
+                usedNodes = listOf(ext.second)
+                synthNode = ext.second
+                ext
             } catch (extErr: Exception) {
                 if (extErr is CancellationException && extErr !is TimeoutCancellationException) {
                     throw extErr
                 }
-                // Even if ALL free LLMs are momentarily busy/rate-limited, never discard real-time search results!
                 if (research.hits.isNotEmpty()) {
                     val fallbackReport = buildOfflineSearchDigest(topic, research, geminiNote)
                     onDelta(fallbackReport)
+                    synthNode = "Resumen Web Directo"
                     fallbackReport to "Resumen Web Directo (Sin LLM)"
                 } else {
                     throw IllegalStateException("$geminiNote | Respaldo: ${extErr.localizedMessage ?: "sin respuesta"}")
@@ -692,9 +983,21 @@ class EnocAiService(
             }
         }
 
+        _lastSphereSnapshot.value = SphereExecutionSnapshot(
+            modeLabel = if (usedNodes.size >= 2) "Deep Research · Esfera (${usedNodes.size} nodos)" else "Deep Research · Rotación",
+            onlineNodesUsed = usedNodes,
+            synthesizerNode = synthNode,
+            localTriadHits = localAnalysis.totalHits,
+            localTriadCrossLinks = localAnalysis.crossLinks.size,
+            webSourcesCount = research.hits.size,
+            offlineOnly = false,
+            timestampMs = System.currentTimeMillis(),
+        )
+
         val elapsed = (System.currentTimeMillis() - startMs).coerceAtLeast(1L)
         val combinedCitations = buildList {
             add("Deep Research (${research.hits.size} fuentes · ${research.reads.size} lecturas en vivo)")
+            if (localAnalysis.totalHits > 0) add("Tríada Local (${localAnalysis.totalHits} fragmentos)")
             attachments.forEach { add("Adjunto: ${it.fileName}") }
             consultedDocs.forEach { add("Biblioteca: ${it.title}") }
             research.hits.forEach { add("[${it.engine}] ${it.title} · ${it.url}") }

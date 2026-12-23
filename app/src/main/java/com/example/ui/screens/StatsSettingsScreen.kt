@@ -61,10 +61,13 @@ import com.example.core.LocalPreferences
 import com.example.core.NotificationHelper
 import com.example.core.ProviderKeyStatus
 import com.example.core.SecretKeyResolver
+import com.example.data.SphereExecutionSnapshot
 import com.example.i18n.AppLanguage
 import com.example.i18n.LocalAppStrings
 import com.example.ui.components.GoldSilverDivider
 import com.example.ui.components.MetallicBadge
+import com.example.ui.theme.AntiqueGold
+import com.example.ui.theme.AntiqueSilver
 import com.example.ui.theme.EmeraldVerified
 import com.example.ui.theme.GrayMuted
 import com.example.ui.theme.GrayPrimary
@@ -73,6 +76,10 @@ import com.example.ui.theme.SlateBorder
 import com.example.ui.theme.ThemeMode
 import com.example.viewmodel.EnocStats
 import com.example.viewmodel.EnocViewModel
+import androidx.compose.ui.text.style.TextOverflow
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
 
 @Composable
 fun StatsSettingsScreen(
@@ -89,6 +96,7 @@ fun StatsSettingsScreen(
     val strings = LocalAppStrings.current
     val context = LocalContext.current
     val stats by viewModel.stats.collectAsStateWithLifecycle()
+    val lastSphere by viewModel.lastSphereSnapshot.collectAsStateWithLifecycle()
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -198,7 +206,7 @@ fun StatsSettingsScreen(
         }
 
         // Multi-IA & Multi-Source Web Search Orchestrator Status Dashboard (read-only)
-        OrchestratorStatusCard()
+        OrchestratorStatusCard(lastSphere = lastSphere)
 
         GoldSilverDivider()
 
@@ -674,11 +682,232 @@ private fun CapabilityDonutCard(stats: EnocStats) {
 }
 
 @Composable
-private fun OrchestratorStatusCard() {
+private fun DualSphereArchitectureDiagram(
+    onlineCount: Int,
+    localCount: Int,
+    searchCount: Int,
+    lastSphere: SphereExecutionSnapshot,
+) {
+    val gold = AntiqueGold
+    val silver = AntiqueSilver
+    val surfaceDeep = MaterialTheme.colorScheme.surfaceContainerLowest
+
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = surfaceDeep,
+        border = BorderStroke(0.65.dp, silver.copy(alpha = 0.42f)),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(148.dp),
+            ) {
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val w = size.width
+                    val h = size.height
+                    val cy = h * 0.50f
+
+                    // Left Sphere: 3-Node 100% Local Triad (Triangle mesh)
+                    val localCenter = Offset(w * 0.19f, cy)
+                    val localR = minOf(w * 0.135f, h * 0.34f)
+                    drawCircle(
+                        color = silver.copy(alpha = 0.08f),
+                        radius = localR + 8f,
+                        center = localCenter,
+                    )
+                    drawCircle(
+                        color = silver.copy(alpha = 0.72f),
+                        radius = localR + 8f,
+                        center = localCenter,
+                        style = Stroke(width = 1.6f),
+                    )
+                    val triAngles = listOf(-90.0, 30.0, 150.0)
+                    val triPoints = triAngles.map { deg ->
+                        val rad = deg * PI / 180.0
+                        Offset(
+                            x = localCenter.x + (localR * 0.68f * cos(rad)).toFloat(),
+                            y = localCenter.y + (localR * 0.68f * sin(rad)).toFloat(),
+                        )
+                    }
+                    for (i in triPoints.indices) {
+                        val a = triPoints[i]
+                        val b = triPoints[(i + 1) % triPoints.size]
+                        drawLine(silver.copy(alpha = 0.8f), a, b, strokeWidth = 1.6f)
+                    }
+                    triPoints.forEach { pt ->
+                        drawCircle(color = surfaceDeep, radius = 7.5f, center = pt)
+                        drawCircle(color = silver, radius = 7.5f, center = pt, style = Stroke(width = 1.6f))
+                        drawCircle(color = gold.copy(alpha = 0.9f), radius = 2.6f, center = pt)
+                    }
+
+                    // Right Sphere: Interconnected Free Online AI Mesh + Rotation Ring
+                    val onlineCenter = Offset(w * 0.62f, cy)
+                    val onlineR = minOf(w * 0.19f, h * 0.42f)
+                    drawCircle(
+                        color = gold.copy(alpha = 0.06f),
+                        radius = onlineR + 10f,
+                        center = onlineCenter,
+                    )
+                    drawCircle(
+                        color = gold.copy(alpha = 0.45f),
+                        radius = onlineR + 10f,
+                        center = onlineCenter,
+                        style = Stroke(width = 1.3f),
+                    )
+                    drawCircle(
+                        color = gold.copy(alpha = 0.82f),
+                        radius = onlineR,
+                        center = onlineCenter,
+                        style = Stroke(width = 1.6f),
+                    )
+                    val nodeCount = onlineCount.coerceIn(5, 9)
+                    val meshPoints = (0 until nodeCount).map { i ->
+                        val rad = (-90.0 + i * (360.0 / nodeCount)) * PI / 180.0
+                        Offset(
+                            x = onlineCenter.x + (onlineR * 0.78f * cos(rad)).toFloat(),
+                            y = onlineCenter.y + (onlineR * 0.78f * sin(rad)).toFloat(),
+                        )
+                    }
+                    // Full mesh lines (Interacción)
+                    for (i in meshPoints.indices) {
+                        for (j in i + 1 until meshPoints.size) {
+                            drawLine(
+                                color = gold.copy(alpha = 0.24f),
+                                start = meshPoints[i],
+                                end = meshPoints[j],
+                                strokeWidth = 1.0f,
+                            )
+                        }
+                    }
+                    meshPoints.forEach { pt ->
+                        drawCircle(color = surfaceDeep, radius = 5.5f, center = pt)
+                        drawCircle(color = gold, radius = 5.5f, center = pt, style = Stroke(width = 1.4f))
+                    }
+
+                    // Bidirectional arrow: Local Triad <-> Online Sphere (Intercambio)
+                    val arrowStartX = localCenter.x + localR + 14f
+                    val arrowEndX = onlineCenter.x - onlineR - 16f
+                    drawLine(
+                        brush = Brush.horizontalGradient(listOf(silver, gold)),
+                        start = Offset(arrowStartX, cy),
+                        end = Offset(arrowEndX, cy),
+                        strokeWidth = 2.0f,
+                        cap = StrokeCap.Round,
+                    )
+                    drawLine(silver, Offset(arrowStartX, cy), Offset(arrowStartX + 7f, cy - 5f), strokeWidth = 1.8f)
+                    drawLine(silver, Offset(arrowStartX, cy), Offset(arrowStartX + 7f, cy + 5f), strokeWidth = 1.8f)
+                    drawLine(gold, Offset(arrowEndX, cy), Offset(arrowEndX - 7f, cy - 5f), strokeWidth = 1.8f)
+                    drawLine(gold, Offset(arrowEndX, cy), Offset(arrowEndX - 7f, cy + 5f), strokeWidth = 1.8f)
+
+                    // Far right Research / Web Search exchange block <-> Online Sphere
+                    val resLeft = w * 0.87f
+                    val resWidth = w * 0.115f
+                    val resTop = cy - onlineR * 0.65f
+                    drawRoundRect(
+                        color = silver.copy(alpha = 0.10f),
+                        topLeft = Offset(resLeft, resTop),
+                        size = Size(resWidth, onlineR * 1.3f),
+                        cornerRadius = CornerRadius(12f, 12f),
+                    )
+                    drawRoundRect(
+                        color = silver.copy(alpha = 0.7f),
+                        topLeft = Offset(resLeft, resTop),
+                        size = Size(resWidth, onlineR * 1.3f),
+                        cornerRadius = CornerRadius(12f, 12f),
+                        style = Stroke(width = 1.3f),
+                    )
+                    val resArrowStart = onlineCenter.x + onlineR + 15f
+                    val resArrowEnd = resLeft - 6f
+                    drawLine(gold.copy(alpha = 0.85f), Offset(resArrowStart, cy), Offset(resArrowEnd, cy), strokeWidth = 1.8f)
+                    drawLine(gold, Offset(resArrowStart, cy), Offset(resArrowStart + 6f, cy - 4.5f), strokeWidth = 1.6f)
+                    drawLine(gold, Offset(resArrowStart, cy), Offset(resArrowStart + 6f, cy + 4.5f), strokeWidth = 1.6f)
+                    drawLine(silver, Offset(resArrowEnd, cy), Offset(resArrowEnd - 6f, cy - 4.5f), strokeWidth = 1.6f)
+                    drawLine(silver, Offset(resArrowEnd, cy), Offset(resArrowEnd - 6f, cy + 4.5f), strokeWidth = 1.6f)
+                }
+
+                // Crisp edge labels inside the far-right research node
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.CenterEnd)
+                        .padding(end = 6.dp)
+                        .width(42.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Text(
+                        text = "$searchCount",
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                        color = silver,
+                    )
+                    Text(
+                        text = "Web",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    text = "Tríada Local ($localCount)",
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                    color = silver,
+                )
+                Text(
+                    text = "⇄ Intercambio",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = gold,
+                )
+                Text(
+                    text = "Esfera Online ($onlineCount)",
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                    color = gold,
+                )
+                Text(
+                    text = "Deep Web",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = silver,
+                )
+            }
+
+            if (lastSphere.timestampMs > 0L) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    val nodesDesc = if (lastSphere.offlineOnly) {
+                        "Ejecución 100% local · ${lastSphere.localTriadHits} fragmentos (${lastSphere.localTriadCrossLinks} vínculos)"
+                    } else {
+                        val onlineTxt = lastSphere.onlineNodesUsed.joinToString(" + ").ifBlank { "Rotación" }
+                        "Última interacción: ${lastSphere.modeLabel} · Online: $onlineTxt · Local: ${lastSphere.localTriadHits} frag · Web: ${lastSphere.webSourcesCount}"
+                    }
+                    Text(
+                        text = nodesDesc,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun OrchestratorStatusCard(lastSphere: SphereExecutionSnapshot) {
     val aiProviders = SecretKeyResolver.allAiProviderStatuses()
+    val localNodes = SecretKeyResolver.allLocalTriadStatuses()
     val searchProviders = SecretKeyResolver.allSearchProviderStatuses()
-    val activeAiCount = aiProviders.count { it.configured }
-    val activeSearchCount = searchProviders.count { it.configured }
+    val dormantCount = SecretKeyResolver.dormantKeyProviderCount()
 
     Surface(
         shape = RoundedCornerShape(18.dp),
@@ -699,53 +928,68 @@ private fun OrchestratorStatusCard() {
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Orquestador Multi-IA y Web",
+                        text = "Esfera Multi-IA y Tríada Local",
                         style = MaterialTheme.typography.titleMedium,
                         color = MaterialTheme.colorScheme.primary,
                     )
                     Text(
-                        text = "$activeAiCount motores IA · $activeSearchCount fuentes web activas",
+                        text = "${aiProviders.size} online · ${localNodes.size} locales · ${searchProviders.size} fuentes web",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                MetallicBadge(text = "Coste 0", accentGold = true)
+                MetallicBadge(text = "Sin claves", accentGold = true)
             }
 
+            DualSphereArchitectureDiagram(
+                onlineCount = aiProviders.size,
+                localCount = localNodes.size,
+                searchCount = searchProviders.size,
+                lastSphere = lastSphere,
+            )
+
             Text(
-                text = "Rotación automática de modelos IA",
+                text = "IAs Gratuitas Online (malla + rotación)",
                 style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.secondary,
+                color = MaterialTheme.colorScheme.primary,
             )
             aiProviders.forEach { item ->
                 ProviderStatusRow(item)
             }
 
-            if (aiProviders.any { !it.configured }) {
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Text(
-                        text = "Tip: Sin claves en Secrets solo rotan Gemini, Pollinations (1 respuesta/45s por IP o VPN compartida) y AI Horde (cola pública). Agrega una clave gratis como GROQ_API_KEY u OPENROUTER_API_KEY en el panel Secrets de AI Studio para tener cuota propia instantánea sin bloqueos de VPN.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(10.dp),
-                    )
-                }
+            GoldSilverDivider()
+
+            Text(
+                text = "Tríada 100% Local (Offline + Intercambio)",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.secondary,
+            )
+            localNodes.forEach { item ->
+                ProviderStatusRow(item)
             }
+            Text(
+                text = "Revisa Proyectos, Biblioteca Viva y Wikipedia Local sin red. (Análisis/síntesis ligera en dispositivo, sin descargar LLM pesado.)",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
 
             GoldSilverDivider()
 
             Text(
-                text = "Buscador web multi-fuente (3–5 palabras clave)",
+                text = "Módulos Web y Deep Research (sin clave)",
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.secondary,
             )
             searchProviders.forEach { item ->
                 ProviderStatusRow(item)
+            }
+
+            if (dormantCount > 0) {
+                Text(
+                    text = "*Gemini 3.6 Flash rota automáticamente si está habilitado en tu proyecto. $dormantCount motores que requieren clave API están omitidos por ahora y reservados para futuras actualizaciones.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
+                )
             }
         }
     }
@@ -753,14 +997,15 @@ private fun OrchestratorStatusCard() {
 
 @Composable
 private fun ProviderStatusRow(item: ProviderKeyStatus) {
-    val statusColor = when {
-        item.configured -> EmeraldVerified
-        else -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
+    val statusColor = when (item.category) {
+        "LOCAL" -> AntiqueSilver
+        else -> EmeraldVerified
     }
     val statusLabel = when {
+        item.category == "LOCAL" -> "100% Local"
+        item.roleLabel.isNotBlank() -> item.roleLabel
         item.keyless -> "Activo · Sin clave"
-        item.configured -> "Activo · API"
-        else -> "Opcional (Secrets)"
+        else -> "Activo · API"
     }
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -782,6 +1027,7 @@ private fun ProviderStatusRow(item: ProviderKeyStatus) {
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
         }
         Spacer(Modifier.width(8.dp))
