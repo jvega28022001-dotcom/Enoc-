@@ -1,5 +1,9 @@
 package com.example.ui.screens
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.horizontalScroll
@@ -17,13 +21,17 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.outlined.Api
 import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.CloudQueue
+import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.GppGood
+import androidx.compose.material.icons.outlined.PhoneAndroid
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Shield
@@ -46,6 +54,7 @@ import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -58,6 +67,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.core.TaskExecutionHeader
 import com.example.data.ApiConnector
 import com.example.data.AuditLog
 import com.example.data.ConnectorPermission
@@ -101,6 +111,13 @@ fun TasksScreen(
     var selectedTab by remember { mutableIntStateOf(0) }
     var showNewTaskDialog by remember { mutableStateOf(false) }
     var showNewConnectorDialog by remember { mutableStateOf(false) }
+    var showHybridDialog by remember { mutableStateOf(false) }
+
+    LaunchedEffect(tasks, currentLanguage) {
+        if (tasks.isNotEmpty()) {
+            viewModel.syncPendingTaskSchedules(tasks, currentLanguage)
+        }
+    }
 
     Column(modifier = Modifier.fillMaxSize()) {
         Surface(color = MaterialTheme.colorScheme.surface, tonalElevation = 1.dp) {
@@ -170,17 +187,24 @@ fun TasksScreen(
 
         when (selectedTab) {
             0 -> {
-                if (tasks.isEmpty()) {
-                    EnocEmptyState(
-                        icon = Icons.Outlined.TaskAlt,
-                        title = strings.emptyTasksTitle,
-                        subtitle = strings.emptyTasksSubtitle,
-                    )
-                } else {
-                    LazyColumn(
-                        contentPadding = PaddingValues(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
+                LazyColumn(
+                    contentPadding = PaddingValues(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    item(key = "hybrid_status_banner") {
+                        HybridExecutionBanner(
+                            onOpenGuide = { showHybridDialog = true },
+                        )
+                    }
+                    if (tasks.isEmpty()) {
+                        item(key = "tasks_empty_state") {
+                            EnocEmptyState(
+                                icon = Icons.Outlined.TaskAlt,
+                                title = strings.emptyTasksTitle,
+                                subtitle = strings.emptyTasksSubtitle,
+                            )
+                        }
+                    } else {
                         items(tasks, key = { it.id }) { task ->
                             PersistentTaskCard(
                                 task = task,
@@ -263,6 +287,202 @@ fun TasksScreen(
             },
         )
     }
+
+    if (showHybridDialog) {
+        HybridCloudSetupDialog(
+            userId = viewModel.authUserId,
+            onDismiss = { showHybridDialog = false },
+        )
+    }
+}
+
+@Composable
+private fun HybridExecutionBanner(
+    onOpenGuide: () -> Unit,
+) {
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        border = BorderStroke(0.9.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(
+                    text = "Ejecución Híbrida 24/7",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+                MetallicBadge(text = "A + B", accentGold = true)
+            }
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+            ) {
+                MetallicBadge(
+                    text = "Opción A · Teléfono (Activa)",
+                    icon = Icons.Outlined.PhoneAndroid,
+                    accentGold = false,
+                )
+                MetallicBadge(
+                    text = "Opción B · GitHub Actions",
+                    icon = Icons.Outlined.CloudQueue,
+                    accentGold = true,
+                )
+            }
+            Text(
+                text = "Con internet y la app cerrada se ejecuta primero en el teléfono (Opción A). Si estás sin conexión o apagado, GitHub Actions toma el relevo tras 15 min de gracia.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            OutlinedButton(
+                onClick = onOpenGuide,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("open_hybrid_cloud_guide_button"),
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.CloudQueue,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                )
+                Spacer(Modifier.width(8.dp))
+                Text("Configurar respaldo en la nube (Gratis)")
+            }
+        }
+    }
+}
+
+@Composable
+private fun HybridCloudSetupDialog(
+    userId: String,
+    onDismiss: () -> Unit,
+) {
+    val context = LocalContext.current
+    val copyToClipboard = { label: String, value: String ->
+        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        cm.setPrimaryClip(ClipData.newPlainText(label, value))
+        Toast.makeText(context, "$label copiado", Toast.LENGTH_SHORT).show()
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(
+                text = "Respaldo Nube · GitHub Actions",
+                color = MaterialTheme.colorScheme.primary,
+            )
+        },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text(
+                    text = "Los archivos del worker ya están incluidos en tu proyecto (.github/workflows/enoc-cloud-tasks.yml y cloud-worker/enoc_cloud_worker.mjs).",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                    text = "1. Sube este proyecto a un repositorio privado de GitHub (plan gratis: 2,000 min/mes; este worker consume ~720 min/mes).\n" +
+                        "2. En Firebase Console → Configuración → Cuentas de servicio, genera una clave privada JSON.\n" +
+                        "3. En GitHub → Settings → Secrets and variables → Actions, agrega:",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    border = BorderStroke(0.7.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Text(
+                            text = "FIREBASE_SERVICE_ACCOUNT_JSON (obligatorio)",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                        Text(
+                            text = "Pega el contenido completo del JSON de tu cuenta de servicio.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    border = BorderStroke(0.7.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 10.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "ENOC_TARGET_USER_ID (obligatorio)",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                            Text(
+                                text = userId.ifBlank { "Inicia sesión primero" },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        IconButton(
+                            onClick = {
+                                if (userId.isNotBlank()) copyToClipboard("ENOC_TARGET_USER_ID", userId)
+                            },
+                            modifier = Modifier.testTag("copy_enoc_uid_button"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.ContentCopy,
+                                contentDescription = "Copiar UID",
+                                tint = MaterialTheme.colorScheme.secondary,
+                            )
+                        }
+                    }
+                }
+                Text(
+                    text = "Opcionales para mayor velocidad sin límites de cola: GEMINI_API_KEY, GROQ_API_KEY, OPENROUTER_API_KEY.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
+                    text = "Nota: GitHub revisa cada ~30 min y da 15 min de ventaja al teléfono. Las tareas con aprobación Sentinel nunca se ejecutan solas.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.secondary,
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = onDismiss,
+                modifier = Modifier.testTag("close_hybrid_dialog_button"),
+            ) {
+                Text("Entendido")
+            }
+        },
+    )
 }
 
 @Composable
@@ -325,6 +545,16 @@ private fun PersistentTaskCard(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 MetallicBadge(text = task.status, accentGold = awaitingApproval || task.status == "COMPLETED")
+                val executorBadge = remember(task.lastResult) {
+                    TaskExecutionHeader.extractExecutorBadge(task.lastResult)
+                }
+                if (executorBadge != null) {
+                    MetallicBadge(
+                        text = executorBadge.first,
+                        icon = if (executorBadge.second) Icons.Outlined.CloudQueue else Icons.Outlined.PhoneAndroid,
+                        accentGold = executorBadge.second,
+                    )
+                }
                 MetallicBadge(text = task.taskType, icon = Icons.Outlined.Schedule, accentGold = false)
                 if (task.recurrence != TaskRecurrence.NONE.name) {
                     MetallicBadge(text = task.recurrence, accentGold = false)
@@ -431,7 +661,9 @@ private fun PersistentTaskCard(
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         FormattedAiText(
-                            text = task.lastResult,
+                            text = remember(task.lastResult) {
+                                TaskExecutionHeader.stripTechnicalTimestamp(task.lastResult)
+                            },
                             modifier = Modifier.padding(12.dp),
                         )
                     }

@@ -17,6 +17,7 @@ import com.example.core.NotificationHelper
 import com.example.core.PreferencesManager
 import com.example.core.ProjectAttachmentMeta
 import com.example.core.ProjectMediaStore
+import com.example.core.TaskExecutionHeader
 import com.example.core.TaskScheduler
 import com.example.data.ApiConnector
 import com.example.data.ApiConnectorClient
@@ -175,6 +176,9 @@ class EnocViewModel(
             started = SharingStarted.WhileSubscribed(5000L),
             initialValue = NetworkMonitor.currentStatus(appContext),
         )
+
+    val authUserId: String get() = currentUserId
+    private val rescheduledTaskIds = mutableSetOf<String>()
 
     private val _runningTaskIds = MutableStateFlow<Set<String>>(emptySet())
     val runningTaskIds: StateFlow<Set<String>> = _runningTaskIds.asStateFlow()
@@ -1427,6 +1431,7 @@ class EnocViewModel(
                 scheduledAtMillis = scheduledAt,
             )
             res.onSuccess { taskId ->
+                rescheduledTaskIds.add(taskId)
                 taskScheduler.scheduleTask(
                     taskId = taskId,
                     title = title,
@@ -1434,11 +1439,36 @@ class EnocViewModel(
                     recurrence = recurrence.name,
                     requiresApproval = requiresApproval,
                     scheduledAtMillis = scheduledAt,
+                    userId = currentUserId,
+                    languageCode = userSettings.value.preferredLanguage.ifBlank { "ES" },
                 )
-                showMessage("Tarea persistente programada en segundo plano")
+                showMessage("Tarea programada (Opción A: Teléfono · Opción B: Nube)")
             }.onFailure { err ->
                 showMessage(err.localizedMessage ?: "No se pudo crear la tarea")
             }
+        }
+    }
+
+    fun syncPendingTaskSchedules(tasks: List<PersistentTask>, language: AppLanguage) {
+        val nowMs = System.currentTimeMillis()
+        tasks.forEach { task ->
+            if (task.id.isBlank() || task.id in rescheduledTaskIds) return@forEach
+            val isCompletedOneTime = task.taskType == TaskType.ONE_TIME.name &&
+                task.status == TaskStatus.COMPLETED.name
+            if (isCompletedOneTime || task.status == TaskStatus.PAUSED.name) return@forEach
+            if (task.requiresApproval || task.status == TaskStatus.AWAITING_APPROVAL.name) return@forEach
+            rescheduledTaskIds.add(task.id)
+            val targetMs = if (task.scheduledAtMillis > nowMs) task.scheduledAtMillis else nowMs + 60_000L
+            taskScheduler.scheduleTask(
+                taskId = task.id,
+                title = task.title,
+                instruction = task.instruction,
+                recurrence = task.recurrence,
+                requiresApproval = false,
+                scheduledAtMillis = targetMs,
+                userId = currentUserId,
+                languageCode = language.code,
+            )
         }
     }
 
@@ -1472,12 +1502,17 @@ class EnocViewModel(
                 } else {
                     TaskStatus.PENDING
                 }
+                val formattedResult = TaskExecutionHeader.formatResult(
+                    executorLabel = TaskExecutionHeader.EXECUTOR_APP,
+                    modelUsed = reply.modelUsed,
+                    body = reply.text,
+                )
                 repository.updateTaskExecution(
                     userId = currentUserId,
                     taskId = task.id,
                     status = finalStatus,
                     progressPercent = 100L,
-                    lastResult = reply.text,
+                    lastResult = formattedResult,
                 )
                 repository.addAuditLog(
                     userId = currentUserId,
