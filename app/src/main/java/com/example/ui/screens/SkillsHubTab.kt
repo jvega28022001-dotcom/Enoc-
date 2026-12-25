@@ -1,0 +1,840 @@
+package com.example.ui.screens
+
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.widget.Toast
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.CloudDownload
+import androidx.compose.material.icons.outlined.CloudQueue
+import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.DownloadDone
+import androidx.compose.material.icons.outlined.FileUpload
+import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Shield
+import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.example.data.BundledEnocSkills
+import com.example.data.EnocSkill
+import com.example.data.RemoteSkillEntry
+import com.example.data.SkillsHubState
+import com.example.ui.components.EnocEmptyState
+import com.example.ui.components.FormattedAiText
+import com.example.ui.components.MetallicBadge
+import com.example.viewmodel.EnocViewModel
+import kotlinx.coroutines.launch
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+@Composable
+fun SkillsHubTabContent(
+    viewModel: EnocViewModel,
+    skillsState: SkillsHubState,
+    isOnline: Boolean,
+    showImportDialog: Boolean,
+    onDismissImportDialog: () -> Unit,
+    onOpenImportDialog: () -> Unit,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+
+    var sectionIndex by remember { mutableIntStateOf(0) } // 0=Instaladas, 1=Enoc ES (Offline), 2=Muse Hub (Online)
+    var searchQuery by remember { mutableStateOf("") }
+    var selectedCategory by remember { mutableStateOf("Todas") }
+
+    var previewLocalSkill by remember { mutableStateOf<EnocSkill?>(null) }
+    var previewRemoteEntry by remember { mutableStateOf<RemoteSkillEntry?>(null) }
+    var previewRemoteMarkdown by remember { mutableStateOf<String?>(null) }
+    var isLoadingRemotePreview by remember { mutableStateOf(false) }
+
+    val installedIds = remember(skillsState.installedSkills) {
+        skillsState.installedSkills.map { it.id }.toSet()
+    }
+
+    // Automatically load Muse Hub catalog when opening the Online tab for the first time.
+    LaunchedEffect(sectionIndex, isOnline) {
+        if (sectionIndex == 2 && isOnline && skillsState.remoteCatalog.isEmpty() && !skillsState.isLoadingCatalog) {
+            viewModel.refreshSkillsCatalog()
+        }
+    }
+
+    val categories = remember(sectionIndex, skillsState.installedSkills, skillsState.remoteCatalog) {
+        val raw = when (sectionIndex) {
+            0 -> skillsState.installedSkills.map { it.category }
+            1 -> BundledEnocSkills.all.map { it.category }
+            else -> skillsState.remoteCatalog.map { it.category }
+        }
+        listOf("Todas") + raw.filter { it.isNotBlank() }.distinct().sorted().take(14)
+    }
+
+    LaunchedEffect(categories) {
+        if (selectedCategory !in categories) selectedCategory = "Todas"
+    }
+
+    val q = searchQuery.trim().lowercase(Locale.ROOT)
+    val filteredInstalled = remember(skillsState.installedSkills, q, selectedCategory) {
+        skillsState.installedSkills.filter { s ->
+            (selectedCategory == "Todas" || s.category == selectedCategory) &&
+                (q.isBlank() || s.name.lowercase().contains(q) || s.trigger.lowercase().contains(q) ||
+                    s.description.lowercase().contains(q) || s.category.lowercase().contains(q))
+        }
+    }
+    val filteredBundled = remember(q, selectedCategory) {
+        BundledEnocSkills.all.filter { s ->
+            (selectedCategory == "Todas" || s.category == selectedCategory) &&
+                (q.isBlank() || s.name.lowercase().contains(q) || s.trigger.lowercase().contains(q) ||
+                    s.description.lowercase().contains(q) || s.category.lowercase().contains(q))
+        }
+    }
+    val filteredRemote = remember(skillsState.remoteCatalog, q, selectedCategory) {
+        skillsState.remoteCatalog.asSequence()
+            .filter { e ->
+                (selectedCategory == "Todas" || e.category == selectedCategory) &&
+                    (q.isBlank() || e.name.lowercase().contains(q) ||
+                        e.description.lowercase().contains(q) || e.category.lowercase().contains(q))
+            }
+            .take(80)
+            .toList()
+    }
+
+    val copyTrigger = { trigger: String ->
+        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        cm.setPrimaryClip(ClipData.newPlainText("Enoc Skill Trigger", trigger))
+        Toast.makeText(context, "Comando $trigger copiado", Toast.LENGTH_SHORT).show()
+    }
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        // Hybrid Header Card
+        item(key = "skills_hub_header") {
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surfaceContainer,
+                border = BorderStroke(0.9.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "Enoc Skills Hub (Híbrido)",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                        MetallicBadge(text = "MIT · Gratis", accentGold = true)
+                    }
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        MetallicBadge(
+                            text = "Instaladas: ${skillsState.installedSkills.size}",
+                            icon = Icons.Outlined.DownloadDone,
+                            accentGold = false,
+                        )
+                        MetallicBadge(
+                            text = "Offline ES: ${BundledEnocSkills.all.size}",
+                            icon = Icons.Outlined.AutoAwesome,
+                            accentGold = true,
+                        )
+                        MetallicBadge(
+                            text = "Muse Hub: ${skillsState.remoteCatalog.size}",
+                            icon = Icons.Outlined.CloudQueue,
+                            accentGold = false,
+                        )
+                    }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Shield,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.secondary,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Text(
+                            text = "Playbooks SKILL.md de solo texto (sin ejecución de código externo). Escribe / en Chat para activarlas.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(
+                            onClick = { viewModel.refreshSkillsCatalog() },
+                            enabled = !skillsState.isLoadingCatalog && isOnline,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("sync_muse_hub_button"),
+                        ) {
+                            Icon(Icons.Outlined.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(if (skillsState.isLoadingCatalog) "Sincronizando..." else "Muse Hub", maxLines = 1)
+                        }
+                        Button(
+                            onClick = onOpenImportDialog,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("import_skill_md_button"),
+                        ) {
+                            Icon(Icons.Outlined.FileUpload, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Importar .md", maxLines = 1)
+                        }
+                    }
+                    if (skillsState.isLoadingCatalog) {
+                        LinearProgressIndicator(
+                            modifier = Modifier.fillMaxWidth(),
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                    if (skillsState.catalogLastUpdatedMs > 0L) {
+                        val fmt = remember { SimpleDateFormat("dd/MM HH:mm", Locale.getDefault()) }
+                        Text(
+                            text = "${skillsState.catalogSourceSummary} · act. ${fmt.format(Date(skillsState.catalogLastUpdatedMs))}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.secondary,
+                        )
+                    }
+                    skillsState.catalogError?.let { err ->
+                        Text(
+                            text = "Aviso catálogo online: $err",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
+                }
+            }
+        }
+
+        // Section Selector
+        item(key = "skills_section_chips") {
+            Row(
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                FilterChip(
+                    selected = sectionIndex == 0,
+                    onClick = { sectionIndex = 0 },
+                    label = { Text("Instaladas (${skillsState.installedSkills.size})") },
+                    modifier = Modifier.testTag("skills_filter_installed"),
+                )
+                FilterChip(
+                    selected = sectionIndex == 1,
+                    onClick = { sectionIndex = 1 },
+                    label = { Text("Enoc ES · Offline (${BundledEnocSkills.all.size})") },
+                    modifier = Modifier.testTag("skills_filter_bundled"),
+                )
+                FilterChip(
+                    selected = sectionIndex == 2,
+                    onClick = { sectionIndex = 2 },
+                    label = {
+                        val count = if (skillsState.remoteCatalog.isNotEmpty()) " (${skillsState.remoteCatalog.size})" else ""
+                        Text("Muse Hub · Online$count")
+                    },
+                    modifier = Modifier.testTag("skills_filter_remote"),
+                )
+            }
+        }
+
+        // Search + Category filter
+        item(key = "skills_search_box") {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    placeholder = { Text("Buscar skill por nombre, /comando o tema...") },
+                    leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("skills_search_input"),
+                )
+                if (categories.size > 1) {
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        categories.forEach { cat ->
+                            FilterChip(
+                                selected = selectedCategory == cat,
+                                onClick = { selectedCategory = cat },
+                                label = { Text(cat, maxLines = 1) },
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Content List
+        when (sectionIndex) {
+            0 -> {
+                if (filteredInstalled.isEmpty()) {
+                    item(key = "empty_installed_skills") {
+                        EnocEmptyState(
+                            icon = Icons.Outlined.AutoAwesome,
+                            title = "Sin skills instaladas que coincidan",
+                            subtitle = "Explora \"Enoc ES · Offline\" o \"Muse Hub · Online\" para instalar habilidades con un toque.",
+                        )
+                    }
+                } else {
+                    items(filteredInstalled, key = { it.id }) { skill ->
+                        InstalledSkillCard(
+                            skill = skill,
+                            onToggle = { viewModel.toggleInstalledSkill(skill.id) },
+                            onPreview = { previewLocalSkill = skill },
+                            onCopyTrigger = { copyTrigger(skill.trigger) },
+                            onDelete = { viewModel.deleteInstalledSkill(skill.id) },
+                        )
+                    }
+                }
+            }
+
+            1 -> {
+                items(filteredBundled, key = { it.id }) { skill ->
+                    val alreadyInstalled = skill.id in installedIds
+                    BundledSkillCard(
+                        skill = skill,
+                        isInstalled = alreadyInstalled,
+                        onPreview = { previewLocalSkill = skill },
+                        onInstall = { viewModel.installBundledSkill(skill) },
+                    )
+                }
+            }
+
+            else -> {
+                if (skillsState.remoteCatalog.isEmpty()) {
+                    item(key = "empty_remote_catalog") {
+                        EnocEmptyState(
+                            icon = Icons.Outlined.CloudDownload,
+                            title = if (skillsState.isLoadingCatalog) "Cargando catálogo Muse Hub..." else "Catálogo Muse Hub en línea",
+                            subtitle = if (isOnline) {
+                                "Pulsa \"Muse Hub\" arriba para consultar gratis el índice público de awesome-muse-skills (MIT) desde GitHub."
+                            } else {
+                                "Sin conexión a internet. Mientras tanto usa las 24 skills integradas en \"Enoc ES · Offline\"."
+                            },
+                        )
+                    }
+                } else if (filteredRemote.isEmpty()) {
+                    item(key = "no_remote_matches") {
+                        EnocEmptyState(
+                            icon = Icons.Outlined.Search,
+                            title = "Sin resultados en Muse Hub",
+                            subtitle = "Prueba otra palabra clave (muchas skills comunitarias están en inglés, p. ej. \"research\", \"writing\", \"sql\", \"summary\").",
+                        )
+                    }
+                } else {
+                    item(key = "remote_cap_note") {
+                        Text(
+                            text = "Mostrando ${filteredRemote.size} coincidencias (usa el buscador para filtrar todo el catálogo MIT de aicodedecode/awesome-muse-skills).",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    items(filteredRemote, key = { it.id }) { entry ->
+                        val installedId = "muse_${entry.id}"
+                        val isInstalled = installedId in installedIds
+                        val isInstalling = skillsState.installingSkillId == entry.id
+                        RemoteSkillCard(
+                            entry = entry,
+                            isInstalled = isInstalled,
+                            isInstalling = isInstalling,
+                            onPreview = {
+                                previewRemoteEntry = entry
+                                previewRemoteMarkdown = null
+                                isLoadingRemotePreview = true
+                                scope.launch {
+                                    val res = viewModel.fetchRemoteSkillPreview(entry)
+                                    previewRemoteMarkdown = res.getOrElse {
+                                        "No se pudo descargar SKILL.md: ${it.localizedMessage ?: "error de red"}"
+                                    }
+                                    isLoadingRemotePreview = false
+                                }
+                            },
+                            onInstall = { viewModel.installRemoteSkill(entry) },
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    // Local / Bundled Preview Dialog
+    previewLocalSkill?.let { skill ->
+        AlertDialog(
+            onDismissRequest = { previewLocalSkill = null },
+            title = {
+                Text(
+                    text = "${skill.name} (${skill.trigger})",
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            },
+            text = {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        MetallicBadge(text = skill.source.labelEs, accentGold = true)
+                        MetallicBadge(text = skill.category, accentGold = false)
+                    }
+                    Text(
+                        text = skill.attribution,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.secondary,
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        border = BorderStroke(0.6.dp, MaterialTheme.colorScheme.outlineVariant),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        FormattedAiText(
+                            text = skill.markdownBody,
+                            modifier = Modifier.padding(10.dp),
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    if (skill.id !in installedIds) {
+                        viewModel.installBundledSkill(skill)
+                    } else {
+                        copyTrigger(skill.trigger)
+                    }
+                    previewLocalSkill = null
+                }) {
+                    Text(if (skill.id !in installedIds) "Instalar" else "Copiar ${skill.trigger}")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { previewLocalSkill = null }) { Text("Cerrar") }
+            },
+        )
+    }
+
+    // Remote SKILL.md Preview Dialog
+    previewRemoteEntry?.let { entry ->
+        AlertDialog(
+            onDismissRequest = {
+                previewRemoteEntry = null
+                previewRemoteMarkdown = null
+            },
+            title = { Text(entry.name, color = MaterialTheme.colorScheme.primary) },
+            text = {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        MetallicBadge(text = "Muse Hub · MIT", accentGold = true)
+                        MetallicBadge(text = entry.category, accentGold = false)
+                    }
+                    Text(
+                        text = "Fuente: aicodedecode/awesome-muse-skills · ${entry.repoPath} (solo lectura textual).",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.secondary,
+                    )
+                    if (isLoadingRemotePreview) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                            Text("Cargando SKILL.md desde GitHub...", style = MaterialTheme.typography.bodySmall)
+                        }
+                    } else {
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            border = BorderStroke(0.6.dp, MaterialTheme.colorScheme.outlineVariant),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            FormattedAiText(
+                                text = previewRemoteMarkdown.orEmpty(),
+                                modifier = Modifier.padding(10.dp),
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                val validLoaded = previewRemoteMarkdown?.takeIf { !it.startsWith("No se pudo descargar") }
+                Button(
+                    enabled = !isLoadingRemotePreview,
+                    onClick = {
+                        viewModel.installRemoteSkill(entry, validLoaded)
+                        previewRemoteEntry = null
+                        previewRemoteMarkdown = null
+                    },
+                ) {
+                    Text("Instalar en Enoc")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    previewRemoteEntry = null
+                    previewRemoteMarkdown = null
+                }) { Text("Cerrar") }
+            },
+        )
+    }
+
+    // Custom SKILL.md Import Dialog
+    if (showImportDialog) {
+        ImportSkillDialog(
+            onDismiss = onDismissImportDialog,
+            onImport = { name, trigger, md ->
+                viewModel.importCustomSkillMarkdown(md, name, trigger)
+                onDismissImportDialog()
+            },
+        )
+    }
+}
+
+@Composable
+private fun InstalledSkillCard(
+    skill: EnocSkill,
+    onToggle: () -> Unit,
+    onPreview: () -> Unit,
+    onCopyTrigger: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        border = BorderStroke(
+            0.8.dp,
+            if (skill.active) MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)
+            else MaterialTheme.colorScheme.outlineVariant,
+        ),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = skill.name,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = skill.trigger,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+                Switch(checked = skill.active, onCheckedChange = { onToggle() })
+            }
+            Text(
+                text = skill.description,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(
+                    modifier = Modifier.weight(1f).horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    MetallicBadge(text = skill.category, accentGold = false)
+                    MetallicBadge(text = skill.source.labelEs, accentGold = skill.active)
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = onPreview) {
+                        Icon(Icons.Outlined.Visibility, contentDescription = "Ver SKILL.md", tint = MaterialTheme.colorScheme.secondary)
+                    }
+                    IconButton(onClick = onCopyTrigger) {
+                        Icon(Icons.Outlined.ContentCopy, contentDescription = "Copiar comando", tint = MaterialTheme.colorScheme.secondary)
+                    }
+                    IconButton(onClick = onDelete) {
+                        Icon(Icons.Outlined.DeleteOutline, contentDescription = "Desinstalar skill", tint = MaterialTheme.colorScheme.error)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BundledSkillCard(
+    skill: EnocSkill,
+    isInstalled: Boolean,
+    onPreview: () -> Unit,
+    onInstall: () -> Unit,
+) {
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(skill.name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                    Text(skill.trigger, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                }
+                MetallicBadge(text = skill.category, accentGold = false)
+            }
+            Text(
+                text = skill.description,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(
+                    onClick = onPreview,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Icon(Icons.Outlined.Visibility, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Ver")
+                }
+                Button(
+                    onClick = onInstall,
+                    enabled = !isInstalled,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Icon(
+                        imageVector = if (isInstalled) Icons.Outlined.CheckCircle else Icons.Outlined.CloudDownload,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(if (isInstalled) "Instalada" else "Instalar")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RemoteSkillCard(
+    entry: RemoteSkillEntry,
+    isInstalled: Boolean,
+    isInstalling: Boolean,
+    onPreview: () -> Unit,
+    onInstall: () -> Unit,
+) {
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = entry.name,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f).padding(end = 8.dp),
+                )
+                MetallicBadge(text = entry.category, accentGold = true)
+            }
+            Text(
+                text = entry.description,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 3,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(
+                    onClick = onPreview,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Icon(Icons.Outlined.Visibility, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Leer .md")
+                }
+                Button(
+                    onClick = onInstall,
+                    enabled = !isInstalled && !isInstalling,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.weight(1f),
+                ) {
+                    if (isInstalling) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.onPrimary,
+                        )
+                    } else {
+                        Icon(
+                            imageVector = if (isInstalled) Icons.Outlined.CheckCircle else Icons.Outlined.CloudDownload,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(if (isInstalled) "Instalada" else "Instalar")
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ImportSkillDialog(
+    onDismiss: () -> Unit,
+    onImport: (String, String, String) -> Unit,
+) {
+    var name by remember { mutableStateOf("") }
+    var trigger by remember { mutableStateOf("") }
+    var markdown by remember { mutableStateOf("") }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Importar SKILL.md", color = MaterialTheme.colorScheme.primary) },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text(
+                    text = "Pega cualquier playbook SKILL.md (p. ej. copiado de awesome-muse-skills o escrito por ti). Se guarda localmente solo como texto seguro.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text("Nombre (opcional si ya viene en YAML)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = trigger,
+                    onValueChange = { trigger = it },
+                    label = { Text("Comando / opcional (ej. /mi-skill)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = markdown,
+                    onValueChange = { markdown = it },
+                    label = { Text("Contenido SKILL.md") },
+                    minLines = 5,
+                    maxLines = 9,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("import_skill_markdown_input"),
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onImport(name.trim(), trigger.trim(), markdown.trim()) },
+                enabled = markdown.trim().length >= 20,
+                modifier = Modifier.testTag("confirm_import_skill_button"),
+            ) {
+                Text("Guardar Skill")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancelar") }
+        },
+    )
+}

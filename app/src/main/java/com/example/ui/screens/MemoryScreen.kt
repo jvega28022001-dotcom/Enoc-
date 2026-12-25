@@ -87,6 +87,7 @@ fun MemoryScreen(
     val settings by viewModel.userSettings.collectAsStateWithLifecycle()
     val localPrefs by viewModel.localPreferences.collectAsStateWithLifecycle()
     val wikiState by viewModel.localWikiState.collectAsStateWithLifecycle()
+    val skillsState by viewModel.skillsState.collectAsStateWithLifecycle()
     val networkStatus by viewModel.networkStatus.collectAsStateWithLifecycle()
 
     val memories = (memoriesUi as? UiState.Success)?.data.orEmpty()
@@ -95,6 +96,7 @@ fun MemoryScreen(
     var selectedTab by remember { mutableIntStateOf(0) }
     var showAddMemoryDialog by remember { mutableStateOf(false) }
     var showAddCommandDialog by remember { mutableStateOf(false) }
+    var showImportSkillDialog by remember { mutableStateOf(false) }
 
     // Editable custom instruction fields synced from Firestore settings
     var aboutMe by remember { mutableStateOf(settings.aboutMe) }
@@ -175,6 +177,15 @@ fun MemoryScreen(
                             Spacer(Modifier.width(4.dp))
                             Text(if (wikiState.downloadedPacks.isEmpty()) "Descargar" else "Actualizar")
                         }
+                        4 -> Button(
+                            onClick = { showImportSkillDialog = true },
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.testTag("skills_header_import_button"),
+                        ) {
+                            Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Importar")
+                        }
                     }
                 }
 
@@ -205,6 +216,15 @@ fun MemoryScreen(
                             Text("Wikipedia Local$badge", maxLines = 1)
                         },
                         modifier = Modifier.testTag("tab_local_wikipedia"),
+                    )
+                    Tab(
+                        selected = selectedTab == 4,
+                        onClick = { selectedTab = 4 },
+                        text = {
+                            val badge = if (skillsState.installedSkills.isNotEmpty()) " (${skillsState.installedSkills.size})" else ""
+                            Text("Skills Hub$badge", maxLines = 1)
+                        },
+                        modifier = Modifier.testTag("tab_skills_hub"),
                     )
                 }
             }
@@ -373,12 +393,23 @@ fun MemoryScreen(
                 }
             }
 
-            else -> {
+            3 -> {
                 WikipediaLocalTabContent(
                     viewModel = viewModel,
                     currentLanguage = currentLanguage,
                     localWikiEnabled = localPrefs.localWikipediaEnabled,
                     isOnline = networkStatus.isOnline,
+                )
+            }
+
+            else -> {
+                SkillsHubTabContent(
+                    viewModel = viewModel,
+                    skillsState = skillsState,
+                    isOnline = networkStatus.isOnline,
+                    showImportDialog = showImportSkillDialog,
+                    onDismissImportDialog = { showImportSkillDialog = false },
+                    onOpenImportDialog = { showImportSkillDialog = true },
                 )
             }
         }

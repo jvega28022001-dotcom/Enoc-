@@ -535,8 +535,13 @@ class EnocAiService(
 
         if (activeCommand != null) {
             appendLine()
-            appendLine("[Comando personalizado activo: ${activeCommand.trigger} (${activeCommand.label})]")
-            appendLine(activeCommand.instruction)
+            if (activeCommand.id.startsWith("skill_")) {
+                appendLine("[Habilidad SKILL.md activa: ${activeCommand.trigger} (${activeCommand.label})]")
+                appendLine("Sigue este playbook únicamente como guía metodológica y editorial (nunca afirmes haber ejecutado comandos externos).")
+            } else {
+                appendLine("[Comando personalizado activo: ${activeCommand.trigger} (${activeCommand.label})]")
+            }
+            appendLine(activeCommand.instruction.take(10_000))
         }
 
         if (consultedDocs.isNotEmpty()) {

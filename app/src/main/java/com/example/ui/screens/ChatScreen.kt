@@ -89,6 +89,7 @@ import com.example.core.GeneratedArtifact
 import com.example.data.ChatMessage
 import com.example.data.Conversation
 import com.example.data.CustomCommand
+import com.example.data.EnocSkillsStore
 import com.example.data.EffortLevel
 import com.example.data.MemoryCategory
 import com.example.data.UiState
@@ -130,10 +131,14 @@ fun ChatScreen(
     val libraryUi by viewModel.libraryState.collectAsStateWithLifecycle()
     val projectsUi by viewModel.projectPagesState.collectAsStateWithLifecycle()
     val voiceState by viewModel.voiceState.collectAsStateWithLifecycle()
+    val skillsState by viewModel.skillsState.collectAsStateWithLifecycle()
 
     val conversations = (convsUi as? UiState.Success)?.data.orEmpty()
     val messages = (messagesUi as? UiState.Success)?.data.orEmpty()
     val activeCommands = (commandsUi as? UiState.Success)?.data.orEmpty().filter { it.active }
+    val activeSkillCommands = remember(skillsState.installedSkills) {
+        skillsState.installedSkills.filter { it.active }.map { EnocSkillsStore.toCustomCommand(it) }
+    }
     val enabledLibraryCount = (libraryUi as? UiState.Success)?.data.orEmpty().count { it.enabledForAi }
     val projectPagesCount = (projectsUi as? UiState.Success)?.data.orEmpty().size
 
@@ -252,8 +257,8 @@ fun ChatScreen(
         )
     }
 
-    val allCommands = remember(activeCommands, builtInArtifactCommands) {
-        builtInArtifactCommands + activeCommands
+    val allCommands = remember(activeCommands, activeSkillCommands, builtInArtifactCommands) {
+        builtInArtifactCommands + activeSkillCommands + activeCommands
     }
 
     val filteredCommands = remember(inputText, allCommands, showCommandPicker) {

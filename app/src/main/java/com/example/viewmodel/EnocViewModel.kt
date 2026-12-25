@@ -30,8 +30,12 @@ import com.example.data.EffortLevel
 import com.example.data.EnocAiService
 import com.example.data.EnocProjectActionType
 import com.example.data.EnocRepository
+import com.example.data.EnocSkill
+import com.example.data.EnocSkillsStore
 import com.example.data.EnocVoiceSynthesizer
 import com.example.data.LibraryCategory
+import com.example.data.RemoteSkillEntry
+import com.example.data.SkillsHubState
 import com.example.data.SphereExecutionSnapshot
 import com.example.data.VoicePlaybackState
 import com.example.data.LibraryDocument
@@ -157,6 +161,9 @@ class EnocViewModel(
     val localWikiStore = LocalWikipediaStore(appContext)
     val localWikiState: StateFlow<LocalWikiSnapshot> = localWikiStore.state
 
+    private val skillsStore = EnocSkillsStore(appContext)
+    val skillsState: StateFlow<SkillsHubState> = skillsStore.state
+
     private val voiceSynthesizer = EnocVoiceSynthesizer(appContext)
     val voiceState: StateFlow<VoicePlaybackState> = voiceSynthesizer.state
 
@@ -168,6 +175,61 @@ class EnocViewModel(
 
     fun stopSpeaking() {
         voiceSynthesizer.stop()
+    }
+
+    // ---- Hybrid Enoc Skills Hub (Offline ES + Live awesome-muse-skills MIT) ----
+
+    fun refreshSkillsCatalog() {
+        if (!NetworkMonitor.currentStatus(appContext).isOnline) {
+            showMessage("Sin conexión para consultar Muse Hub. Usa las 24 skills integradas offline.")
+            return
+        }
+        viewModelScope.launch {
+            val res = skillsStore.refreshRemoteCatalog()
+            res.onSuccess { count ->
+                showMessage("Muse Hub sincronizado: $count skills disponibles")
+            }.onFailure { err ->
+                showMessage(err.localizedMessage ?: "No se pudo sincronizar Muse Hub")
+            }
+        }
+    }
+
+    suspend fun fetchRemoteSkillPreview(entry: RemoteSkillEntry): Result<String> {
+        return skillsStore.fetchRemoteSkillMarkdown(entry)
+    }
+
+    fun installBundledSkill(skill: EnocSkill) {
+        skillsStore.installBundledSkill(skill)
+        showMessage("Skill ${skill.trigger} instalada en Enoc")
+    }
+
+    fun installRemoteSkill(entry: RemoteSkillEntry, preloadedMarkdown: String? = null) {
+        viewModelScope.launch {
+            val res = skillsStore.installRemoteSkill(entry, preloadedMarkdown)
+            res.onSuccess { installed ->
+                showMessage("Skill ${installed.trigger} instalada desde Muse Hub")
+            }.onFailure { err ->
+                showMessage(err.localizedMessage ?: "No se pudo descargar SKILL.md")
+            }
+        }
+    }
+
+    fun importCustomSkillMarkdown(rawMarkdown: String, preferredName: String, preferredTrigger: String) {
+        val res = skillsStore.importCustomSkillMarkdown(rawMarkdown, preferredName, preferredTrigger)
+        res.onSuccess { installed ->
+            showMessage("Skill ${installed.trigger} importada y activa")
+        }.onFailure { err ->
+            showMessage(err.localizedMessage ?: "No se pudo importar la skill")
+        }
+    }
+
+    fun toggleInstalledSkill(skillId: String) {
+        skillsStore.toggleSkill(skillId)
+    }
+
+    fun deleteInstalledSkill(skillId: String) {
+        skillsStore.deleteSkill(skillId)
+        showMessage("Skill desinstalada")
     }
 
     val networkStatus: StateFlow<NetworkStatus> = NetworkMonitor.observe(appContext)
@@ -494,10 +556,16 @@ class EnocViewModel(
         val promptText = promptAfterBuiltin.ifBlank { defaultPromptForAttachments }
         if (promptText.isBlank()) return
 
-        val activeCommands = (commandsState.value as? UiState.Success)?.data.orEmpty().filter { it.active }
-        val matchedCommand = activeCommands.firstOrNull { cmd ->
-            promptText.startsWith(cmd.trigger, ignoreCase = true)
-        }
+        val activeCommands = (commandsState.value as? UiState.Success)?.data.orEmpty().filter { it.active } +
+            skillsStore.activeSkillsAsCommands()
+        val matchedCommand = activeCommands
+            .sortedByDescending { it.trigger.length }
+            .firstOrNull { cmd ->
+                val p = promptText.trim()
+                p.equals(cmd.trigger, ignoreCase = true) ||
+                    p.startsWith("${cmd.trigger} ", ignoreCase = true) ||
+                    p.startsWith("${cmd.trigger}\n", ignoreCase = true)
+            }
         val cleanedPrompt = if (matchedCommand != null) {
             promptText.removePrefix(matchedCommand.trigger).trim()
                 .ifBlank { "Aplica el comando ${matchedCommand.trigger} (${matchedCommand.label})." }

@@ -1,0 +1,598 @@
+package com.example.data
+
+import android.content.Context
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
+import java.text.Normalizer
+import java.util.Locale
+
+private const val INSTALLED_SKILLS_FILE = "enoc_installed_skills_v1.json"
+private const val REMOTE_CATALOG_CACHE_FILE = "enoc_muse_catalog_cache_v1.json"
+private const val MAX_SKILL_MARKDOWN_CHARS = 12_000
+private const val MAX_REMOTE_ENTRIES = 1_500
+private const val MUSE_REPO_RAW_BASE = "https://raw.githubusercontent.com/aicodedecode/awesome-muse-skills/main/"
+
+/**
+ * Hybrid local store + zero-key GitHub catalog client for Enoc Skills Hub.
+ * - Offline: Bundled Spanish playbooks + locally persisted installed/custom skills.
+ * - Online: Live catalog browser reading MIT-licensed SKILL.md files from awesome-muse-skills.
+ * Strictly treats SKILL.md content as plain text instructions (never executes external code).
+ */
+class EnocSkillsStore(private val context: Context) {
+
+    private val installedFile: File
+        get() = File(context.filesDir, INSTALLED_SKILLS_FILE)
+
+    private val catalogCacheFile: File
+        get() = File(context.filesDir, REMOTE_CATALOG_CACHE_FILE)
+
+    private val _state = MutableStateFlow(SkillsHubState())
+    val state: StateFlow<SkillsHubState> = _state.asStateFlow()
+
+    init {
+        val loadedInstalled = loadInstalledFromDisk()
+        val (cachedRemote, cachedTs, cachedSummary) = loadCatalogCacheFromDisk()
+        _state.value = SkillsHubState(
+            installedSkills = loadedInstalled,
+            remoteCatalog = cachedRemote,
+            catalogLastUpdatedMs = cachedTs,
+            catalogSourceSummary = cachedSummary,
+        )
+    }
+
+    fun activeSkillsAsCommands(): List<CustomCommand> {
+        return _state.value.installedSkills
+            .filter { it.active }
+            .map { toCustomCommand(it) }
+    }
+
+    fun isInstalled(skillId: String): Boolean {
+        return _state.value.installedSkills.any { it.id == skillId }
+    }
+
+    suspend fun refreshRemoteCatalog(): Result<Int> = withContext(Dispatchers.IO) {
+        _state.value = _state.value.copy(isLoadingCatalog = true, catalogError = null)
+        try {
+            val collected = LinkedHashMap<String, RemoteSkillEntry>()
+            val sourcesLoaded = mutableListOf<String>()
+
+            // Try official JSON indexes in awesome-muse-skills first.
+            val indexCandidates = listOf(
+                "skills.json" to "Originals",
+                "skills-imported.json" to "Curated Imports",
+                "website/skills.json" to "Website Index",
+            )
+            for ((path, label) in indexCandidates) {
+                val raw = runCatching { fetchText(MUSE_REPO_RAW_BASE + path, timeoutMs = 15_000) }.getOrNull()
+                if (!raw.isNullOrBlank()) {
+                    val parsed = parseCatalogJson(raw, label)
+                    if (parsed.isNotEmpty()) {
+                        parsed.forEach { entry ->
+                            if (collected.size < MAX_REMOTE_ENTRIES) {
+                                collected.putIfAbsent(entry.id, entry)
+                            }
+                        }
+                        sourcesLoaded.add("$label (${parsed.size})")
+                    }
+                }
+            }
+
+            // Fallback: list directory directly via GitHub public Contents API (zero key needed).
+            if (collected.isEmpty()) {
+                val apiRaw = fetchText(
+                    "https://api.github.com/repos/aicodedecode/awesome-muse-skills/contents/skills",
+                    timeoutMs = 15_000,
+                )
+                val dirs = parseGitHubContentsFallback(apiRaw)
+                dirs.forEach { entry ->
+                    if (collected.size < MAX_REMOTE_ENTRIES) {
+                        collected.putIfAbsent(entry.id, entry)
+                    }
+                }
+                if (dirs.isNotEmpty()) {
+                    sourcesLoaded.add("GitHub API (${dirs.size})")
+                }
+            }
+
+            if (collected.isEmpty()) {
+                throw IllegalStateException("No se pudo leer el índice de awesome-muse-skills.")
+            }
+
+            val list = collected.values.sortedBy { it.name.lowercase(Locale.ROOT) }
+            val nowMs = System.currentTimeMillis()
+            val summary = "awesome-muse-skills (MIT) · ${list.size} skills" +
+                if (sourcesLoaded.isNotEmpty()) " · ${sourcesLoaded.joinToString(" + ")}" else ""
+
+            saveCatalogCacheToDisk(list, nowMs, summary)
+            _state.value = _state.value.copy(
+                remoteCatalog = list,
+                isLoadingCatalog = false,
+                catalogLastUpdatedMs = nowMs,
+                catalogSourceSummary = summary,
+                catalogError = null,
+            )
+            Result.success(list.size)
+        } catch (e: Exception) {
+            val msg = e.localizedMessage ?: "Error al sincronizar el catálogo Muse Hub"
+            _state.value = _state.value.copy(
+                isLoadingCatalog = false,
+                catalogError = msg,
+            )
+            Result.failure(e)
+        }
+    }
+
+    suspend fun fetchRemoteSkillMarkdown(entry: RemoteSkillEntry): Result<String> =
+        withContext(Dispatchers.IO) {
+            try {
+                val md = fetchText(entry.rawUrl, timeoutMs = 15_000)
+                    .replace("\u0000", "")
+                    .trim()
+                    .take(MAX_SKILL_MARKDOWN_CHARS)
+                if (md.isBlank()) {
+                    throw IllegalStateException("El archivo SKILL.md está vacío.")
+                }
+                Result.success(md)
+            } catch (e: Exception) {
+                Result.failure(e)
+            }
+        }
+
+    fun installBundledSkill(skill: EnocSkill) {
+        val current = _state.value.installedSkills.toMutableList()
+        val existingIdx = current.indexOfFirst { it.id == skill.id }
+        val normalized = skill.copy(
+            trigger = ensureUniqueTrigger(skill.trigger, skill.id, current),
+            active = true,
+            installedAtMillis = System.currentTimeMillis(),
+        )
+        if (existingIdx >= 0) {
+            current[existingIdx] = normalized
+        } else {
+            current.add(0, normalized)
+        }
+        persistInstalled(current)
+    }
+
+    suspend fun installRemoteSkill(entry: RemoteSkillEntry, preloadedMarkdown: String? = null): Result<EnocSkill> {
+        _state.value = _state.value.copy(installingSkillId = entry.id)
+        return try {
+            val md = if (!preloadedMarkdown.isNullOrBlank()) {
+                preloadedMarkdown.take(MAX_SKILL_MARKDOWN_CHARS)
+            } else {
+                fetchRemoteSkillMarkdown(entry).getOrThrow()
+            }
+            val current = _state.value.installedSkills.toMutableList()
+            val skillId = "muse_${slugify(entry.id)}"
+            val parsed = parseSkillMarkdown(
+                rawMarkdown = md,
+                id = skillId,
+                fallbackName = entry.name,
+                fallbackCategory = entry.category,
+                fallbackDescription = entry.description,
+                source = SkillSource.COMMUNITY_MUSE,
+                attribution = "awesome-muse-skills (MIT)",
+                remotePath = entry.repoPath,
+            )
+            val unique = parsed.copy(
+                trigger = ensureUniqueTrigger(parsed.trigger, skillId, current),
+            )
+            val existingIdx = current.indexOfFirst { it.id == skillId }
+            if (existingIdx >= 0) {
+                current[existingIdx] = unique
+            } else {
+                current.add(0, unique)
+            }
+            persistInstalled(current)
+            Result.success(unique)
+        } catch (e: Exception) {
+            Result.failure(e)
+        } finally {
+            _state.value = _state.value.copy(installingSkillId = null)
+        }
+    }
+
+    fun importCustomSkillMarkdown(
+        rawMarkdown: String,
+        preferredName: String = "",
+        preferredTrigger: String = "",
+    ): Result<EnocSkill> {
+        val cleaned = rawMarkdown.replace("\u0000", "").trim().take(MAX_SKILL_MARKDOWN_CHARS)
+        if (cleaned.length < 20) {
+            return Result.failure(IllegalArgumentException("Pega un contenido SKILL.md válido (mín. 20 caracteres)."))
+        }
+        val current = _state.value.installedSkills.toMutableList()
+        val id = "custom_${System.currentTimeMillis()}"
+        val parsed = parseSkillMarkdown(
+            rawMarkdown = cleaned,
+            id = id,
+            fallbackName = preferredName.ifBlank { "Skill personalizada" },
+            fallbackCategory = "Propia",
+            fallbackDescription = "",
+            source = SkillSource.CUSTOM,
+            attribution = "Importada por el usuario",
+            remotePath = "",
+            preferredTrigger = preferredTrigger,
+        )
+        val unique = parsed.copy(
+            trigger = ensureUniqueTrigger(parsed.trigger, id, current),
+        )
+        current.add(0, unique)
+        persistInstalled(current)
+        return Result.success(unique)
+    }
+
+    fun toggleSkill(skillId: String) {
+        val updated = _state.value.installedSkills.map {
+            if (it.id == skillId) it.copy(active = !it.active) else it
+        }
+        persistInstalled(updated)
+    }
+
+    fun deleteSkill(skillId: String) {
+        val updated = _state.value.installedSkills.filterNot { it.id == skillId }
+        persistInstalled(updated)
+    }
+
+    private fun persistInstalled(list: List<EnocSkill>) {
+        _state.value = _state.value.copy(installedSkills = list)
+        runCatching {
+            val arr = JSONArray()
+            list.forEach { s ->
+                arr.put(
+                    JSONObject().apply {
+                        put("id", s.id)
+                        put("trigger", s.trigger)
+                        put("name", s.name)
+                        put("category", s.category)
+                        put("description", s.description)
+                        put("markdownBody", s.markdownBody)
+                        put("source", s.source.name)
+                        put("attribution", s.attribution)
+                        put("remotePath", s.remotePath)
+                        put("active", s.active)
+                        put("installedAtMillis", s.installedAtMillis)
+                    }
+                )
+            }
+            installedFile.writeText(arr.toString())
+        }
+    }
+
+    private fun loadInstalledFromDisk(): List<EnocSkill> {
+        if (!installedFile.exists()) {
+            // Seed 4 high-signal Spanish offline starter skills on first launch.
+            val starters = BundledEnocSkills.all
+                .filter { it.id in BundledEnocSkills.DEFAULT_STARTER_IDS }
+            runCatching {
+                val arr = JSONArray()
+                starters.forEach { s ->
+                    arr.put(
+                        JSONObject().apply {
+                            put("id", s.id)
+                            put("trigger", s.trigger)
+                            put("name", s.name)
+                            put("category", s.category)
+                            put("description", s.description)
+                            put("markdownBody", s.markdownBody)
+                            put("source", s.source.name)
+                            put("attribution", s.attribution)
+                            put("remotePath", s.remotePath)
+                            put("active", s.active)
+                            put("installedAtMillis", s.installedAtMillis)
+                        }
+                    )
+                }
+                installedFile.writeText(arr.toString())
+            }
+            return starters
+        }
+        return runCatching {
+            val arr = JSONArray(installedFile.readText())
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val o = arr.getJSONObject(i)
+                    val src = SkillSource.entries.firstOrNull { it.name == o.optString("source") }
+                        ?: SkillSource.CUSTOM
+                    add(
+                        EnocSkill(
+                            id = o.optString("id"),
+                            trigger = o.optString("trigger"),
+                            name = o.optString("name"),
+                            category = o.optString("category", "General"),
+                            description = o.optString("description"),
+                            markdownBody = o.optString("markdownBody"),
+                            source = src,
+                            attribution = o.optString("attribution"),
+                            remotePath = o.optString("remotePath"),
+                            active = o.optBoolean("active", true),
+                            installedAtMillis = o.optLong("installedAtMillis", 0L),
+                        )
+                    )
+                }
+            }.filter { it.id.isNotBlank() && it.trigger.isNotBlank() && it.markdownBody.isNotBlank() }
+        }.getOrDefault(emptyList())
+    }
+
+    private fun saveCatalogCacheToDisk(
+        list: List<RemoteSkillEntry>,
+        updatedAtMs: Long,
+        summary: String,
+    ) {
+        runCatching {
+            val arr = JSONArray()
+            list.forEach { e ->
+                arr.put(
+                    JSONObject().apply {
+                        put("id", e.id)
+                        put("name", e.name)
+                        put("category", e.category)
+                        put("description", e.description)
+                        put("rawUrl", e.rawUrl)
+                        put("repoPath", e.repoPath)
+                        put("sourceCollection", e.sourceCollection)
+                    }
+                )
+            }
+            val root = JSONObject().apply {
+                put("updatedAtMs", updatedAtMs)
+                put("summary", summary)
+                put("entries", arr)
+            }
+            catalogCacheFile.writeText(root.toString())
+        }
+    }
+
+    private fun loadCatalogCacheFromDisk(): Triple<List<RemoteSkillEntry>, Long, String> {
+        if (!catalogCacheFile.exists()) return Triple(emptyList(), 0L, "")
+        return runCatching {
+            val root = JSONObject(catalogCacheFile.readText())
+            val arr = root.optJSONArray("entries") ?: JSONArray()
+            val list = buildList {
+                for (i in 0 until arr.length()) {
+                    val o = arr.getJSONObject(i)
+                    val rawUrl = o.optString("rawUrl")
+                    if (rawUrl.startsWith("https://")) {
+                        add(
+                            RemoteSkillEntry(
+                                id = o.optString("id"),
+                                name = o.optString("name"),
+                                category = o.optString("category", "General"),
+                                description = o.optString("description"),
+                                rawUrl = rawUrl,
+                                repoPath = o.optString("repoPath"),
+                                sourceCollection = o.optString("sourceCollection", "Muse Hub"),
+                            )
+                        )
+                    }
+                }
+            }
+            Triple(list, root.optLong("updatedAtMs", 0L), root.optString("summary", ""))
+        }.getOrDefault(Triple(emptyList(), 0L, ""))
+    }
+
+    private fun parseCatalogJson(raw: String, sourceLabel: String): List<RemoteSkillEntry> {
+        val trimmed = raw.trim()
+        val array = when {
+            trimmed.startsWith("[") -> JSONArray(trimmed)
+            trimmed.startsWith("{") -> {
+                val obj = JSONObject(trimmed)
+                obj.optJSONArray("skills")
+                    ?: obj.optJSONArray("items")
+                    ?: obj.optJSONArray("data")
+                    ?: JSONArray()
+            }
+            else -> JSONArray()
+        }
+        val out = mutableListOf<RemoteSkillEntry>()
+        for (i in 0 until array.length()) {
+            val obj = array.optJSONObject(i) ?: continue
+            val rawName = obj.optString("name")
+                .ifBlank { obj.optString("title") }
+                .ifBlank { obj.optString("slug") }
+                .ifBlank { obj.optString("id") }
+                .trim()
+            val path = obj.optString("path")
+                .ifBlank { obj.optString("file") }
+                .ifBlank { obj.optString("skill_path") }
+                .trim()
+                .trimStart('/')
+            val rawUrl = obj.optString("rawUrl")
+                .ifBlank { obj.optString("raw_url") }
+                .let { explicit ->
+                    when {
+                        explicit.startsWith("https://") -> explicit
+                        path.isNotBlank() && path.endsWith(".md", ignoreCase = true) ->
+                            MUSE_REPO_RAW_BASE + path
+                        path.isNotBlank() -> "$MUSE_REPO_RAW_BASE$path/SKILL.md"
+                        rawName.isNotBlank() ->
+                            "${MUSE_REPO_RAW_BASE}skills/${slugify(rawName)}/SKILL.md"
+                        else -> ""
+                    }
+                }
+            if (rawUrl.isBlank() || !rawUrl.startsWith("https://")) continue
+
+            val displayName = rawName.ifBlank {
+                path.substringBeforeLast('/').substringAfterLast('/').replace('-', ' ')
+            }.trim().ifBlank { continue }
+            val desc = obj.optString("description")
+                .ifBlank { obj.optString("summary") }
+                .trim()
+                .take(280)
+            val category = obj.optString("category")
+                .ifBlank { obj.optString("group") }
+                .ifBlank { obj.optString("tag") }
+                .ifBlank {
+                    obj.optJSONArray("tags")?.optString(0).orEmpty()
+                }
+                .ifBlank { sourceLabel }
+                .trim()
+                .replaceFirstChar { it.titlecase(Locale.getDefault()) }
+            val id = slugify(path.ifBlank { displayName })
+            out.add(
+                RemoteSkillEntry(
+                    id = id,
+                    name = displayName.take(80),
+                    category = category.take(40),
+                    description = desc.ifBlank { "Playbook comunitario en formato SKILL.md (licencia MIT)." },
+                    rawUrl = rawUrl,
+                    repoPath = path.ifBlank { "skills/${slugify(displayName)}/SKILL.md" },
+                    sourceCollection = sourceLabel,
+                )
+            )
+        }
+        return out
+    }
+
+    private fun parseGitHubContentsFallback(raw: String): List<RemoteSkillEntry> {
+        val arr = JSONArray(raw)
+        val out = mutableListOf<RemoteSkillEntry>()
+        for (i in 0 until arr.length()) {
+            val obj = arr.optJSONObject(i) ?: continue
+            if (obj.optString("type") != "dir") continue
+            val folder = obj.optString("name").trim()
+            if (folder.isBlank()) continue
+            val pretty = folder.replace('-', ' ').replace('_', ' ')
+                .replaceFirstChar { it.titlecase(Locale.getDefault()) }
+            val path = "skills/$folder/SKILL.md"
+            out.add(
+                RemoteSkillEntry(
+                    id = slugify(folder),
+                    name = pretty.take(80),
+                    category = "Muse Hub",
+                    description = "Playbook SKILL.md obtenido directamente de aicodedecode/awesome-muse-skills (MIT).",
+                    rawUrl = MUSE_REPO_RAW_BASE + path,
+                    repoPath = path,
+                    sourceCollection = "GitHub",
+                )
+            )
+        }
+        return out
+    }
+
+    private fun fetchText(urlString: String, timeoutMs: Int): String {
+        val conn = (URL(urlString).openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"
+            connectTimeout = timeoutMs
+            readTimeout = timeoutMs
+            setRequestProperty("User-Agent", "EnocAndroid/10.9")
+            setRequestProperty("Accept", "application/json, text/plain, */*")
+        }
+        try {
+            val code = conn.responseCode
+            if (code !in 200..299) {
+                throw IllegalStateException("HTTP $code al consultar GitHub")
+            }
+            return conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    companion object {
+        fun toCustomCommand(skill: EnocSkill): CustomCommand {
+            return CustomCommand(
+                id = "skill_${skill.id}",
+                trigger = skill.trigger,
+                label = "${skill.name} · ${skill.category}",
+                instruction = skill.markdownBody,
+                active = skill.active,
+            )
+        }
+
+        fun parseSkillMarkdown(
+            rawMarkdown: String,
+            id: String,
+            fallbackName: String,
+            fallbackCategory: String,
+            fallbackDescription: String,
+            source: SkillSource,
+            attribution: String,
+            remotePath: String,
+            preferredTrigger: String = "",
+        ): EnocSkill {
+            val fmMatch = Regex("""^\s*---\s*\r?\n([\s\S]*?)\r?\n---\s*\r?\n?""").find(rawMarkdown)
+            val frontmatter = fmMatch?.groupValues?.getOrNull(1).orEmpty()
+            val bodyWithoutFm = if (fmMatch != null) rawMarkdown.removePrefix(fmMatch.value).trim() else rawMarkdown.trim()
+
+            fun yamlField(key: String): String {
+                val line = frontmatter.lines().firstOrNull {
+                    it.trimStart().startsWith("$key:", ignoreCase = true)
+                } ?: return ""
+                return line.substringAfter(':').trim().trim('"', '\'')
+            }
+
+            val headingTitle = bodyWithoutFm.lines()
+                .firstOrNull { it.trimStart().startsWith("# ") }
+                ?.removePrefix("#")
+                ?.trim()
+                .orEmpty()
+
+            val finalName = yamlField("name")
+                .ifBlank { fallbackName }
+                .ifBlank { headingTitle }
+                .ifBlank { "Enoc Skill" }
+                .take(72)
+            val finalCategory = yamlField("category")
+                .ifBlank { fallbackCategory }
+                .ifBlank { "General" }
+                .take(36)
+            val finalDesc = yamlField("description")
+                .ifBlank { fallbackDescription }
+                .ifBlank {
+                    bodyWithoutFm.lines()
+                        .firstOrNull { it.isNotBlank() && !it.trimStart().startsWith("#") }
+                        ?.trim()
+                        .orEmpty()
+                }
+                .take(260)
+            val triggerBase = preferredTrigger.ifBlank { finalName }
+            val normalizedTrigger = "/" + slugify(triggerBase).take(26).ifBlank { "skill" }
+
+            return EnocSkill(
+                id = id,
+                trigger = normalizedTrigger,
+                name = finalName,
+                category = finalCategory,
+                description = finalDesc.ifBlank { "Playbook SKILL.md listo para usar en el chat." },
+                markdownBody = rawMarkdown.take(MAX_SKILL_MARKDOWN_CHARS),
+                source = source,
+                attribution = attribution,
+                remotePath = remotePath,
+                active = true,
+                installedAtMillis = System.currentTimeMillis(),
+            )
+        }
+
+        private fun ensureUniqueTrigger(
+            desired: String,
+            skillId: String,
+            existing: List<EnocSkill>,
+        ): String {
+            val base = "/" + slugify(desired.removePrefix("/")).take(26).ifBlank { "skill" }
+            val otherTriggers = existing.filter { it.id != skillId }.map { it.trigger.lowercase(Locale.ROOT) }.toSet()
+            if (base.lowercase(Locale.ROOT) !in otherTriggers) return base
+            var idx = 2
+            while ("${base}_$idx".lowercase(Locale.ROOT) in otherTriggers && idx < 99) idx++
+            return "${base}_$idx"
+        }
+
+        private fun slugify(input: String): String {
+            val normalized = Normalizer.normalize(input, Normalizer.Form.NFD)
+                .replace(Regex("""\p{InCombiningDiacriticalMarks}+"""), "")
+            return normalized
+                .lowercase(Locale.ROOT)
+                .replace(Regex("""[^a-z0-9]+"""), "-")
+                .trim('-')
+                .ifBlank { "skill" }
+        }
+    }
+}
