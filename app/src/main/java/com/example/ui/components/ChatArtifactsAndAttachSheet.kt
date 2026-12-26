@@ -23,6 +23,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.BookmarkAdd
+import androidx.compose.material.icons.outlined.CloudUpload
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.FolderZip
@@ -384,6 +385,7 @@ fun GeneratedArtifactCard(
     onSave: () -> Unit,
     onShare: () -> Unit,
     modifier: Modifier = Modifier,
+    onSaveToDrive: (() -> Unit)? = null,
 ) {
     val bitmapPreview = remember(artifact.filePath) {
         if (artifact.kind == ArtifactKind.IMAGE) ArtifactGenerator.loadBitmapThumbnail(artifact) else null
@@ -452,8 +454,10 @@ fun GeneratedArtifactCard(
             }
 
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 TextButton(
                     onClick = onOpen,
@@ -478,6 +482,16 @@ fun GeneratedArtifactCard(
                     Icon(Icons.Outlined.Share, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(4.dp))
                     Text("Compartir", style = MaterialTheme.typography.labelMedium)
+                }
+                if (onSaveToDrive != null) {
+                    TextButton(
+                        onClick = onSaveToDrive,
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                    ) {
+                        Icon(Icons.Outlined.CloudUpload, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Drive", style = MaterialTheme.typography.labelMedium)
+                    }
                 }
             }
         }

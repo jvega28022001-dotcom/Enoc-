@@ -26,6 +26,7 @@ import androidx.work.WorkerParameters
 import com.example.MainActivity
 import com.example.R
 import com.example.data.EnocAiService
+import com.example.data.EnocDriveBridgeClient
 import com.example.data.LibraryDocument
 import com.example.data.MemoryItem
 import com.example.data.PersistentTask
@@ -398,6 +399,26 @@ class EnocTaskWorker(
                             "createdAt" to FieldValue.serverTimestamp(),
                         )
                     ).await()
+            }
+
+            runCatching {
+                val driveConfig = PreferencesManager(applicationContext).readDriveBridgeConfig()
+                if (driveConfig.isConfigured && driveConfig.autoSyncTasks) {
+                    val slug = task.title.lowercase(Locale.ROOT)
+                        .replace(Regex("[^a-z0-9]+"), "_")
+                        .trim('_')
+                        .take(40)
+                        .ifBlank { "tarea" }
+                    val tag = SimpleDateFormat("yyyy-MM-dd_HH-mm", Locale.US).format(Date(doneAtMs))
+                    EnocDriveBridgeClient().uploadTextFile(
+                        config = driveConfig,
+                        section = "Tareas 24-7",
+                        fileName = "${tag}_${slug}.md",
+                        mimeType = "text/markdown; charset=utf-8",
+                        textContent = "# ${task.title}\n\n$formattedResult",
+                        overwrite = false,
+                    )
+                }
             }
 
             NotificationHelper.showNotification(

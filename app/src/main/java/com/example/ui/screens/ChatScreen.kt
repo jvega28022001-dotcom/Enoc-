@@ -465,6 +465,9 @@ fun ChatScreen(
                                 onShare = {
                                     ArtifactGenerator.shareArtifact(context, artifact)
                                 },
+                                onSaveToDrive = if (localPrefs.driveBridgeConfig.isConfigured) {
+                                    { viewModel.uploadArtifactToDrive(artifact) }
+                                } else null,
                             )
                         }
                     }

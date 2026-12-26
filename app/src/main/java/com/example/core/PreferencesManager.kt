@@ -10,9 +10,20 @@ import androidx.datastore.preferences.preferencesDataStore
 import com.example.i18n.AppLanguage
 import com.example.ui.theme.ThemeMode
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 
 private val Context.enocDataStore: DataStore<Preferences> by preferencesDataStore(name = "enoc_local_prefs")
+
+data class DriveBridgeConfig(
+    val bridgeUrl: String = "",
+    val bridgeToken: String = "",
+    val autoSyncArtifacts: Boolean = true,
+    val autoSyncTasks: Boolean = true,
+) {
+    val isConfigured: Boolean
+        get() = bridgeUrl.trim().startsWith("https://script.google.com/") && bridgeToken.isNotBlank()
+}
 
 data class LocalPreferences(
     val themeMode: ThemeMode = ThemeMode.AUTO,
@@ -20,7 +31,19 @@ data class LocalPreferences(
     val biometricLockEnabled: Boolean = false,
     val notificationsEnabled: Boolean = true,
     val localWikipediaEnabled: Boolean = true,
-)
+    val driveBridgeUrl: String = "",
+    val driveBridgeToken: String = "",
+    val autoSyncArtifactsToDrive: Boolean = true,
+    val autoSyncTasksToDrive: Boolean = true,
+) {
+    val driveBridgeConfig: DriveBridgeConfig
+        get() = DriveBridgeConfig(
+            bridgeUrl = driveBridgeUrl,
+            bridgeToken = driveBridgeToken,
+            autoSyncArtifacts = autoSyncArtifactsToDrive,
+            autoSyncTasks = autoSyncTasksToDrive,
+        )
+}
 
 class PreferencesManager(private val context: Context) {
     private val themeKey = stringPreferencesKey("theme_mode")
@@ -28,6 +51,10 @@ class PreferencesManager(private val context: Context) {
     private val biometricKey = booleanPreferencesKey("biometric_lock")
     private val notificationsKey = booleanPreferencesKey("notifications_enabled")
     private val localWikiKey = booleanPreferencesKey("local_wikipedia_enabled")
+    private val driveBridgeUrlKey = stringPreferencesKey("drive_bridge_url")
+    private val driveBridgeTokenKey = stringPreferencesKey("drive_bridge_token")
+    private val autoSyncArtifactsKey = booleanPreferencesKey("auto_sync_artifacts_drive")
+    private val autoSyncTasksKey = booleanPreferencesKey("auto_sync_tasks_drive")
 
     val preferencesFlow: Flow<LocalPreferences> = context.enocDataStore.data.map { prefs ->
         val theme = ThemeMode.entries.firstOrNull { it.name == prefs[themeKey] } ?: ThemeMode.AUTO
@@ -38,7 +65,15 @@ class PreferencesManager(private val context: Context) {
             biometricLockEnabled = prefs[biometricKey] ?: false,
             notificationsEnabled = prefs[notificationsKey] ?: true,
             localWikipediaEnabled = prefs[localWikiKey] ?: true,
+            driveBridgeUrl = prefs[driveBridgeUrlKey] ?: "",
+            driveBridgeToken = prefs[driveBridgeTokenKey] ?: "",
+            autoSyncArtifactsToDrive = prefs[autoSyncArtifactsKey] ?: true,
+            autoSyncTasksToDrive = prefs[autoSyncTasksKey] ?: true,
         )
+    }
+
+    suspend fun readDriveBridgeConfig(): DriveBridgeConfig {
+        return preferencesFlow.first().driveBridgeConfig
     }
 
     suspend fun setThemeMode(mode: ThemeMode) {
@@ -59,5 +94,26 @@ class PreferencesManager(private val context: Context) {
 
     suspend fun setLocalWikipediaEnabled(enabled: Boolean) {
         context.enocDataStore.edit { it[localWikiKey] = enabled }
+    }
+
+    suspend fun setDriveBridgeConfig(
+        url: String,
+        token: String,
+        autoSyncArtifacts: Boolean,
+        autoSyncTasks: Boolean,
+    ) {
+        context.enocDataStore.edit {
+            it[driveBridgeUrlKey] = url.trim()
+            it[driveBridgeTokenKey] = token.trim()
+            it[autoSyncArtifactsKey] = autoSyncArtifacts
+            it[autoSyncTasksKey] = autoSyncTasks
+        }
+    }
+
+    suspend fun clearDriveBridgeConfig() {
+        context.enocDataStore.edit {
+            it[driveBridgeUrlKey] = ""
+            it[driveBridgeTokenKey] = ""
+        }
     }
 }

@@ -43,5 +43,7 @@ jobs:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          ENOC_DRIVE_BRIDGE_URL: ${{ secrets.ENOC_DRIVE_BRIDGE_URL }}
+          ENOC_DRIVE_BRIDGE_TOKEN: ${{ secrets.ENOC_DRIVE_BRIDGE_TOKEN }}
           FORCE_RUN: ${{ github.event.inputs.force_run || 'false' }}
         run: node cloud-worker/enoc_cloud_worker.mjs

@@ -534,6 +534,51 @@ async function synthesizeTask(task, searchOutcome, settings, memories) {
   );
 }
 
+async function saveReportToDriveBridge(task, markdownReport, doneAtMs) {
+  const bridgeUrl = env('ENOC_DRIVE_BRIDGE_URL');
+  const bridgeToken = env('ENOC_DRIVE_BRIDGE_TOKEN');
+  if (!bridgeUrl || !bridgeToken || !bridgeUrl.startsWith('https://script.google.com/')) {
+    return;
+  }
+  const slug = String(task.title || 'tarea')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .slice(0, 42) || 'tarea';
+  const dateTag = new Date(doneAtMs).toISOString().slice(0, 16).replace(/[:T]/g, '-');
+  const fileName = `${dateTag}_${slug}.md`;
+
+  try {
+    const res = await fetch(bridgeUrl, {
+      method: 'POST',
+      redirect: 'follow',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        token: bridgeToken,
+        action: 'upload_file',
+        section: 'Tareas 24-7',
+        fileName,
+        mimeType: 'text/markdown; charset=utf-8',
+        textContent: `# ${task.title}\n\n${markdownReport}`,
+        overwrite: false,
+      }),
+      signal: AbortSignal.timeout(25_000),
+    });
+    if (!res.ok) {
+      console.warn(`Drive bridge HTTP ${res.status} for task ${task.id}`);
+      return;
+    }
+    const data = await res.json();
+    if (data?.ok) {
+      console.log(`Saved report to Google Drive: Tareas 24-7/${fileName}`);
+    } else {
+      console.warn(`Drive bridge declined: ${data?.error || 'unknown error'}`);
+    }
+  } catch (err) {
+    console.warn(`Drive bridge upload skipped: ${err.message}`);
+  }
+}
+
 // ---- Main Entrypoint ----
 
 async function main() {
@@ -609,6 +654,8 @@ async function main() {
         progressPercent: 100,
         lastResult: finalResult,
       });
+
+      await saveReportToDriveBridge(task, finalResult, doneAtMs);
 
       await writeAuditLog(
         baseUrl,

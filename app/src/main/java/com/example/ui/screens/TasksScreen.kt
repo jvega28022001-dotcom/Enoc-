@@ -47,7 +47,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.SecondaryTabRow
+import androidx.compose.material3.SecondaryScrollableTabRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Tab
@@ -103,6 +103,9 @@ fun TasksScreen(
     val auditUi by viewModel.auditLogsState.collectAsStateWithLifecycle()
     val runningTaskIds by viewModel.runningTaskIds.collectAsStateWithLifecycle()
     val testingConnectorIds by viewModel.testingConnectorIds.collectAsStateWithLifecycle()
+    val driveState by viewModel.driveState.collectAsStateWithLifecycle()
+    val localPrefs by viewModel.localPreferences.collectAsStateWithLifecycle()
+    val artifacts by viewModel.artifacts.collectAsStateWithLifecycle()
 
     val tasks = (tasksUi as? UiState.Success)?.data.orEmpty()
     val connectors = (connectorsUi as? UiState.Success)?.data.orEmpty()
@@ -112,6 +115,7 @@ fun TasksScreen(
     var showNewTaskDialog by remember { mutableStateOf(false) }
     var showNewConnectorDialog by remember { mutableStateOf(false) }
     var showHybridDialog by remember { mutableStateOf(false) }
+    var showDriveConfigDialog by remember { mutableStateOf(false) }
 
     LaunchedEffect(tasks, currentLanguage) {
         if (tasks.isNotEmpty()) {
@@ -161,10 +165,23 @@ fun TasksScreen(
                             Spacer(Modifier.width(4.dp))
                             Text(strings.newConnector)
                         }
+                    } else if (selectedTab == 3) {
+                        Button(
+                            onClick = { showDriveConfigDialog = true },
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.testTag("drive_header_config_button"),
+                        ) {
+                            Icon(Icons.Outlined.CloudQueue, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(if (localPrefs.driveBridgeConfig.isConfigured) "Ajustes" else "Conectar")
+                        }
                     }
                 }
 
-                SecondaryTabRow(selectedTabIndex = selectedTab) {
+                SecondaryScrollableTabRow(
+                    selectedTabIndex = selectedTab,
+                    edgePadding = 12.dp,
+                ) {
                     Tab(
                         selected = selectedTab == 0,
                         onClick = { selectedTab = 0 },
@@ -179,6 +196,15 @@ fun TasksScreen(
                         selected = selectedTab == 2,
                         onClick = { selectedTab = 2 },
                         text = { Text("${strings.tabAudit} (${logs.size})", maxLines = 1) },
+                    )
+                    Tab(
+                        selected = selectedTab == 3,
+                        onClick = { selectedTab = 3 },
+                        text = {
+                            val badge = if (driveState.files.isNotEmpty()) " (${driveState.files.size})" else ""
+                            Text("Drive$badge", maxLines = 1)
+                        },
+                        modifier = Modifier.testTag("tab_google_drive"),
                     )
                 }
             }
@@ -247,7 +273,7 @@ fun TasksScreen(
                 }
             }
 
-            else -> {
+            2 -> {
                 if (logs.isEmpty()) {
                     EnocEmptyState(
                         icon = Icons.Outlined.Shield,
@@ -264,6 +290,18 @@ fun TasksScreen(
                         }
                     }
                 }
+            }
+
+            else -> {
+                DriveWorkspaceTabContent(
+                    viewModel = viewModel,
+                    driveState = driveState,
+                    driveConfig = localPrefs.driveBridgeConfig,
+                    artifacts = artifacts,
+                    showConfigDialog = showDriveConfigDialog,
+                    onOpenConfigDialog = { showDriveConfigDialog = true },
+                    onDismissConfigDialog = { showDriveConfigDialog = false },
+                )
             }
         }
     }

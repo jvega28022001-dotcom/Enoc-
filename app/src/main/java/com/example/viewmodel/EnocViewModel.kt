@@ -27,7 +27,10 @@ import com.example.data.ConnectorPermission
 import com.example.data.Conversation
 import com.example.data.CustomCommand
 import com.example.data.EffortLevel
+import com.example.data.DriveFileItem
+import com.example.data.DriveWorkspaceUiState
 import com.example.data.EnocAiService
+import com.example.data.EnocDriveBridgeClient
 import com.example.data.EnocProjectActionType
 import com.example.data.EnocRepository
 import com.example.data.EnocSkill
@@ -164,6 +167,10 @@ class EnocViewModel(
     private val skillsStore = EnocSkillsStore(appContext)
     val skillsState: StateFlow<SkillsHubState> = skillsStore.state
 
+    private val driveBridgeClient = EnocDriveBridgeClient()
+    private val _driveState = MutableStateFlow(DriveWorkspaceUiState())
+    val driveState: StateFlow<DriveWorkspaceUiState> = _driveState.asStateFlow()
+
     private val voiceSynthesizer = EnocVoiceSynthesizer(appContext)
     val voiceState: StateFlow<VoicePlaybackState> = voiceSynthesizer.state
 
@@ -230,6 +237,206 @@ class EnocViewModel(
     fun deleteInstalledSkill(skillId: String) {
         skillsStore.deleteSkill(skillId)
         showMessage("Skill desinstalada")
+    }
+
+    // ---- Google Drive Permanent Workspace (Free Apps Script Bridge) ----
+
+    fun saveAndConnectDriveBridge(
+        url: String,
+        token: String,
+        autoSyncArtifacts: Boolean,
+        autoSyncTasks: Boolean,
+    ) {
+        viewModelScope.launch {
+            prefsManager.setDriveBridgeConfig(url, token, autoSyncArtifacts, autoSyncTasks)
+            val cfg = com.example.core.DriveBridgeConfig(url, token, autoSyncArtifacts, autoSyncTasks)
+            _driveState.value = _driveState.value.copy(isBusy = true, errorMessage = null)
+            val initRes = driveBridgeClient.ensureStructure(cfg)
+            initRes.onSuccess { snap ->
+                _driveState.value = _driveState.value.copy(
+                    isBusy = false,
+                    isConnected = true,
+                    rootFolderUrl = snap.rootFolderUrl,
+                    sections = snap.sections,
+                    lastSyncedAtMs = System.currentTimeMillis(),
+                    errorMessage = null,
+                )
+                showMessage("Google Drive conectado · secciones de Enoc Workspace listas")
+                refreshDriveFiles()
+            }.onFailure { err ->
+                _driveState.value = _driveState.value.copy(
+                    isBusy = false,
+                    isConnected = false,
+                    errorMessage = err.localizedMessage ?: "No se pudo conectar al puente Apps Script",
+                )
+                showMessage(err.localizedMessage ?: "Error al conectar Google Drive")
+            }
+        }
+    }
+
+    fun disconnectDriveBridge() {
+        viewModelScope.launch {
+            prefsManager.clearDriveBridgeConfig()
+            _driveState.value = DriveWorkspaceUiState()
+            showMessage("Google Drive desconectado de Enoc")
+        }
+    }
+
+    fun refreshDriveFiles(sectionFilter: String? = null) {
+        viewModelScope.launch {
+            val cfg = localPreferences.value.driveBridgeConfig
+            if (!cfg.isConfigured) return@launch
+            _driveState.value = _driveState.value.copy(isBusy = true, errorMessage = null)
+            val res = driveBridgeClient.listFiles(cfg, sectionFilter)
+            res.onSuccess { snap ->
+                _driveState.value = _driveState.value.copy(
+                    isBusy = false,
+                    isConnected = true,
+                    rootFolderUrl = snap.rootFolderUrl,
+                    sections = snap.sections,
+                    files = snap.files,
+                    lastSyncedAtMs = System.currentTimeMillis(),
+                    errorMessage = null,
+                )
+            }.onFailure { err ->
+                _driveState.value = _driveState.value.copy(
+                    isBusy = false,
+                    errorMessage = err.localizedMessage ?: "No se pudo listar Enoc Workspace",
+                )
+            }
+        }
+    }
+
+    fun createDriveSection(name: String) {
+        viewModelScope.launch {
+            val cfg = localPreferences.value.driveBridgeConfig
+            _driveState.value = _driveState.value.copy(isBusy = true, errorMessage = null)
+            val res = driveBridgeClient.createSection(cfg, name)
+            res.onSuccess { createdName ->
+                showMessage("Sección \"$createdName\" creada en Google Drive")
+                refreshDriveFiles()
+            }.onFailure { err ->
+                _driveState.value = _driveState.value.copy(isBusy = false, errorMessage = err.localizedMessage)
+                showMessage(err.localizedMessage ?: "No se pudo crear la sección")
+            }
+        }
+    }
+
+    fun writeNoteToDrive(section: String, title: String, content: String) {
+        viewModelScope.launch {
+            val cfg = localPreferences.value.driveBridgeConfig
+            val safeName = if (title.endsWith(".md", ignoreCase = true) || title.endsWith(".txt", ignoreCase = true)) {
+                title
+            } else {
+                "$title.md"
+            }
+            _driveState.value = _driveState.value.copy(isBusy = true, errorMessage = null)
+            val res = driveBridgeClient.uploadTextFile(
+                config = cfg,
+                section = section,
+                fileName = safeName,
+                mimeType = "text/markdown; charset=utf-8",
+                textContent = content,
+                overwrite = false,
+            )
+            res.onSuccess {
+                showMessage("Guardado en Drive: $section/$safeName")
+                refreshDriveFiles()
+            }.onFailure { err ->
+                _driveState.value = _driveState.value.copy(isBusy = false, errorMessage = err.localizedMessage)
+                showMessage(err.localizedMessage ?: "No se pudo escribir en Drive")
+            }
+        }
+    }
+
+    fun uploadArtifactToDrive(artifact: GeneratedArtifact, silentIfUnconfigured: Boolean = false) {
+        val cfg = localPreferences.value.driveBridgeConfig
+        if (!cfg.isConfigured) {
+            if (!silentIfUnconfigured) {
+                showMessage("Configura Google Drive primero en Tareas → Drive")
+            }
+            return
+        }
+        viewModelScope.launch {
+            val section = EnocDriveBridgeClient.sectionForArtifact(artifact.kind)
+            val file = java.io.File(artifact.filePath)
+            val res = driveBridgeClient.uploadBinaryFile(
+                config = cfg,
+                section = section,
+                fileName = artifact.fileName,
+                mimeType = artifact.mimeType,
+                file = file,
+                overwrite = true,
+            )
+            res.onSuccess {
+                if (!silentIfUnconfigured) {
+                    showMessage("Subido a Drive: $section/${artifact.fileName}")
+                }
+            }.onFailure { err ->
+                if (!silentIfUnconfigured) {
+                    showMessage(err.localizedMessage ?: "No se pudo subir a Drive")
+                }
+            }
+        }
+    }
+
+    fun uploadAllArtifactsToDrive() {
+        val cfg = localPreferences.value.driveBridgeConfig
+        val list = _artifacts.value
+        if (!cfg.isConfigured || list.isEmpty()) return
+        viewModelScope.launch {
+            _driveState.value = _driveState.value.copy(isBusy = true, errorMessage = null)
+            var okCount = 0
+            list.take(25).forEach { art ->
+                val sec = EnocDriveBridgeClient.sectionForArtifact(art.kind)
+                val res = driveBridgeClient.uploadBinaryFile(
+                    config = cfg,
+                    section = sec,
+                    fileName = art.fileName,
+                    mimeType = art.mimeType,
+                    file = java.io.File(art.filePath),
+                    overwrite = true,
+                )
+                if (res.isSuccess) okCount++
+            }
+            showMessage("Respaldados $okCount de ${list.take(25).size} artefactos en Drive")
+            refreshDriveFiles()
+        }
+    }
+
+    fun moveDriveFile(item: DriveFileItem, targetSection: String) {
+        viewModelScope.launch {
+            val cfg = localPreferences.value.driveBridgeConfig
+            _driveState.value = _driveState.value.copy(isBusy = true)
+            val res = driveBridgeClient.moveFile(cfg, item.id, targetSection)
+            res.onSuccess {
+                showMessage("Movido a $targetSection")
+                refreshDriveFiles()
+            }.onFailure { err ->
+                _driveState.value = _driveState.value.copy(isBusy = false, errorMessage = err.localizedMessage)
+                showMessage(err.localizedMessage ?: "No se pudo mover el archivo")
+            }
+        }
+    }
+
+    fun trashDriveFile(item: DriveFileItem) {
+        viewModelScope.launch {
+            val cfg = localPreferences.value.driveBridgeConfig
+            _driveState.value = _driveState.value.copy(isBusy = true)
+            val res = driveBridgeClient.trashFile(cfg, item.id)
+            res.onSuccess {
+                showMessage("Enviado a papelera de Drive")
+                refreshDriveFiles()
+            }.onFailure { err ->
+                _driveState.value = _driveState.value.copy(isBusy = false, errorMessage = err.localizedMessage)
+                showMessage(err.localizedMessage ?: "No se pudo eliminar")
+            }
+        }
+    }
+
+    suspend fun readDriveFilePreview(fileId: String): Result<String> {
+        val cfg = localPreferences.value.driveBridgeConfig
+        return driveBridgeClient.readFile(cfg, fileId).map { it.content }
     }
 
     val networkStatus: StateFlow<NetworkStatus> = NetworkMonitor.observe(appContext)
@@ -496,6 +703,10 @@ class EnocViewModel(
 
     private fun registerArtifact(artifact: GeneratedArtifact) {
         _artifacts.value = listOf(artifact) + _artifacts.value.filterNot { it.id == artifact.id }
+        val cfg = localPreferences.value.driveBridgeConfig
+        if (cfg.isConfigured && cfg.autoSyncArtifacts) {
+            uploadArtifactToDrive(artifact, silentIfUnconfigured = true)
+        }
     }
 
     fun sendChatMessage(rawPrompt: String, language: AppLanguage) {
