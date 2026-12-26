@@ -15,6 +15,28 @@ import kotlinx.coroutines.flow.map
 
 private val Context.enocDataStore: DataStore<Preferences> by preferencesDataStore(name = "enoc_local_prefs")
 
+enum class TriadOrchestrationMode(
+    val labelEs: String,
+    val shortLabelEs: String,
+    val descriptionEs: String,
+) {
+    FAST(
+        labelEs = "Rápido",
+        shortLabelEs = "Rápido",
+        descriptionEs = "1 nodo por rotación para mínima latencia y máximo ahorro de cuota gratuita.",
+    ),
+    BALANCED(
+        labelEs = "Equilibrado",
+        shortLabelEs = "Equilibrado",
+        descriptionEs = "Órgano principal en tríada (A⇄B→C) + intercambio con 1 órgano par y la Esfera Local.",
+    ),
+    FULL_TRIAD(
+        labelEs = "Tríada Completa",
+        shortLabelEs = "3×3 Full",
+        descriptionEs = "Múltiples órganos en tríada interna (A⇄B→C) + malla cruzada + Esfera Local 3×3.",
+    ),
+}
+
 data class DriveBridgeConfig(
     val bridgeUrl: String = "",
     val bridgeToken: String = "",
@@ -31,6 +53,7 @@ data class LocalPreferences(
     val biometricLockEnabled: Boolean = false,
     val notificationsEnabled: Boolean = true,
     val localWikipediaEnabled: Boolean = true,
+    val triadOrchestrationMode: TriadOrchestrationMode = TriadOrchestrationMode.BALANCED,
     val driveBridgeUrl: String = "",
     val driveBridgeToken: String = "",
     val autoSyncArtifactsToDrive: Boolean = true,
@@ -51,6 +74,7 @@ class PreferencesManager(private val context: Context) {
     private val biometricKey = booleanPreferencesKey("biometric_lock")
     private val notificationsKey = booleanPreferencesKey("notifications_enabled")
     private val localWikiKey = booleanPreferencesKey("local_wikipedia_enabled")
+    private val triadModeKey = stringPreferencesKey("triad_orchestration_mode")
     private val driveBridgeUrlKey = stringPreferencesKey("drive_bridge_url")
     private val driveBridgeTokenKey = stringPreferencesKey("drive_bridge_token")
     private val autoSyncArtifactsKey = booleanPreferencesKey("auto_sync_artifacts_drive")
@@ -59,12 +83,15 @@ class PreferencesManager(private val context: Context) {
     val preferencesFlow: Flow<LocalPreferences> = context.enocDataStore.data.map { prefs ->
         val theme = ThemeMode.entries.firstOrNull { it.name == prefs[themeKey] } ?: ThemeMode.AUTO
         val lang = AppLanguage.entries.firstOrNull { it.name == prefs[langKey] } ?: AppLanguage.ES
+        val triadMode = TriadOrchestrationMode.entries.firstOrNull { it.name == prefs[triadModeKey] }
+            ?: TriadOrchestrationMode.BALANCED
         LocalPreferences(
             themeMode = theme,
             language = lang,
             biometricLockEnabled = prefs[biometricKey] ?: false,
             notificationsEnabled = prefs[notificationsKey] ?: true,
             localWikipediaEnabled = prefs[localWikiKey] ?: true,
+            triadOrchestrationMode = triadMode,
             driveBridgeUrl = prefs[driveBridgeUrlKey] ?: "",
             driveBridgeToken = prefs[driveBridgeTokenKey] ?: "",
             autoSyncArtifactsToDrive = prefs[autoSyncArtifactsKey] ?: true,
@@ -94,6 +121,10 @@ class PreferencesManager(private val context: Context) {
 
     suspend fun setLocalWikipediaEnabled(enabled: Boolean) {
         context.enocDataStore.edit { it[localWikiKey] = enabled }
+    }
+
+    suspend fun setTriadOrchestrationMode(mode: TriadOrchestrationMode) {
+        context.enocDataStore.edit { it[triadModeKey] = mode.name }
     }
 
     suspend fun setDriveBridgeConfig(

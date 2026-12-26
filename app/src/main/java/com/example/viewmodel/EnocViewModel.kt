@@ -19,6 +19,7 @@ import com.example.core.ProjectAttachmentMeta
 import com.example.core.ProjectMediaStore
 import com.example.core.TaskExecutionHeader
 import com.example.core.TaskScheduler
+import com.example.core.TriadOrchestrationMode
 import com.example.data.ApiConnector
 import com.example.data.ApiConnectorClient
 import com.example.data.AuditLog
@@ -1040,6 +1041,7 @@ class EnocViewModel(
                             libraryDocs = libraryDocs,
                             projectPages = cachedProjects,
                             localWikiArticles = localWikiExchange,
+                            triadMode = localPreferences.value.triadOrchestrationMode,
                             onDelta = { accumulated ->
                                 _chatUiState.value = _chatUiState.value.copy(streamingText = accumulated)
                             },
@@ -1108,6 +1110,7 @@ class EnocViewModel(
                             activeCommand = matchedCommand,
                             projectPages = cachedProjects,
                             localWikiArticles = localWikiExchange,
+                            triadMode = localPreferences.value.triadOrchestrationMode,
                             onDelta = { accumulated ->
                                 _chatUiState.value = _chatUiState.value.copy(streamingText = accumulated)
                             },
@@ -1471,6 +1474,13 @@ class EnocViewModel(
                 "Búsqueda de Enoc en Wikipedia Local desactivada"
             }
             showMessage(statusMsg)
+        }
+    }
+
+    fun setTriadOrchestrationMode(mode: TriadOrchestrationMode) {
+        viewModelScope.launch {
+            prefsManager.setTriadOrchestrationMode(mode)
+            showMessage("Orquestación triádica: ${mode.labelEs}")
         }
     }
 

@@ -5,6 +5,7 @@ import android.util.Log
 import com.example.core.AttachmentKind
 import com.example.core.ChatAttachment
 import com.example.core.DocumentExtractor
+import com.example.core.TriadOrchestrationMode
 import com.example.i18n.AppLanguage
 import com.google.firebase.Firebase
 import com.google.firebase.ai.GenerativeModel
@@ -101,6 +102,14 @@ data class ZipBundleSpec(
     val latencyMs: Long,
 )
 
+data class OrganExecutionTrace(
+    val organId: String,
+    val label: String,
+    val passesCompleted: Int,
+    val totalSlots: Int = 3,
+    val isSynthesizer: Boolean = false,
+)
+
 data class SphereExecutionSnapshot(
     val modeLabel: String = "En espera",
     val onlineNodesUsed: List<String> = emptyList(),
@@ -110,15 +119,18 @@ data class SphereExecutionSnapshot(
     val webSourcesCount: Int = 0,
     val offlineOnly: Boolean = false,
     val timestampMs: Long = 0L,
+    val organsActive: List<OrganExecutionTrace> = emptyList(),
+    val totalOnlineMicroNodes: Int = 0,
+    val totalLocalMicroNodes: Int = 9,
+    val orchestrationMode: String = TriadOrchestrationMode.BALANCED.labelEs,
 )
 
 /**
- * Unified AI Sphere & Multi-Source Web Search Orchestrator for Enoc:
- * - Right Sphere (Free Online AI Mesh): Billing-free Gemini pool (4 Hydrogen, Helium, 3.8 Flash, 3.6 Flash,
- *   3.5 Flash-Lite) + zero-key community mesh (Pollinations, AI Horde), supporting both Rotation and
- *   parallel multi-model collaborative synthesis.
- * - Left Sphere (100% Local Triad): Recuperador BM25/FTS4 <-> Analista Semántico <-> Sintetizador Editorial
- *   across Proyectos, Biblioteca Viva, and Wikipedia Local.
+ * Unified Dual-Sphere Nested Triad Orchestrator for Enoc:
+ * - Upper Sphere (Free Online AI Organs): 9 organs × 3 identical-model nodes (A: Explorador,
+ *   B: Contrastador, C: Refinador) rotating and interacting in an all-to-all mesh.
+ * - Lower Sphere (100% Local 3×3 Organs): 3 local organs × 3 micro-nodes = 9 on-device nodes
+ *   covering Proyectos, Biblioteca Viva, and Wikipedia Local.
  * - Research Exchange: 11+ zero-key web/academic/news/RSS/Jina Reader modules feeding the Online Sphere.
  */
 class EnocAiService(
@@ -134,14 +146,26 @@ class EnocAiService(
 
     fun recordOfflineTriadSnapshot(analysis: LocalTriadAnalysis) {
         _lastSphereSnapshot.value = SphereExecutionSnapshot(
-            modeLabel = "Tríada Local (Offline)",
+            modeLabel = "Esfera Local 3×3 (Offline)",
             onlineNodesUsed = emptyList(),
-            synthesizerNode = "Sintetizador Editorial Local",
+            synthesizerNode = "Órgano Local 3 · Sintetizador",
             localTriadHits = analysis.totalHits,
             localTriadCrossLinks = analysis.crossLinks.size,
             webSourcesCount = 0,
             offlineOnly = true,
             timestampMs = System.currentTimeMillis(),
+            organsActive = analysis.organTraces.map {
+                OrganExecutionTrace(
+                    organId = it.organId,
+                    label = it.organName,
+                    passesCompleted = it.microNodeCodes.size,
+                    totalSlots = 3,
+                    isSynthesizer = it.organId == "local_synthesizer",
+                )
+            },
+            totalOnlineMicroNodes = 0,
+            totalLocalMicroNodes = analysis.totalMicroNodesExecuted,
+            orchestrationMode = "Solo Local",
         )
     }
 
@@ -206,6 +230,15 @@ class EnocAiService(
         MODEL_FLASH_36 -> "3.6-Flash"
         MODEL_FLASH_LITE -> "3.5-Lite"
         else -> modelName.removePrefix("gemini-")
+    }
+
+    private fun organIdForModel(modelName: String): String = when (modelName) {
+        MODEL_HYDROGEN -> "gemini_hydrogen"
+        MODEL_HELIUM -> "gemini_helium"
+        MODEL_FLASH_38 -> "gemini_flash_38"
+        MODEL_FLASH_36 -> "gemini_flash_36"
+        MODEL_FLASH_LITE -> "gemini_flash_lite"
+        else -> modelName
     }
 
     private fun isFailoverEligible(e: Exception): Boolean {
@@ -311,11 +344,175 @@ class EnocAiService(
         throw lastError ?: IllegalStateException("Gemini temporalmente ocupado")
     }
 
+    private data class OrganRunOutput(
+        val candidate: ModelCandidate,
+        val text: String,
+        val passesCompleted: Int,
+    )
+
+    private data class CollaborativeMeshOutput(
+        val text: String,
+        val organTraces: List<OrganExecutionTrace>,
+        val synthesizerLabel: String,
+    ) {
+        val usedLabels: List<String> get() = organTraces.map { it.label }
+        val totalPasses: Int get() = organTraces.sumOf { it.passesCompleted }
+    }
+
     /**
-     * Collaborative Free Online AI Mesh:
-     * Executes 2-3 independent active zero-key Gemini nodes in parallel to draft perspectives,
-     * then converges them through a synthesizer node so the final answer benefits from real
-     * cross-model interaction. Gracefully degrades to a single verified node if peers are busy.
+     * Executes a single IA Organ as a true 3-node internal Triad using the EXACT SAME underlying model:
+     *   - Node A (Explorador): Primary focused response grounded in Web/Deep Research + Local 3×3 dossier.
+     *   - Node B (Contrastador): Independent critical/verification pass looking for gaps & precision.
+     *   - Node C (Refinador): Converges A + B into one clean organ-level consensus output.
+     * Gracefully degrades to 1 or 2 passes if free-tier rate limits or timeouts occur.
+     */
+    private suspend fun runTriadOrgan(
+        node: ModelCandidate,
+        systemText: String,
+        userContent: Content,
+        geminiHistory: List<Content>,
+        originalUserPrompt: String,
+        runFullInternalTriad: Boolean,
+    ): OrganRunOutput? {
+        val label = shortModelLabel(node.modelName)
+        if (!runFullInternalTriad) {
+            return try {
+                val model = buildFreeTierModel(node.modelName, node.thinkingLevel, systemText)
+                val text = withTimeoutOrNull(MESH_DRAFT_TIMEOUT_MS) {
+                    val chat = model.startChat(history = geminiHistory)
+                    val buf = StringBuilder()
+                    chat.sendMessageStream(userContent).collect { chunk ->
+                        val d = chunk.text
+                        if (!d.isNullOrEmpty()) buf.append(d)
+                    }
+                    buf.toString().trim()
+                }
+                if (!text.isNullOrBlank()) {
+                    modelCooldownUntil.remove(node.modelName)
+                    OrganRunOutput(node, text, passesCompleted = 1)
+                } else {
+                    modelCooldownUntil[node.modelName] = System.currentTimeMillis() + 25_000L
+                    null
+                }
+            } catch (e: CancellationException) {
+                if (e !is TimeoutCancellationException) throw e
+                modelCooldownUntil[node.modelName] = System.currentTimeMillis() + 25_000L
+                null
+            } catch (e: Exception) {
+                val msgLower = e.message.orEmpty().lowercase()
+                if ("app check" in msgLower || "403" in msgLower) throw e
+                val coolMs = if ("404" in msgLower || "not found" in msgLower) 600_000L else MODEL_COOLDOWN_MS
+                modelCooldownUntil[node.modelName] = System.currentTimeMillis() + coolMs
+                Log.w(TAG, "Organ $label single pass skipped: ${e.localizedMessage}")
+                null
+            }
+        }
+
+        // Phase A & B: Run 2 role-specialized passes on the EXACT SAME model in parallel
+        val criticPrompt = buildString {
+            appendLine("[Rol interno B · Contrastador del Órgano $label]")
+            appendLine("Analiza de forma breve, crítica y directa la solicitud del usuario. Señala hechos verificables, matices importantes, posibles errores comunes, riesgos o vacíos que no deben faltar en la respuesta final.")
+            appendLine("Solicitud: ${originalUserPrompt.take(1_400)}")
+        }
+
+        val (draftA, draftB) = coroutineScope {
+            val aJob = async {
+                try {
+                    val modelA = buildFreeTierModel(node.modelName, node.thinkingLevel, systemText)
+                    withTimeoutOrNull(MESH_DRAFT_TIMEOUT_MS) {
+                        val chat = modelA.startChat(history = geminiHistory)
+                        val buf = StringBuilder()
+                        chat.sendMessageStream(userContent).collect { chunk ->
+                            val d = chunk.text
+                            if (!d.isNullOrEmpty()) buf.append(d)
+                        }
+                        buf.toString().trim()
+                    }
+                } catch (e: CancellationException) {
+                    if (e !is TimeoutCancellationException) throw e
+                    null
+                } catch (e: Exception) {
+                    val msgLower = e.message.orEmpty().lowercase()
+                    if ("app check" in msgLower || "403" in msgLower) throw e
+                    val coolMs = if ("404" in msgLower || "not found" in msgLower) 600_000L else MODEL_COOLDOWN_MS
+                    modelCooldownUntil[node.modelName] = System.currentTimeMillis() + coolMs
+                    Log.w(TAG, "Organ $label Node A skipped: ${e.localizedMessage}")
+                    null
+                }
+            }
+            val bJob = async {
+                try {
+                    val modelB = buildFreeTierModel(node.modelName, ThinkingLevel.LOW, systemText)
+                    withTimeoutOrNull(MESH_DRAFT_TIMEOUT_MS) {
+                        val buf = StringBuilder()
+                        modelB.generateContentStream(criticPrompt).collect { chunk ->
+                            val d = chunk.text
+                            if (!d.isNullOrEmpty()) buf.append(d)
+                        }
+                        buf.toString().trim()
+                    }
+                } catch (e: CancellationException) {
+                    if (e !is TimeoutCancellationException) throw e
+                    null
+                } catch (e: Exception) {
+                    val msgLower = e.message.orEmpty().lowercase()
+                    if ("app check" in msgLower || "403" in msgLower) throw e
+                    Log.w(TAG, "Organ $label Node B skipped: ${e.localizedMessage}")
+                    null
+                }
+            }
+            aJob.await() to bJob.await()
+        }
+
+        if (draftA.isNullOrBlank() && draftB.isNullOrBlank()) {
+            return null
+        }
+        modelCooldownUntil.remove(node.modelName)
+        if (draftA.isNullOrBlank()) {
+            return OrganRunOutput(node, draftB!!.trim(), passesCompleted = 1)
+        }
+        if (draftB.isNullOrBlank()) {
+            return OrganRunOutput(node, draftA.trim(), passesCompleted = 1)
+        }
+
+        // Phase C: Refinador (3rd identical-model node) converges A + B inside the Organ
+        val refinePrompt = buildString {
+            appendLine("[Rol interno C · Refinador del Órgano $label]")
+            appendLine("Integra el borrador del Explorador (A) con la revisión crítica del Contrastador (B) en UNA sola respuesta superior, clara, rigurosa y sin repetir texto ni mencionar roles internos.")
+            appendLine("\n[Solicitud]\n${originalUserPrompt.take(1_200)}")
+            appendLine("\n[A · Explorador]\n${draftA.take(3_800)}")
+            appendLine("\n[B · Contrastador]\n${draftB.take(2_400)}")
+        }
+        val refinedC = try {
+            val modelC = buildFreeTierModel(node.modelName, ThinkingLevel.LOW, systemText)
+            withTimeoutOrNull(ATTEMPT_TIMEOUT_STANDARD_MS) {
+                val buf = StringBuilder()
+                modelC.generateContentStream(refinePrompt).collect { chunk ->
+                    val d = chunk.text
+                    if (!d.isNullOrEmpty()) buf.append(d)
+                }
+                buf.toString().trim()
+            }
+        } catch (e: CancellationException) {
+            if (e !is TimeoutCancellationException) throw e
+            null
+        } catch (e: Exception) {
+            Log.w(TAG, "Organ $label Node C skipped: ${e.localizedMessage}")
+            null
+        }
+
+        return if (!refinedC.isNullOrBlank()) {
+            OrganRunOutput(node, refinedC, passesCompleted = 3)
+        } else {
+            OrganRunOutput(node, draftA, passesCompleted = 2)
+        }
+    }
+
+    /**
+     * Collaborative Nested Triad-of-Triads Free Online AI Sphere:
+     * - BALANCED: Primary Organ runs real 3-node Triad (A⇄B→C) + 1 peer Organ runs cross-check → Synthesizer.
+     * - FULL_TRIAD: Up to 2 Organs run full 3-node Triads (A⇄B→C each) + optional peer → Synthesizer.
+     * Gracefully degrades to a single verified organ if peers are cooling down.
      */
     private suspend fun runCollaborativeMesh(
         candidates: List<ModelCandidate>,
@@ -324,16 +521,23 @@ class EnocAiService(
         geminiHistory: List<Content>,
         originalUserPrompt: String,
         draftNodeCount: Int,
+        triadMode: TriadOrchestrationMode,
         onDelta: (String) -> Unit,
-    ): Triple<String, List<String>, String> {
+    ): CollaborativeMeshOutput {
         val now = System.currentTimeMillis()
         val readyNodes = candidates.filter { (modelCooldownUntil[it.modelName] ?: 0L) <= now }
         if (readyNodes.isEmpty()) {
             throw IllegalStateException("Esfera Gemini en pausa temporal tras agotamiento previo")
         }
 
-        val meshNodes = readyNodes.take(draftNodeCount.coerceIn(2, 3))
-        if (meshNodes.size < 2) {
+        val targetCount = when (triadMode) {
+            TriadOrchestrationMode.FULL_TRIAD -> draftNodeCount.coerceIn(2, 3)
+            TriadOrchestrationMode.BALANCED -> draftNodeCount.coerceIn(2, 2)
+            TriadOrchestrationMode.FAST -> 1
+        }
+        val meshNodes = readyNodes.take(targetCount)
+
+        if (meshNodes.size == 1 && triadMode == TriadOrchestrationMode.FAST) {
             val single = runAcrossGeminiPool(
                 candidates = candidates,
                 modelFactory = { cand -> buildFreeTierModel(cand.modelName, cand.thinkingLevel, systemText) },
@@ -349,82 +553,79 @@ class EnocAiService(
                 }
                 buf.toString() to modelName
             }
-            return Triple(single.first, listOf(shortModelLabel(single.second)), shortModelLabel(single.second))
+            val lbl = shortModelLabel(single.second)
+            return CollaborativeMeshOutput(
+                text = single.first,
+                organTraces = listOf(OrganExecutionTrace(organIdForModel(single.second), lbl, 1, 3, true)),
+                synthesizerLabel = lbl,
+            )
         }
 
-        onDelta("Esfera Multi-IA · Intercambiando borradores en paralelo (${meshNodes.joinToString(" ⇄ ") { shortModelLabel(it.modelName) }})…\n")
+        val triadOrganCount = when (triadMode) {
+            TriadOrchestrationMode.FULL_TRIAD -> 2.coerceAtMost(meshNodes.size)
+            TriadOrchestrationMode.BALANCED -> 1
+            TriadOrchestrationMode.FAST -> 0
+        }
 
-        // Phase 1: Parallel independent perspectives from distinct active zero-key Gemini models
-        val drafts = coroutineScope {
-            meshNodes.map { node ->
+        val statusSummary = meshNodes.mapIndexed { idx, node ->
+            val lbl = shortModelLabel(node.modelName)
+            if (idx < triadOrganCount) "Tríada $lbl (×3)" else lbl
+        }.joinToString(" ⇄ ")
+        onDelta("Esfera de Órganos · Activando $statusSummary…\n")
+
+        // Phase 1: Execute selected Organs in parallel (each primary organ runs internal A⇄B→C triad)
+        val organOutputs = coroutineScope {
+            meshNodes.mapIndexed { idx, node ->
                 async {
-                    try {
-                        val model = buildFreeTierModel(node.modelName, node.thinkingLevel, systemText)
-                        val text = withTimeoutOrNull(MESH_DRAFT_TIMEOUT_MS) {
-                            val chat = model.startChat(history = geminiHistory)
-                            val buf = StringBuilder()
-                            chat.sendMessageStream(userContent).collect { chunk ->
-                                val d = chunk.text
-                                if (!d.isNullOrEmpty()) buf.append(d)
-                            }
-                            buf.toString().trim()
-                        }
-                        if (!text.isNullOrBlank()) {
-                            modelCooldownUntil.remove(node.modelName)
-                            node to text
-                        } else {
-                            modelCooldownUntil[node.modelName] = System.currentTimeMillis() + 25_000L
-                            null
-                        }
-                    } catch (e: CancellationException) {
-                        if (e !is TimeoutCancellationException) throw e
-                        modelCooldownUntil[node.modelName] = System.currentTimeMillis() + 25_000L
-                        null
-                    } catch (e: Exception) {
-                        val msgLower = e.message.orEmpty().lowercase()
-                        if ("app check" in msgLower || "403" in msgLower) {
-                            throw e
-                        }
-                        val coolMs = if ("404" in msgLower || "not found" in msgLower) 600_000L else MODEL_COOLDOWN_MS
-                        modelCooldownUntil[node.modelName] = System.currentTimeMillis() + coolMs
-                        Log.w(TAG, "Mesh draft node ${node.modelName} skipped: ${e.localizedMessage}")
-                        null
-                    }
+                    runTriadOrgan(
+                        node = node,
+                        systemText = systemText,
+                        userContent = userContent,
+                        geminiHistory = geminiHistory,
+                        originalUserPrompt = originalUserPrompt,
+                        runFullInternalTriad = idx < triadOrganCount,
+                    )
                 }
             }.awaitAll().filterNotNull()
         }
 
-        if (drafts.isEmpty()) {
-            // Fall through cleanly to external keyless mesh (Pollinations / AI Horde)
-            throw IllegalStateException("Ningún nodo Gemini respondió en la ronda paralela")
+        if (organOutputs.isEmpty()) {
+            throw IllegalStateException("Ningún órgano Gemini respondió en la ronda triádica")
         }
 
-        if (drafts.size == 1) {
-            val (onlyNode, onlyText) = drafts.first()
-            onDelta(onlyText)
-            val label = shortModelLabel(onlyNode.modelName)
-            return Triple(onlyText, listOf(label), label)
+        if (organOutputs.size == 1) {
+            val only = organOutputs.first()
+            onDelta(only.text)
+            val lbl = shortModelLabel(only.candidate.modelName)
+            return CollaborativeMeshOutput(
+                text = only.text,
+                organTraces = listOf(OrganExecutionTrace(organIdForModel(only.candidate.modelName), lbl, only.passesCompleted, 3, true)),
+                synthesizerLabel = lbl,
+            )
         }
 
-        val usedLabels = drafts.map { shortModelLabel(it.first.modelName) }
-        onDelta("Esfera Multi-IA · Convergiendo ${drafts.size} perspectivas (${usedLabels.joinToString(" + ")}) en una respuesta verificada…\n\n")
+        val usedSummary = organOutputs.joinToString(" + ") {
+            "${shortModelLabel(it.candidate.modelName)}(${it.passesCompleted}/3)"
+        }
+        val totalMicroNodes = organOutputs.sumOf { it.passesCompleted }
+        onDelta("Esfera de Órganos · Convergiendo $totalMicroNodes nodos internos ($usedSummary) en respuesta final…\n\n")
 
-        // Phase 2: Cross-verification & editorial synthesis using Helium/Flash-Lite or first ready node
+        // Phase 2: Cross-organ verification & editorial synthesis
         val synthCandidate = readyNodes.firstOrNull { it.modelName == MODEL_HELIUM }
             ?: readyNodes.firstOrNull { it.modelName == MODEL_FLASH_LITE }
-            ?: drafts.first().first
+            ?: organOutputs.first().candidate
 
         val synthesisPrompt = buildString {
-            appendLine("Eres el nodo sintetizador de la Esfera Multi-IA Gratuita de Enoc.")
-            appendLine("Has recibido ${drafts.size} borradores independientes para la misma solicitud del usuario.")
-            appendLine("Combina sus mejores argumentos, elimina repeticiones, corrige contradicciones o imprecisiones usando las fuentes reales disponibles y entrega UNA sola respuesta final más confiable, clara y bien estructurada (sin mencionar que son 'borradores' ni exponer nombres internos de modelos).")
+            appendLine("Eres el nodo sintetizador de la Esfera de Órganos Triádicos de Enoc.")
+            appendLine("Has recibido resultados de ${organOutputs.size} órganos especializados ($totalMicroNodes nodos totales procesados) para la misma solicitud.")
+            appendLine("Combina sus mejores argumentos, elimina repeticiones, corrige contradicciones usando las fuentes reales disponibles y entrega UNA sola respuesta final más confiable, clara y estructurada (sin mencionar borradores ni nombres internos de modelos).")
             appendLine()
             appendLine("[Solicitud original del usuario]")
             appendLine(originalUserPrompt.take(1_500))
-            drafts.forEachIndexed { idx, (cand, text) ->
+            organOutputs.forEachIndexed { idx, out ->
                 appendLine()
-                appendLine("[Perspectiva ${idx + 1} · ${shortModelLabel(cand.modelName)}]")
-                appendLine(text.take(4_500))
+                appendLine("[Órgano ${idx + 1} · ${shortModelLabel(out.candidate.modelName)} · ${out.passesCompleted}/3 pases]")
+                appendLine(out.text.take(4_500))
             }
         }
 
@@ -445,17 +646,27 @@ class EnocAiService(
             if (e !is TimeoutCancellationException) throw e
             ""
         } catch (e: Exception) {
-            Log.w(TAG, "Mesh synthesis node failed (${e.localizedMessage}); returning best draft")
+            Log.w(TAG, "Cross-organ synthesis failed (${e.localizedMessage}); returning strongest organ output")
             ""
         }
 
+        val synthLabel = shortModelLabel(synthCandidate.modelName)
+        val traces = organOutputs.map { out ->
+            OrganExecutionTrace(
+                organId = organIdForModel(out.candidate.modelName),
+                label = shortModelLabel(out.candidate.modelName),
+                passesCompleted = out.passesCompleted,
+                totalSlots = 3,
+                isSynthesizer = out.candidate.modelName == synthCandidate.modelName && synthesized.isNotBlank(),
+            )
+        }
+
         return if (synthesized.isNotBlank()) {
-            val synthLabel = shortModelLabel(synthCandidate.modelName)
-            Triple(synthesized, usedLabels, synthLabel)
+            CollaborativeMeshOutput(synthesized, traces, synthLabel)
         } else {
-            val best = drafts.maxByOrNull { it.second.length }!!
-            onDelta(best.second)
-            Triple(best.second, usedLabels, shortModelLabel(best.first.modelName))
+            val best = organOutputs.maxByOrNull { it.text.length }!!
+            onDelta(best.text)
+            CollaborativeMeshOutput(best.text, traces, shortModelLabel(best.candidate.modelName))
         }
     }
 
@@ -669,6 +880,7 @@ class EnocAiService(
         activeCommand: CustomCommand?,
         projectPages: List<ProjectPage> = emptyList(),
         localWikiArticles: List<LocalWikiArticle> = emptyList(),
+        triadMode: TriadOrchestrationMode = TriadOrchestrationMode.BALANCED,
         onDelta: (String) -> Unit,
     ): AiReplyResult {
         val startMs = System.currentTimeMillis()
@@ -715,32 +927,38 @@ class EnocAiService(
 
         val preferCompactFirst = shouldPreferCompactPdfText(attachments)
         val useInlineInitially = !preferCompactFirst
-        val useCollaborativeMesh = effortLevel != EffortLevel.FAST
+        val useCollaborativeMesh = effortLevel != EffortLevel.FAST && triadMode != TriadOrchestrationMode.FAST
 
         var usedNodes: List<String> = emptyList()
+        var organTraces: List<OrganExecutionTrace> = emptyList()
         var synthNode = ""
 
         val (fullText, usedModel) = try {
             val primaryContent = buildUserContent(userPrompt, attachments, useInlinePdfBytes = useInlineInitially)
             if (useCollaborativeMesh) {
-                val draftCount = if (effortLevel == EffortLevel.DEEP) 3 else 2
-                val (text, nodes, synth) = runCollaborativeMesh(
+                val draftCount = when {
+                    triadMode == TriadOrchestrationMode.FULL_TRIAD || effortLevel == EffortLevel.DEEP -> 3
+                    else -> 2
+                }
+                val meshOut = runCollaborativeMesh(
                     candidates = geminiCandidates,
                     systemText = systemText,
                     userContent = primaryContent,
                     geminiHistory = geminiHistory,
                     originalUserPrompt = userPrompt,
                     draftNodeCount = draftCount,
+                    triadMode = triadMode,
                     onDelta = onDelta,
                 )
-                usedNodes = nodes
-                synthNode = synth
-                val label = if (nodes.size >= 2) {
-                    "Esfera (${nodes.joinToString("+")})"
+                usedNodes = meshOut.usedLabels
+                organTraces = meshOut.organTraces
+                synthNode = meshOut.synthesizerLabel
+                val label = if (meshOut.organTraces.size >= 2 || meshOut.totalPasses >= 3) {
+                    "Esfera (${meshOut.organTraces.joinToString("+") { "${it.label}×${it.passesCompleted}" }})"
                 } else {
-                    "gemini-${nodes.firstOrNull().orEmpty()}"
+                    "gemini-${usedNodes.firstOrNull().orEmpty()}"
                 }
-                text to label
+                meshOut.text to label
             } else {
                 val res = runAcrossGeminiPool(
                     candidates = geminiCandidates,
@@ -757,8 +975,10 @@ class EnocAiService(
                     }
                     buffer.toString() to modelName
                 }
-                usedNodes = listOf(shortModelLabel(res.second))
-                synthNode = shortModelLabel(res.second)
+                val lbl = shortModelLabel(res.second)
+                usedNodes = listOf(lbl)
+                organTraces = listOf(OrganExecutionTrace(organIdForModel(res.second), lbl, 1, 3, true))
+                synthNode = lbl
                 res
             }
         } catch (geminiErr: Exception) {
@@ -776,7 +996,9 @@ class EnocAiService(
                     effortLevel = effortLevel,
                     onDelta = onDelta,
                 )
+                val fallbackOrganId = if (ext.second.contains("horde", ignoreCase = true)) "aihorde" else "pollinations"
                 usedNodes = listOf(ext.second)
+                organTraces = listOf(OrganExecutionTrace(fallbackOrganId, ext.second, 1, 3, true))
                 synthNode = ext.second
                 ext
             } catch (extErr: Exception) {
@@ -787,8 +1009,18 @@ class EnocAiService(
             }
         }
 
+        val totalOnlinePasses = organTraces.sumOf { it.passesCompleted }
+        val localTraces = localAnalysis.organTraces.map {
+            OrganExecutionTrace(
+                organId = it.organId,
+                label = it.organName,
+                passesCompleted = it.microNodeCodes.size,
+                totalSlots = 3,
+                isSynthesizer = it.organId == "local_synthesizer",
+            )
+        }
         _lastSphereSnapshot.value = SphereExecutionSnapshot(
-            modeLabel = if (usedNodes.size >= 2) "Interacción en Esfera (${usedNodes.size} nodos)" else "Rotación Gratuita",
+            modeLabel = if (totalOnlinePasses >= 3) "Órganos Triádicos ($totalOnlinePasses nodos online)" else "Rotación Gratuita",
             onlineNodesUsed = usedNodes,
             synthesizerNode = synthNode,
             localTriadHits = localAnalysis.totalHits,
@@ -796,6 +1028,10 @@ class EnocAiService(
             webSourcesCount = webOutcome?.hits?.size ?: 0,
             offlineOnly = false,
             timestampMs = System.currentTimeMillis(),
+            organsActive = organTraces + localTraces,
+            totalOnlineMicroNodes = totalOnlinePasses,
+            totalLocalMicroNodes = localAnalysis.totalMicroNodesExecuted,
+            orchestrationMode = triadMode.labelEs,
         )
 
         val elapsed = (System.currentTimeMillis() - startMs).coerceAtLeast(1L)
@@ -843,6 +1079,7 @@ class EnocAiService(
         libraryDocs: List<LibraryDocument>,
         projectPages: List<ProjectPage> = emptyList(),
         localWikiArticles: List<LocalWikiArticle> = emptyList(),
+        triadMode: TriadOrchestrationMode = TriadOrchestrationMode.BALANCED,
         onDelta: (String) -> Unit,
     ): AiReplyResult {
         val startMs = System.currentTimeMillis()
@@ -938,23 +1175,30 @@ class EnocAiService(
 
         val geminiCandidates = candidateCascadeFor(EffortLevel.DEEP)
         var usedNodes: List<String> = emptyList()
+        var organTraces: List<OrganExecutionTrace> = emptyList()
         var synthNode = ""
 
         val (fullText, usedModel) = try {
             val deepContent = content("user") { text(userTaskPrompt) }
-            val (text, nodes, synth) = runCollaborativeMesh(
+            val meshOut = runCollaborativeMesh(
                 candidates = geminiCandidates,
                 systemText = deepSystemPrompt,
                 userContent = deepContent,
                 geminiHistory = emptyList(),
                 originalUserPrompt = topic,
                 draftNodeCount = 3,
+                triadMode = if (triadMode == TriadOrchestrationMode.FAST) TriadOrchestrationMode.BALANCED else triadMode,
                 onDelta = onDelta,
             )
-            usedNodes = nodes
-            synthNode = synth
-            val label = if (nodes.size >= 2) "Esfera (${nodes.joinToString("+")})" else "gemini-${nodes.firstOrNull().orEmpty()}"
-            text to label
+            usedNodes = meshOut.usedLabels
+            organTraces = meshOut.organTraces
+            synthNode = meshOut.synthesizerLabel
+            val label = if (meshOut.organTraces.size >= 2 || meshOut.totalPasses >= 3) {
+                "Esfera (${meshOut.organTraces.joinToString("+") { "${it.label}×${it.passesCompleted}" }})"
+            } else {
+                "gemini-${usedNodes.firstOrNull().orEmpty()}"
+            }
+            meshOut.text to label
         } catch (geminiErr: Exception) {
             if (geminiErr is CancellationException && geminiErr !is TimeoutCancellationException) {
                 throw geminiErr
@@ -970,7 +1214,9 @@ class EnocAiService(
                     effortLevel = EffortLevel.DEEP,
                     onDelta = onDelta,
                 )
+                val fallbackOrganId = if (ext.second.contains("horde", ignoreCase = true)) "aihorde" else "pollinations"
                 usedNodes = listOf(ext.second)
+                organTraces = listOf(OrganExecutionTrace(fallbackOrganId, ext.second, 1, 3, true))
                 synthNode = ext.second
                 ext
             } catch (extErr: Exception) {
@@ -988,8 +1234,18 @@ class EnocAiService(
             }
         }
 
+        val totalOnlinePasses = organTraces.sumOf { it.passesCompleted }
+        val localTraces = localAnalysis.organTraces.map {
+            OrganExecutionTrace(
+                organId = it.organId,
+                label = it.organName,
+                passesCompleted = it.microNodeCodes.size,
+                totalSlots = 3,
+                isSynthesizer = it.organId == "local_synthesizer",
+            )
+        }
         _lastSphereSnapshot.value = SphereExecutionSnapshot(
-            modeLabel = if (usedNodes.size >= 2) "Deep Research · Esfera (${usedNodes.size} nodos)" else "Deep Research · Rotación",
+            modeLabel = if (totalOnlinePasses >= 3) "Deep Research · Órganos ($totalOnlinePasses nodos)" else "Deep Research · Rotación",
             onlineNodesUsed = usedNodes,
             synthesizerNode = synthNode,
             localTriadHits = localAnalysis.totalHits,
@@ -997,6 +1253,10 @@ class EnocAiService(
             webSourcesCount = research.hits.size,
             offlineOnly = false,
             timestampMs = System.currentTimeMillis(),
+            organsActive = organTraces + localTraces,
+            totalOnlineMicroNodes = totalOnlinePasses,
+            totalLocalMicroNodes = localAnalysis.totalMicroNodesExecuted,
+            orchestrationMode = triadMode.labelEs,
         )
 
         val elapsed = (System.currentTimeMillis() - startMs).coerceAtLeast(1L)
