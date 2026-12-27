@@ -205,6 +205,7 @@ object ProjectMediaStore {
             ArtifactKind.PDF -> "PDF"
             ArtifactKind.ZIP -> "ZIP"
             ArtifactKind.DOCUMENT -> "DOCUMENT"
+            ArtifactKind.VIDEO -> "VIDEO"
         }
         return ProjectAttachmentMeta(
             id = artifact.id,

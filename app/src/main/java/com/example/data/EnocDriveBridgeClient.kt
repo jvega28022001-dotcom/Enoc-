@@ -331,6 +331,7 @@ class EnocDriveBridgeClient {
             ArtifactKind.DOCUMENT -> "Documentos"
             ArtifactKind.ZIP -> "ZIPs"
             ArtifactKind.IMAGE -> "Imágenes"
+            ArtifactKind.VIDEO -> "Videos"
         }
 
         fun sanitizeFileName(raw: String, fallback: String): String {

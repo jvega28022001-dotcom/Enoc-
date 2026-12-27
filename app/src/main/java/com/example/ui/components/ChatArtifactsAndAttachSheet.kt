@@ -28,6 +28,7 @@ import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.FolderZip
 import androidx.compose.material.icons.outlined.Image
+import androidx.compose.material.icons.outlined.Movie
 import androidx.compose.material.icons.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.PictureAsPdf
 import androidx.compose.material.icons.outlined.Share
@@ -395,6 +396,7 @@ fun GeneratedArtifactCard(
         ArtifactKind.PDF -> Icons.Outlined.PictureAsPdf
         ArtifactKind.ZIP -> Icons.Outlined.FolderZip
         ArtifactKind.DOCUMENT -> Icons.Outlined.Description
+        ArtifactKind.VIDEO -> Icons.Outlined.Movie
     }
 
     Surface(

@@ -20,6 +20,10 @@ import com.example.core.ProjectMediaStore
 import com.example.core.TaskExecutionHeader
 import com.example.core.TaskScheduler
 import com.example.core.TriadOrchestrationMode
+import com.example.video.StickmanProject
+import com.example.video.StickmanScriptPlanner
+import com.example.video.StickmanStyle
+import com.example.video.VideoAspectRatio
 import com.example.data.ApiConnector
 import com.example.data.ApiConnectorClient
 import com.example.data.AuditLog
@@ -708,6 +712,35 @@ class EnocViewModel(
         if (cfg.isConfigured && cfg.autoSyncArtifacts) {
             uploadArtifactToDrive(artifact, silentIfUnconfigured = true)
         }
+    }
+
+    fun registerExternalArtifact(artifact: GeneratedArtifact, syncToDriveIfEnabled: Boolean = true) {
+        _artifacts.value = listOf(artifact) + _artifacts.value.filterNot { it.id == artifact.id }
+        val cfg = localPreferences.value.driveBridgeConfig
+        if (syncToDriveIfEnabled && cfg.isConfigured && cfg.autoSyncArtifacts) {
+            uploadArtifactToDrive(artifact, silentIfUnconfigured = true)
+        }
+    }
+
+    suspend fun planStickmanProject(
+        rawInput: String,
+        style: StickmanStyle,
+        aspectRatio: VideoAspectRatio,
+        targetDurationSec: Int,
+        includeVoiceover: Boolean,
+        includeSfx: Boolean,
+        isOnline: Boolean,
+    ): StickmanProject {
+        return StickmanScriptPlanner.planProject(
+            rawInput = rawInput,
+            style = style,
+            aspectRatio = aspectRatio,
+            targetDurationSec = targetDurationSec,
+            includeVoiceover = includeVoiceover,
+            includeSfx = includeSfx,
+            isOnline = isOnline,
+            aiService = aiService,
+        )
     }
 
     fun sendChatMessage(rawPrompt: String, language: AppLanguage) {

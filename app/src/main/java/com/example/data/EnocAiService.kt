@@ -1911,5 +1911,40 @@ class EnocAiService(
             },
         )
     }
+
+    /**
+     * Lightweight single-shot JSON generator reusing Enoc's rotating free AI pool
+     * (used by Stickman Video Director to plan scene storyboards without extra keys).
+     */
+    suspend fun generateQuickJsonText(
+        systemPrompt: String,
+        userPrompt: String,
+    ): Pair<String, String> {
+        val candidates = candidateCascadeFor(EffortLevel.FAST)
+        return try {
+            runAcrossGeminiPool(
+                candidates = candidates,
+                modelFactory = { cand -> buildFreeTierModel(cand.modelName, cand.thinkingLevel, systemPrompt) },
+            ) { model, modelName ->
+                val resp = model.generateContent(userPrompt)
+                val txt = resp.text?.trim().orEmpty()
+                if (txt.isBlank()) throw IllegalStateException("Respuesta vacía")
+                txt to shortModelLabel(modelName)
+            }
+        } catch (geminiErr: Exception) {
+            if (geminiErr is CancellationException && geminiErr !is TimeoutCancellationException) {
+                throw geminiErr
+            }
+            val ext = externalAiClient.generateWithRotation(
+                systemPrompt = systemPrompt,
+                historyMessages = emptyList(),
+                userPrompt = userPrompt,
+                attachments = emptyList(),
+                effortLevel = EffortLevel.FAST,
+                onDelta = {},
+            )
+            ext
+        }
+    }
 }
 

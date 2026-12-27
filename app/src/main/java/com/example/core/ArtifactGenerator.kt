@@ -33,6 +33,7 @@ enum class ArtifactKind {
     PDF,
     DOCUMENT,
     ZIP,
+    VIDEO,
 }
 
 data class GeneratedArtifact(
@@ -117,6 +118,27 @@ object ArtifactGenerator {
         }
         existing.put(obj)
         indexFile.writeText(existing.toString(), StandardCharsets.UTF_8)
+    }
+
+    suspend fun registerExistingFile(
+        context: Context,
+        title: String,
+        file: File,
+        mimeType: String,
+        kind: ArtifactKind,
+        conversationId: String = "stickman_studio",
+    ): GeneratedArtifact = withContext(Dispatchers.IO) {
+        val artifact = GeneratedArtifact(
+            conversationId = conversationId,
+            title = title.take(90),
+            fileName = file.name,
+            mimeType = mimeType,
+            kind = kind,
+            filePath = file.absolutePath,
+            sizeBytes = file.length(),
+        )
+        appendToIndex(context, artifact)
+        artifact
     }
 
     suspend fun saveGeneratedImage(

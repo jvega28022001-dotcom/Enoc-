@@ -206,6 +206,12 @@ fun TasksScreen(
                         },
                         modifier = Modifier.testTag("tab_google_drive"),
                     )
+                    Tab(
+                        selected = selectedTab == 4,
+                        onClick = { selectedTab = 4 },
+                        text = { Text("Estudio", maxLines = 1) },
+                        modifier = Modifier.testTag("tab_stickman_studio"),
+                    )
                 }
             }
         }
@@ -292,7 +298,7 @@ fun TasksScreen(
                 }
             }
 
-            else -> {
+            3 -> {
                 DriveWorkspaceTabContent(
                     viewModel = viewModel,
                     driveState = driveState,
@@ -302,6 +308,10 @@ fun TasksScreen(
                     onOpenConfigDialog = { showDriveConfigDialog = true },
                     onDismissConfigDialog = { showDriveConfigDialog = false },
                 )
+            }
+
+            else -> {
+                StickmanStudioTab(viewModel = viewModel)
             }
         }
     }
