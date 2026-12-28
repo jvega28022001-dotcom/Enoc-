@@ -64,13 +64,16 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.BundledEnocSkills
 import com.example.data.EnocSkill
+import com.example.data.OssuCurriculumCatalog
 import com.example.data.RemoteSkillEntry
 import com.example.data.SkillsHubState
 import com.example.ui.components.EnocEmptyState
 import com.example.ui.components.FormattedAiText
 import com.example.ui.components.MetallicBadge
+import com.example.ui.components.ossuRoadmapItems
 import com.example.viewmodel.EnocViewModel
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
@@ -89,9 +92,12 @@ fun SkillsHubTabContent(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
-    var sectionIndex by remember { mutableIntStateOf(0) } // 0=Instaladas, 1=Enoc ES (Offline), 2=Muse Hub (Online)
+    val ossuProgress by viewModel.ossuProgressState.collectAsStateWithLifecycle()
+
+    var sectionIndex by remember { mutableIntStateOf(0) } // 0=Instaladas, 1=Enoc ES (Offline), 2=Muse Hub (Online), 3=Ruta OSSU
     var searchQuery by remember { mutableStateOf("") }
     var selectedCategory by remember { mutableStateOf("Todas") }
+    var selectedOssuStage by remember { mutableStateOf("Todas") }
 
     var previewLocalSkill by remember { mutableStateOf<EnocSkill?>(null) }
     var previewRemoteEntry by remember { mutableStateOf<RemoteSkillEntry?>(null) }
@@ -113,7 +119,8 @@ fun SkillsHubTabContent(
         val raw = when (sectionIndex) {
             0 -> skillsState.installedSkills.map { it.category }
             1 -> BundledEnocSkills.all.map { it.category }
-            else -> skillsState.remoteCatalog.map { it.category }
+            2 -> skillsState.remoteCatalog.map { it.category }
+            else -> emptyList()
         }
         listOf("Todas") + raw.filter { it.isNotBlank() }.distinct().sorted().take(14)
     }
@@ -297,6 +304,14 @@ fun SkillsHubTabContent(
                     },
                     modifier = Modifier.testTag("skills_filter_remote"),
                 )
+                FilterChip(
+                    selected = sectionIndex == 3,
+                    onClick = { sectionIndex = 3 },
+                    label = {
+                        Text("Ruta OSSU (${ossuProgress.completedCount}/${OssuCurriculumCatalog.courses.size})")
+                    },
+                    modifier = Modifier.testTag("skills_filter_ossu"),
+                )
             }
         }
 
@@ -306,7 +321,12 @@ fun SkillsHubTabContent(
                 OutlinedTextField(
                     value = searchQuery,
                     onValueChange = { searchQuery = it },
-                    placeholder = { Text("Buscar skill por nombre, /comando o tema...") },
+                    placeholder = {
+                        Text(
+                            if (sectionIndex == 3) "Buscar curso OSSU, universidad o tema..."
+                            else "Buscar skill por nombre, /comando o tema..."
+                        )
+                    },
                     leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
                     singleLine = true,
                     shape = RoundedCornerShape(14.dp),
@@ -314,7 +334,7 @@ fun SkillsHubTabContent(
                         .fillMaxWidth()
                         .testTag("skills_search_input"),
                 )
-                if (categories.size > 1) {
+                if (sectionIndex != 3 && categories.size > 1) {
                     Row(
                         modifier = Modifier.horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -367,7 +387,7 @@ fun SkillsHubTabContent(
                 }
             }
 
-            else -> {
+            2 -> {
                 if (skillsState.remoteCatalog.isEmpty()) {
                     item(key = "empty_remote_catalog") {
                         EnocEmptyState(
@@ -420,6 +440,23 @@ fun SkillsHubTabContent(
                         )
                     }
                 }
+            }
+
+            else -> {
+                ossuRoadmapItems(
+                    progress = ossuProgress,
+                    selectedStage = selectedOssuStage,
+                    searchQuery = searchQuery,
+                    onSelectStage = { selectedOssuStage = it },
+                    onToggleCompleted = { viewModel.toggleOssuCourseCompleted(it) },
+                    onResetProgress = { viewModel.resetOssuProgress() },
+                    onInstallOssuTutor = {
+                        BundledEnocSkills.all.firstOrNull { it.id == "enoc_ossu_tutor" }?.let {
+                            viewModel.installBundledSkill(it)
+                        }
+                    },
+                    isTutorInstalled = "enoc_ossu_tutor" in installedIds,
+                )
             }
         }
     }

@@ -24,6 +24,9 @@ import com.example.video.StickmanProject
 import com.example.video.StickmanScriptPlanner
 import com.example.video.StickmanStyle
 import com.example.video.VideoAspectRatio
+import com.example.data.AgenticApiCatalogState
+import com.example.data.AgenticApiCatalogStore
+import com.example.data.AgenticApiEntry
 import com.example.data.ApiConnector
 import com.example.data.ApiConnectorClient
 import com.example.data.AuditLog
@@ -52,6 +55,8 @@ import com.example.data.LocalWikiSnapshot
 import com.example.data.LocalWikipediaStore
 import com.example.data.MemoryCategory
 import com.example.data.MemoryItem
+import com.example.data.OssuCurriculumStore
+import com.example.data.OssuProgressState
 import com.example.data.PersistentTask
 import com.example.data.ProjectActionProposal
 import com.example.data.ProjectCoverTheme
@@ -171,6 +176,12 @@ class EnocViewModel(
 
     private val skillsStore = EnocSkillsStore(appContext)
     val skillsState: StateFlow<SkillsHubState> = skillsStore.state
+
+    private val ossuStore = OssuCurriculumStore(appContext)
+    val ossuProgressState: StateFlow<OssuProgressState> = ossuStore.state
+
+    private val apiCatalogStore = AgenticApiCatalogStore(appContext)
+    val apiCatalogState: StateFlow<AgenticApiCatalogState> = apiCatalogStore.state
 
     private val driveBridgeClient = EnocDriveBridgeClient()
     private val _driveState = MutableStateFlow(DriveWorkspaceUiState())
@@ -1967,6 +1978,49 @@ class EnocViewModel(
             val res = repository.addConnector(currentUserId, name, endpointUrl, method, permission)
             if (res.isSuccess) showMessage("Conector API guardado")
             else showMessage(res.exceptionOrNull()?.localizedMessage ?: "Verifica que la URL inicie con https://")
+        }
+    }
+
+    // ---- OSSU Computer Science Progress Tracker ----
+
+    fun toggleOssuCourseCompleted(courseId: String) {
+        ossuStore.toggleCompleted(courseId)
+    }
+
+    fun resetOssuProgress() {
+        ossuStore.resetProgress()
+        showMessage("Progreso OSSU reiniciado")
+    }
+
+    // ---- Agentic AI APIs & MCP Catalog (cporter202/agentic-ai-apis) ----
+
+    fun syncAgenticApiCatalog() {
+        if (!NetworkMonitor.currentStatus(appContext).isOnline) {
+            showMessage("Sin conexión para sincronizar el catálogo. Mostrando APIs curadas offline.")
+            return
+        }
+        viewModelScope.launch {
+            apiCatalogStore.syncFromGitHub()
+                .onSuccess { count -> showMessage("Catálogo sincronizado: $count APIs y servidores MCP") }
+                .onFailure { err -> showMessage(err.localizedMessage ?: "Error al sincronizar catálogo") }
+        }
+    }
+
+    fun addCatalogApiConnector(entry: AgenticApiEntry) {
+        viewModelScope.launch {
+            val res = repository.addConnector(
+                userId = currentUserId,
+                name = entry.name,
+                endpointUrl = entry.endpointUrl,
+                method = entry.method,
+                permissionMode = entry.recommendedPermission,
+            )
+            if (res.isSuccess) {
+                val permText = if (entry.recommendedPermission == ConnectorPermission.READ_ONLY) "Solo lectura" else "Aprobación Sentinel"
+                showMessage("${entry.name} añadido ($permText)")
+            } else {
+                showMessage(res.exceptionOrNull()?.localizedMessage ?: "No se pudo añadir el conector")
+            }
         }
     }
 

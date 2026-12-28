@@ -32,6 +32,7 @@ import androidx.compose.material.icons.outlined.CloudQueue
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.GppGood
+import androidx.compose.material.icons.outlined.Hub
 import androidx.compose.material.icons.outlined.PhoneAndroid
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Schedule
@@ -80,6 +81,7 @@ import com.example.data.TaskType
 import com.example.data.UiState
 import com.example.i18n.AppLanguage
 import com.example.i18n.LocalAppStrings
+import com.example.ui.components.AgenticApiCatalogSection
 import com.example.ui.components.EnocEmptyState
 import com.example.ui.components.FormattedAiText
 import com.example.ui.components.GoldSilverDivider
@@ -108,6 +110,7 @@ fun TasksScreen(
     val driveState by viewModel.driveState.collectAsStateWithLifecycle()
     val localPrefs by viewModel.localPreferences.collectAsStateWithLifecycle()
     val artifacts by viewModel.artifacts.collectAsStateWithLifecycle()
+    val apiCatalogState by viewModel.apiCatalogState.collectAsStateWithLifecycle()
 
     val tasks = (tasksUi as? UiState.Success)?.data.orEmpty()
     val connectors = (connectorsUi as? UiState.Success)?.data.orEmpty()
@@ -116,6 +119,7 @@ fun TasksScreen(
     var selectedTab by remember { mutableIntStateOf(0) }
     var showNewTaskDialog by remember { mutableStateOf(false) }
     var showNewConnectorDialog by remember { mutableStateOf(false) }
+    var showApiCatalog by remember { mutableStateOf(false) }
     var showHybridDialog by remember { mutableStateOf(false) }
     var showDriveConfigDialog by remember { mutableStateOf(false) }
 
@@ -266,17 +270,45 @@ fun TasksScreen(
                 }
 
                 1 -> {
-                    if (connectors.isEmpty()) {
-                        EnocEmptyState(
-                            icon = Icons.Outlined.Api,
-                            title = "Conectores API en tiempo real",
-                            subtitle = "Conecta endpoints HTTPS con permisos granulares (Solo lectura / Aprobación Sentinel) y pruebas de disponibilidad en vivo.",
-                        )
-                    } else {
-                        LazyColumn(
-                            contentPadding = PaddingValues(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp),
-                        ) {
+                    LazyColumn(
+                        contentPadding = PaddingValues(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        item(key = "agentic_api_catalog_toggle") {
+                            OutlinedButton(
+                                onClick = { showApiCatalog = !showApiCatalog },
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("toggle_agentic_api_catalog_button"),
+                            ) {
+                                Icon(Icons.Outlined.Hub, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    if (showApiCatalog) "Ocultar catálogo APIs & MCP"
+                                    else "Explorar catálogo APIs Agénticas & MCP (${apiCatalogState.entries.size})"
+                                )
+                            }
+                        }
+                        if (showApiCatalog) {
+                            item(key = "agentic_api_catalog_panel") {
+                                AgenticApiCatalogSection(
+                                    catalogState = apiCatalogState,
+                                    existingConnectors = connectors,
+                                    onSync = { viewModel.syncAgenticApiCatalog() },
+                                    onAddConnector = { entry -> viewModel.addCatalogApiConnector(entry) },
+                                )
+                            }
+                        }
+                        if (connectors.isEmpty()) {
+                            item(key = "connectors_empty_state") {
+                                EnocEmptyState(
+                                    icon = Icons.Outlined.Api,
+                                    title = "Conectores API en tiempo real",
+                                    subtitle = "Conecta endpoints HTTPS con permisos granulares (Solo lectura / Aprobación Sentinel) o añade uno desde el catálogo superior.",
+                                )
+                            }
+                        } else {
                             items(connectors, key = { it.id }) { connector ->
                                 ApiConnectorCard(
                                     connector = connector,

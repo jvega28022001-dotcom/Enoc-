@@ -26,8 +26,11 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.AccountTree
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.ExpandLess
+import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.Pause
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Public
@@ -63,6 +66,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.example.core.ProviderKeyStatus
 import com.example.core.TriadOrchestrationMode
+import com.example.data.AdkRunTrace
 import com.example.data.OrganExecutionTrace
 import com.example.data.SphereExecutionSnapshot
 import com.example.ui.theme.AntiqueGold
@@ -107,6 +111,7 @@ fun NestedTriadSphereDiagram(
     val isOfflineLast = lastSphere.offlineOnly
 
     var isRotating by remember { mutableStateOf(true) }
+    var showAdkTrace by remember { mutableStateOf(false) }
     var selectedOrgan by remember { mutableStateOf<ProviderKeyStatus?>(null) }
     var canvasSize by remember { mutableStateOf(IntSize.Zero) }
 
@@ -628,6 +633,141 @@ fun NestedTriadSphereDiagram(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
                     )
+                }
+
+                // ADK Dev-UI Workflow Trace Drawer
+                lastSphere.adkTrace?.let { trace ->
+                    AdkTraceCard(
+                        trace = trace,
+                        expanded = showAdkTrace,
+                        onToggle = { showAdkTrace = !showAdkTrace },
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AdkTraceCard(
+    trace: AdkRunTrace,
+    expanded: Boolean,
+    onToggle: () -> Unit,
+) {
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(0.65.dp, AntiqueGold.copy(alpha = 0.45f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("adk_trace_card"),
+    ) {
+        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.AccountTree,
+                        contentDescription = null,
+                        tint = AntiqueGold,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Column {
+                        Text(
+                            text = "Traza ADK · ${trace.pattern.labelEs}",
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = AntiqueGold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = "${trace.steps.size} pasos · ${trace.totalDurationMs} ms · ${trace.pattern.code}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                IconButton(
+                    onClick = onToggle,
+                    modifier = Modifier.testTag("toggle_adk_trace_button"),
+                ) {
+                    Icon(
+                        imageVector = if (expanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
+                        contentDescription = if (expanded) "Ocultar traza ADK" else "Ver traza ADK",
+                        tint = AntiqueGold,
+                    )
+                }
+            }
+
+            AnimatedVisibility(visible = expanded) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = trace.routeReason,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    trace.steps.forEach { step ->
+                        val statusColor = when (step.status) {
+                            "REVISADO", "OK" -> EmeraldVerified
+                            "FALLBACK" -> AntiqueGold
+                            else -> AntiqueSilver
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainer,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = statusColor.copy(alpha = 0.2f),
+                                ) {
+                                    Text(
+                                        text = step.stepOrder.toString(),
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = statusColor,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                    )
+                                }
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                    ) {
+                                        Text(
+                                            text = "${step.agentName} · ${step.role}",
+                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                        Text(
+                                            text = "${step.durationMs} ms",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = statusColor,
+                                        )
+                                    }
+                                    Text(
+                                        text = "${step.status} · ${step.detail}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }

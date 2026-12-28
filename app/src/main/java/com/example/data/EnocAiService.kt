@@ -123,6 +123,7 @@ data class SphereExecutionSnapshot(
     val totalOnlineMicroNodes: Int = 0,
     val totalLocalMicroNodes: Int = 9,
     val orchestrationMode: String = TriadOrchestrationMode.BALANCED.labelEs,
+    val adkTrace: AdkRunTrace? = null,
 )
 
 /**
@@ -166,6 +167,7 @@ class EnocAiService(
             totalOnlineMicroNodes = 0,
             totalLocalMicroNodes = analysis.totalMicroNodesExecuted,
             orchestrationMode = "Solo Local",
+            adkTrace = AdkWorkflowEngine.buildOfflineRunTrace(analysis),
         )
     }
 
@@ -1019,6 +1021,25 @@ class EnocAiService(
                 isSynthesizer = it.organId == "local_synthesizer",
             )
         }
+        val elapsed = (System.currentTimeMillis() - startMs).coerceAtLeast(1L)
+        val (adkPattern, adkReason) = AdkWorkflowEngine.classifyPattern(
+            prompt = userPrompt,
+            hasAttachments = attachments.isNotEmpty(),
+            isDeepResearch = false,
+            isOffline = false,
+            triadMode = triadMode,
+        )
+        val adkTrace = AdkWorkflowEngine.buildOnlineRunTrace(
+            pattern = adkPattern,
+            routeReason = adkReason,
+            totalDurationMs = elapsed,
+            localHits = localAnalysis.totalHits,
+            localCrossLinks = localAnalysis.crossLinks.size,
+            webSourcesCount = webOutcome?.hits?.size ?: 0,
+            organTraces = organTraces,
+            synthesizerNode = synthNode,
+            usedFallback = usedModel.contains("Pollinations", true) || usedModel.contains("Horde", true),
+        )
         _lastSphereSnapshot.value = SphereExecutionSnapshot(
             modeLabel = if (totalOnlinePasses >= 3) "Órganos Triádicos ($totalOnlinePasses nodos online)" else "Rotación Gratuita",
             onlineNodesUsed = usedNodes,
@@ -1032,9 +1053,8 @@ class EnocAiService(
             totalOnlineMicroNodes = totalOnlinePasses,
             totalLocalMicroNodes = localAnalysis.totalMicroNodesExecuted,
             orchestrationMode = triadMode.labelEs,
+            adkTrace = adkTrace,
         )
-
-        val elapsed = (System.currentTimeMillis() - startMs).coerceAtLeast(1L)
         val combinedCitations = buildList {
             attachments.forEach { add("Adjunto: ${it.fileName}") }
             if (localAnalysis.totalHits > 0) {
@@ -1244,6 +1264,25 @@ class EnocAiService(
                 isSynthesizer = it.organId == "local_synthesizer",
             )
         }
+        val elapsed = (System.currentTimeMillis() - startMs).coerceAtLeast(1L)
+        val (deepPattern, deepReason) = AdkWorkflowEngine.classifyPattern(
+            prompt = topic,
+            hasAttachments = attachments.isNotEmpty(),
+            isDeepResearch = true,
+            isOffline = false,
+            triadMode = triadMode,
+        )
+        val deepTrace = AdkWorkflowEngine.buildOnlineRunTrace(
+            pattern = deepPattern,
+            routeReason = deepReason,
+            totalDurationMs = elapsed,
+            localHits = localAnalysis.totalHits,
+            localCrossLinks = localAnalysis.crossLinks.size,
+            webSourcesCount = research.hits.size,
+            organTraces = organTraces,
+            synthesizerNode = synthNode,
+            usedFallback = usedModel.contains("Pollinations", true) || usedModel.contains("Horde", true) || usedModel.contains("Sin LLM", true),
+        )
         _lastSphereSnapshot.value = SphereExecutionSnapshot(
             modeLabel = if (totalOnlinePasses >= 3) "Deep Research · Órganos ($totalOnlinePasses nodos)" else "Deep Research · Rotación",
             onlineNodesUsed = usedNodes,
@@ -1257,9 +1296,8 @@ class EnocAiService(
             totalOnlineMicroNodes = totalOnlinePasses,
             totalLocalMicroNodes = localAnalysis.totalMicroNodesExecuted,
             orchestrationMode = triadMode.labelEs,
+            adkTrace = deepTrace,
         )
-
-        val elapsed = (System.currentTimeMillis() - startMs).coerceAtLeast(1L)
         val combinedCitations = buildList {
             add("Deep Research (${research.hits.size} fuentes · ${research.reads.size} lecturas en vivo)")
             if (localAnalysis.totalHits > 0) add("Tríada Local (${localAnalysis.totalHits} fragmentos)")

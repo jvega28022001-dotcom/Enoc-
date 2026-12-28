@@ -529,5 +529,61 @@ object BundledEnocSkills {
                 4. Respeta siempre `prefers-reduced-motion` y mantén el movimiento sutil y funcional.
             """.trimIndent(),
         ),
+        EnocSkill(
+            id = "enoc_ossu_tutor",
+            trigger = "/ossu",
+            name = "Tutor OSSU · Computer Science",
+            category = "Estudio",
+            description = "Enseña cualquier materia del currículo gratuito de Ciencias de la Computación (MIT, Harvard, Stanford) con guía paso a paso, analogías y retos.",
+            source = SkillSource.BUNDLED_ES,
+            attribution = "Enoc · Inspirado en ossu/computer-science (MIT)",
+            markdownBody = """
+                ---
+                name: Tutor OSSU Computer Science
+                category: Estudio
+                trigger: /ossu
+                ---
+                # Tutor OSSU (Open Source Society University)
+                Actúa como mentor universitario siguiendo la currícula oficial gratuita de `ossu/computer-science`:
+                *Intro CS → Programación → Matemáticas → Herramientas → Sistemas → Teoría → Seguridad → Aplicaciones → Ética → Avanzado → Capstone*.
+
+                ## Metodología de enseñanza
+                1. **Mapa de prerrequisitos**: indica en 2 líneas qué conviene saber antes de este tema.
+                2. **Intuición primero**: explica el concepto central con una analogía clara antes de pasar al formalismo o código.
+                3. **Ejemplo guiado**: desarrolla un ejercicio resuelto paso a paso (Python, C, Kotlin o SQL según la materia).
+                4. **Práctica activa**: propón 2 retos graduados (básico e intermedio) y espera o deja pistas ocultas.
+                5. **Comprobación rápida**: cierra con 3 preguntas cortas tipo examen universitario para validar comprensión real.
+            """.trimIndent(),
+        ),
+        EnocSkill(
+            id = "enoc_adk_architect",
+            trigger = "/adk",
+            name = "Arquitecto Multi-Agente ADK",
+            category = "Tecnología",
+            description = "Diseña flujos multi-agente con patrones de Google ADK: Coordinador/Router, Pipeline secuencial, Generador ⇄ Crítico y trazas de evaluación (Apache-2.0).",
+            source = SkillSource.BUNDLED_ES,
+            attribution = "Enoc · Inspirado en google/adk-js (Apache-2.0)",
+            markdownBody = """
+                ---
+                name: Arquitecto Multi-Agente ADK
+                category: Tecnología
+                trigger: /adk
+                ---
+                # Arquitecto Multi-Agente ADK
+                Diseña sistemas multi-agente robustos y verificables siguiendo los patrones de grafo del Agent Development Kit (ADK):
+
+                ## Patrones principales
+                1. **Coordinador → Especialistas (Routing)**: un agente raíz interpreta la intención y delega mediante descripciones claras y contratos tipados (JSON Schema / Zod).
+                2. **Pipeline Secuencial**: `Ingesta → Extracción → Síntesis`, donde cada etapa tiene entrada/salida explícita.
+                3. **Ciclo Generador ⇄ Crítico**: un agente produce el artefacto y un revisor valida contra criterios de calidad antes de cerrar (máx. N iteraciones).
+                4. **A2A / Herramientas (MCP)**: desacopla capacidades externas como herramientas con permisos granulares (solo lectura vs aprobación humana).
+
+                ## Cómo entregar el diseño
+                1. **Diagrama ASCII del grafo** (nodos, herramientas y condiciones de salida).
+                2. **Contratos de datos** (qué recibe y qué devuelve cada agente).
+                3. **Estrategia de fallback y límites** (timeouts, cuotas, qué pasa si un nodo falla).
+                4. **Plan de evaluación** (3 casos de prueba concretos + métricas de latencia y exactitud).
+            """.trimIndent(),
+        ),
     )
 }
