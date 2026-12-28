@@ -19,6 +19,8 @@ private const val REMOTE_CATALOG_CACHE_FILE = "enoc_muse_catalog_cache_v1.json"
 private const val MAX_SKILL_MARKDOWN_CHARS = 12_000
 private const val MAX_REMOTE_ENTRIES = 1_500
 private const val MUSE_REPO_RAW_BASE = "https://raw.githubusercontent.com/aicodedecode/awesome-muse-skills/main/"
+private const val ANTHROPIC_SKILLS_API = "https://api.github.com/repos/anthropics/skills/contents/skills"
+private const val ANTHROPIC_SKILLS_RAW_BASE = "https://raw.githubusercontent.com/anthropics/skills/main/"
 
 /**
  * Hybrid local store + zero-key GitHub catalog client for Enoc Skills Hub.
@@ -108,7 +110,7 @@ class EnocSkillsStore(private val context: Context) {
 
             val list = collected.values.sortedBy { it.name.lowercase(Locale.ROOT) }
             val nowMs = System.currentTimeMillis()
-            val summary = "awesome-muse-skills (MIT) · ${list.size} skills" +
+            val summary = "Catálogo Híbrido (MIT + Apache-2.0) · ${list.size} skills" +
                 if (sourcesLoaded.isNotEmpty()) " · ${sourcesLoaded.joinToString(" + ")}" else ""
 
             saveCatalogCacheToDisk(list, nowMs, summary)
@@ -122,6 +124,65 @@ class EnocSkillsStore(private val context: Context) {
             Result.success(list.size)
         } catch (e: Exception) {
             val msg = e.localizedMessage ?: "Error al sincronizar el catálogo Muse Hub"
+            _state.value = _state.value.copy(
+                isLoadingCatalog = false,
+                catalogError = msg,
+            )
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Fetches official plain-text SKILL.md entries from `anthropics/skills` (`agentskills.io`).
+     * Strictly text-only: ignores executable scripts/ folders for Android / Play policy safety.
+     */
+    suspend fun refreshAnthropicSkillsCatalog(): Result<Int> = withContext(Dispatchers.IO) {
+        _state.value = _state.value.copy(isLoadingCatalog = true, catalogError = null)
+        try {
+            val apiRaw = fetchText(ANTHROPIC_SKILLS_API, timeoutMs = 15_000)
+            val arr = JSONArray(apiRaw)
+            val official = mutableListOf<RemoteSkillEntry>()
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                if (obj.optString("type") != "dir") continue
+                val folder = obj.optString("name").trim()
+                if (folder.isBlank()) continue
+                val pretty = folder.replace('-', ' ').replace('_', ' ')
+                    .replaceFirstChar { it.titlecase(Locale.getDefault()) }
+                val path = "skills/$folder/SKILL.md"
+                official.add(
+                    RemoteSkillEntry(
+                        id = "anthropic_${slugify(folder)}",
+                        name = pretty.take(80),
+                        category = "Anthropic",
+                        description = "Skill oficial del estándar abierto agentskills.io (solo lectura textual SKILL.md · scripts omitidos por seguridad).",
+                        rawUrl = ANTHROPIC_SKILLS_RAW_BASE + path,
+                        repoPath = path,
+                        sourceCollection = "anthropics/skills",
+                    )
+                )
+            }
+            if (official.isEmpty()) {
+                throw IllegalStateException("No se encontraron skills en anthropics/skills.")
+            }
+            // Merge cleanly with existing remote catalog entries
+            val merged = LinkedHashMap<String, RemoteSkillEntry>()
+            official.forEach { merged[it.id] = it }
+            _state.value.remoteCatalog.forEach { merged.putIfAbsent(it.id, it) }
+            val list = merged.values.toList()
+            val nowMs = System.currentTimeMillis()
+            val summary = "anthropics/skills (${official.size}) + Muse Hub (${list.size - official.size})"
+            saveCatalogCacheToDisk(list, nowMs, summary)
+            _state.value = _state.value.copy(
+                remoteCatalog = list,
+                isLoadingCatalog = false,
+                catalogLastUpdatedMs = nowMs,
+                catalogSourceSummary = summary,
+                catalogError = null,
+            )
+            Result.success(official.size)
+        } catch (e: Exception) {
+            val msg = e.localizedMessage ?: "Error al consultar anthropics/skills"
             _state.value = _state.value.copy(
                 isLoadingCatalog = false,
                 catalogError = msg,
@@ -171,15 +232,16 @@ class EnocSkillsStore(private val context: Context) {
                 fetchRemoteSkillMarkdown(entry).getOrThrow()
             }
             val current = _state.value.installedSkills.toMutableList()
-            val skillId = "muse_${slugify(entry.id)}"
+            val isAnthropic = entry.sourceCollection == "anthropics/skills" || entry.id.startsWith("anthropic_")
+            val skillId = if (isAnthropic) "anthropic_${slugify(entry.id.removePrefix("anthropic_"))}" else "muse_${slugify(entry.id)}"
             val parsed = parseSkillMarkdown(
                 rawMarkdown = md,
                 id = skillId,
                 fallbackName = entry.name,
                 fallbackCategory = entry.category,
                 fallbackDescription = entry.description,
-                source = SkillSource.COMMUNITY_MUSE,
-                attribution = "awesome-muse-skills (MIT)",
+                source = if (isAnthropic) SkillSource.ANTHROPIC_SKILLS else SkillSource.COMMUNITY_MUSE,
+                attribution = if (isAnthropic) "anthropics/skills (agentskills.io · solo texto)" else "awesome-muse-skills (MIT)",
                 remotePath = entry.repoPath,
             )
             val unique = parsed.copy(
@@ -204,21 +266,23 @@ class EnocSkillsStore(private val context: Context) {
         rawMarkdown: String,
         preferredName: String = "",
         preferredTrigger: String = "",
+        source: SkillSource = SkillSource.CUSTOM,
+        attribution: String = "Importada por el usuario",
     ): Result<EnocSkill> {
         val cleaned = rawMarkdown.replace("\u0000", "").trim().take(MAX_SKILL_MARKDOWN_CHARS)
         if (cleaned.length < 20) {
             return Result.failure(IllegalArgumentException("Pega un contenido SKILL.md válido (mín. 20 caracteres)."))
         }
         val current = _state.value.installedSkills.toMutableList()
-        val id = "custom_${System.currentTimeMillis()}"
+        val id = "${if (source == SkillSource.BOOK_TO_SKILL) "book" else "custom"}_${System.currentTimeMillis()}"
         val parsed = parseSkillMarkdown(
             rawMarkdown = cleaned,
             id = id,
             fallbackName = preferredName.ifBlank { "Skill personalizada" },
-            fallbackCategory = "Propia",
+            fallbackCategory = if (source == SkillSource.BOOK_TO_SKILL) "Documento" else "Propia",
             fallbackDescription = "",
-            source = SkillSource.CUSTOM,
-            attribution = "Importada por el usuario",
+            source = source,
+            attribution = attribution,
             remotePath = "",
             preferredTrigger = preferredTrigger,
         )
@@ -260,6 +324,9 @@ class EnocSkillsStore(private val context: Context) {
                         put("remotePath", s.remotePath)
                         put("active", s.active)
                         put("installedAtMillis", s.installedAtMillis)
+                        put("license", s.license)
+                        put("compatibility", s.compatibility)
+                        put("allowedTools", s.allowedTools)
                     }
                 )
             }
@@ -315,6 +382,9 @@ class EnocSkillsStore(private val context: Context) {
                             remotePath = o.optString("remotePath"),
                             active = o.optBoolean("active", true),
                             installedAtMillis = o.optLong("installedAtMillis", 0L),
+                            license = o.optString("license"),
+                            compatibility = o.optString("compatibility"),
+                            allowedTools = o.optString("allowedTools"),
                         )
                     )
                 }
@@ -554,6 +624,9 @@ class EnocSkillsStore(private val context: Context) {
                         .orEmpty()
                 }
                 .take(260)
+            val finalLicense = yamlField("license").take(40)
+            val finalCompatibility = yamlField("compatibility").take(80)
+            val finalAllowedTools = yamlField("allowed-tools").take(120)
             val triggerBase = preferredTrigger.ifBlank { finalName }
             val normalizedTrigger = "/" + slugify(triggerBase).take(26).ifBlank { "skill" }
 
@@ -569,6 +642,9 @@ class EnocSkillsStore(private val context: Context) {
                 remotePath = remotePath,
                 active = true,
                 installedAtMillis = System.currentTimeMillis(),
+                license = finalLicense,
+                compatibility = finalCompatibility,
+                allowedTools = finalAllowedTools,
             )
         }
 

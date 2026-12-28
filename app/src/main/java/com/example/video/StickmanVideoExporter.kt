@@ -141,6 +141,7 @@ object StickmanVideoExporter {
                 videoFps = videoFps,
                 style = project.style,
                 motionPersonality = project.motionPersonality,
+                includeStickman = project.includeStickman,
                 scenes = scenesToRender,
                 totalDurationSec = totalDuration,
                 onFrameProgress = { frac ->
@@ -212,6 +213,7 @@ object StickmanVideoExporter {
         videoFps: Int,
         style: StickmanStyle,
         motionPersonality: MotionPersonality,
+        includeStickman: Boolean,
         scenes: List<StickmanScene>,
         totalDurationSec: Float,
         onFrameProgress: (Float) -> Unit,
@@ -297,6 +299,7 @@ object StickmanVideoExporter {
                                 sceneCount = scenes.size,
                                 bgBitmap = bgBmp,
                                 motionPersonality = motionPersonality,
+                                includeStickman = includeStickman,
                             )
                         } finally {
                             inputSurface.unlockCanvasAndPost(canvas)
@@ -620,6 +623,7 @@ object StickmanVideoExporter {
                     put("title", project.title)
                     put("styleCode", project.style.code)
                     put("styleName", project.style.labelEs)
+                    put("includeStickman", project.includeStickman)
                     put("voiceId", project.selectedVoiceId)
                     put("aspectRatio", project.aspectRatio.labelEs)
                     put("width", project.aspectRatio.widthPx)
@@ -669,6 +673,7 @@ object StickmanVideoExporter {
                     appendLine("# Paquete Híbrido — Enoc Video Studio")
                     appendLine("- **Título:** ${project.title}")
                     appendLine("- **Estilo:** ${project.style.code} · ${project.style.labelEs}")
+                    appendLine("- **Personaje Stickman:** ${if (project.includeStickman) "Incluido" else "Desactivado (solo gráficos/texto)"}")
                     appendLine("- **Personalidad Motion Design:** ${mp.labelEs} (`${mp.enterCurveCss}`, stagger `${mp.staggerMs}ms`)")
                     appendLine("- **Voz:** ${project.selectedVoiceId}")
                     appendLine("- **Formato:** ${project.aspectRatio.labelEs} (${project.aspectRatio.widthPx}×${project.aspectRatio.heightPx})")

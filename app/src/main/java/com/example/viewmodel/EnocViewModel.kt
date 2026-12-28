@@ -24,12 +24,14 @@ import com.example.video.StickmanProject
 import com.example.video.StickmanScriptPlanner
 import com.example.video.StickmanStyle
 import com.example.video.VideoAspectRatio
+import com.example.data.AdkWorkflowPattern
 import com.example.data.AgenticApiCatalogState
 import com.example.data.AgenticApiCatalogStore
 import com.example.data.AgenticApiEntry
 import com.example.data.ApiConnector
 import com.example.data.ApiConnectorClient
 import com.example.data.AuditLog
+import com.example.data.BookToSkillConverter
 import com.example.data.ChatMessage
 import com.example.data.ConnectorPermission
 import com.example.data.Conversation
@@ -44,8 +46,11 @@ import com.example.data.EnocRepository
 import com.example.data.EnocSkill
 import com.example.data.EnocSkillsStore
 import com.example.data.EnocVoiceSynthesizer
+import com.example.data.HarnessMemoryStore
+import com.example.data.HarnessState
 import com.example.data.LibraryCategory
 import com.example.data.RemoteSkillEntry
+import com.example.data.SkillSource
 import com.example.data.SkillsHubState
 import com.example.data.SphereExecutionSnapshot
 import com.example.data.VoicePlaybackState
@@ -183,6 +188,9 @@ class EnocViewModel(
     private val apiCatalogStore = AgenticApiCatalogStore(appContext)
     val apiCatalogState: StateFlow<AgenticApiCatalogState> = apiCatalogStore.state
 
+    private val harnessStore = HarnessMemoryStore(appContext)
+    val harnessState: StateFlow<HarnessState> = harnessStore.state
+
     private val driveBridgeClient = EnocDriveBridgeClient()
     private val _driveState = MutableStateFlow(DriveWorkspaceUiState())
     val driveState: StateFlow<DriveWorkspaceUiState> = _driveState.asStateFlow()
@@ -248,6 +256,69 @@ class EnocViewModel(
 
     fun toggleInstalledSkill(skillId: String) {
         skillsStore.toggleSkill(skillId)
+    }
+
+    fun refreshAnthropicSkillsCatalog() {
+        if (!NetworkMonitor.currentStatus(appContext).isOnline) {
+            showMessage("Sin conexión para consultar anthropics/skills (agentskills.io).")
+            return
+        }
+        viewModelScope.launch {
+            val res = skillsStore.refreshAnthropicSkillsCatalog()
+            res.onSuccess { count ->
+                showMessage("Anthropic agentskills.io sincronizado: $count skills oficiales (solo texto)")
+            }.onFailure { err ->
+                showMessage(err.localizedMessage ?: "No se pudo consultar anthropics/skills")
+            }
+        }
+    }
+
+    fun convertDocumentToSkill(uri: android.net.Uri) {
+        viewModelScope.launch {
+            val online = NetworkMonitor.currentStatus(appContext).isOnline
+            showMessage("Compilando documento en SKILL.md…")
+            val res = BookToSkillConverter.convertDocumentToSkillMarkdown(appContext, uri, online, aiService)
+            res.onSuccess { (name, trigger, markdown) ->
+                val saved = skillsStore.importCustomSkillMarkdown(
+                    rawMarkdown = markdown,
+                    preferredName = name,
+                    preferredTrigger = trigger,
+                    source = SkillSource.BOOK_TO_SKILL,
+                    attribution = "Book-to-Skill · compilado de $name",
+                )
+                saved.onSuccess { skill ->
+                    showMessage("Skill ${skill.trigger} creada desde documento")
+                }.onFailure { err ->
+                    showMessage(err.localizedMessage ?: "Error guardando skill")
+                }
+            }.onFailure { err ->
+                showMessage(err.localizedMessage ?: "No se pudo convertir el documento")
+            }
+        }
+    }
+
+    fun toggleHarnessEnabled(enabled: Boolean) {
+        harnessStore.setEnabled(enabled)
+        showMessage(if (enabled) "Auto-mejora Harness2 activada" else "Auto-mejora Harness2 pausada")
+    }
+
+    fun resetHarnessLessons() {
+        harnessStore.resetLessons()
+        showMessage("Lecciones Harness2 reiniciadas")
+    }
+
+    fun recordHarnessOutcome(
+        prompt: String,
+        snapshot: SphereExecutionSnapshot,
+    ) {
+        val trace = snapshot.adkTrace ?: return
+        harnessStore.recordRunOutcome(
+            prompt = prompt,
+            patternCode = trace.pattern.code,
+            hadCritiquePass = trace.pattern == AdkWorkflowPattern.GENERATOR_CRITIC_LOOP,
+            hadWebSources = snapshot.webSourcesCount > 0,
+            hadLocalHits = snapshot.localTriadHits > 0,
+        )
     }
 
     fun deleteInstalledSkill(skillId: String) {
@@ -754,6 +825,7 @@ class EnocViewModel(
         backgroundMusicPath: String = "",
         motionPersonality: com.example.video.MotionPersonality = com.example.video.MotionPersonality.PREMIUM,
         references: List<com.example.video.StudioReferenceAttachment> = emptyList(),
+        includeStickman: Boolean = true,
     ): StickmanProject {
         return StickmanScriptPlanner.planProject(
             rawInput = rawInput,
@@ -769,6 +841,22 @@ class EnocViewModel(
             backgroundMusicPath = backgroundMusicPath,
             motionPersonality = motionPersonality,
             references = references,
+            includeStickman = includeStickman,
+        )
+    }
+
+    suspend fun regenerateStickmanScene(
+        project: StickmanProject,
+        scene: com.example.video.StickmanScene,
+        reviewNote: String,
+        isOnline: Boolean,
+    ): com.example.video.StickmanScene {
+        return StickmanScriptPlanner.regenerateSingleScene(
+            project = project,
+            scene = scene,
+            reviewNote = reviewNote,
+            isOnline = isOnline,
+            aiService = aiService,
         )
     }
 
@@ -796,12 +884,18 @@ class EnocViewModel(
         prompt: String,
         durationSec: Int,
         isOnline: Boolean,
+        forcedBpm: Int? = null,
+        forcedKeyLabel: String = "Auto",
+        instrumentalOnly: Boolean = true,
     ): com.example.video.MusicPlan {
         return com.example.video.EnocMusicGenerator.planMusicFromPrompt(
             prompt = prompt,
             durationSec = durationSec,
             isOnline = isOnline,
             aiService = aiService,
+            forcedBpm = forcedBpm,
+            forcedKeyLabel = forcedKeyLabel,
+            instrumentalOnly = instrumentalOnly,
         )
     }
 
@@ -1177,16 +1271,23 @@ class EnocViewModel(
                             status = "COMPLETED",
                             latencyMs = reply.latencyMs,
                         )
+                        recordHarnessOutcome(cleanedPrompt, aiService.lastSphereSnapshot.value)
                         showMessage("Deep Research completado con fuentes en tiempo real")
                     }
 
                     else -> {
-                        val augmentedPrompt = when (effectiveMode) {
+                        val harnessNote = harnessStore.lessonsPromptSnippet(cleanedPrompt)
+                        val basePrompt = when (effectiveMode) {
                             ChatCreationMode.PDF ->
                                 "Redacta un documento editorial completo, claro y bien estructurado (con título, secciones, puntos clave y conclusiones) listo para compilar en PDF sobre: $cleanedPrompt"
                             ChatCreationMode.DOCUMENT ->
                                 "Elabora un documento profesional completo en formato Markdown limpio y estructurado sobre: $cleanedPrompt"
                             else -> cleanedPrompt
+                        }
+                        val augmentedPrompt = if (harnessNote.isNotBlank()) {
+                            "$harnessNote\n\n$basePrompt"
+                        } else {
+                            basePrompt
                         }
 
                         val localWikiExchange = if (wikiEnabled && wikiHasArticles) {
@@ -1281,6 +1382,7 @@ class EnocViewModel(
                             status = "COMPLETED",
                             latencyMs = reply.latencyMs,
                         )
+                        recordHarnessOutcome(cleanedPrompt, aiService.lastSphereSnapshot.value)
                     }
                 }
 

@@ -45,7 +45,9 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -451,6 +453,10 @@ fun StudioMusicSubTab(
 
     var musicPrompt by remember { mutableStateOf("") }
     var durationSec by remember { mutableStateOf(60) }
+    var useManualBpm by remember { mutableStateOf(false) }
+    var manualBpm by remember { mutableFloatStateOf(96f) }
+    var selectedKeyLabel by remember { mutableStateOf("Auto") }
+    var instrumentalOnly by remember { mutableStateOf(true) }
     var isGenerating by remember { mutableStateOf(false) }
     var progress by remember { mutableFloatStateOf(0f) }
     var statusText by remember { mutableStateOf("") }
@@ -608,6 +614,75 @@ fun StudioMusicSubTab(
                         }
                     }
 
+                    // Structured Music Controls (BPM, Key/Scale, Instrumental)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = if (useManualBpm) "Tempo manual: ${manualBpm.toInt()} BPM" else "Tempo (BPM): Automático",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = AntiqueSilver,
+                        )
+                        FilterChip(
+                            selected = useManualBpm,
+                            onClick = { useManualBpm = !useManualBpm },
+                            label = { Text(if (useManualBpm) "Manual" else "Auto", style = MaterialTheme.typography.labelSmall) },
+                            modifier = Modifier.testTag("music_manual_bpm_chip"),
+                        )
+                    }
+                    if (useManualBpm) {
+                        Slider(
+                            value = manualBpm,
+                            onValueChange = { manualBpm = it },
+                            valueRange = 58f..180f,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("music_bpm_slider"),
+                        )
+                    }
+
+                    Text("Tonalidad / Escala", style = MaterialTheme.typography.labelSmall, color = AntiqueSilver)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        EnocMusicGenerator.keyPresets.forEach { preset ->
+                            FilterChip(
+                                selected = selectedKeyLabel == preset.labelEs,
+                                onClick = { selectedKeyLabel = preset.labelEs },
+                                label = { Text(preset.labelEs, style = MaterialTheme.typography.labelSmall) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = AntiqueGold.copy(alpha = 0.22f),
+                                    selectedLabelColor = AntiqueGold,
+                                ),
+                            )
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("[Instrumental] sin voz principal", style = MaterialTheme.typography.bodySmall)
+                            Text(
+                                "Mantiene el espacio limpio para narrar encima",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Switch(
+                            checked = instrumentalOnly,
+                            onCheckedChange = { instrumentalOnly = it },
+                            modifier = Modifier.testTag("music_instrumental_switch"),
+                        )
+                    }
+
                     Button(
                         onClick = {
                             if (musicPrompt.isBlank()) {
@@ -620,7 +695,14 @@ fun StudioMusicSubTab(
                                 progress = 0.04f
                                 statusText = "Planificando armonía y BPM…"
                                 val online = NetworkMonitor.currentStatus(context).isOnline
-                                val plan = viewModel.planMusicFromPrompt(musicPrompt, durationSec, online)
+                                val plan = viewModel.planMusicFromPrompt(
+                                    prompt = musicPrompt,
+                                    durationSec = durationSec,
+                                    isOnline = online,
+                                    forcedBpm = if (useManualBpm) manualBpm.toInt() else null,
+                                    forcedKeyLabel = selectedKeyLabel,
+                                    instrumentalOnly = instrumentalOnly,
+                                )
                                 val res = EnocMusicGenerator.generateMusicM4a(
                                     context = context,
                                     plan = plan,
@@ -631,9 +713,10 @@ fun StudioMusicSubTab(
                                     },
                                 )
                                 res.onSuccess { file ->
+                                    val keyPart = if (plan.keyLabel != "Auto") " · ${plan.keyLabel}" else ""
                                     val art = ArtifactGenerator.registerExistingFile(
                                         context = context,
-                                        title = "${plan.title} (${plan.bpm} BPM)",
+                                        title = "${plan.title} (${plan.bpm} BPM$keyPart)",
                                         file = file,
                                         mimeType = "audio/mp4",
                                         kind = ArtifactKind.AUDIO,

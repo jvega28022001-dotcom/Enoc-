@@ -15,6 +15,12 @@ import kotlin.math.pow
 import kotlin.math.sin
 import kotlin.random.Random
 
+data class MusicKeyOption(
+    val labelEs: String,
+    val rootMidi: Int,
+    val scaleName: String,
+)
+
 data class MusicPlan(
     val title: String,
     val mood: String,
@@ -27,6 +33,8 @@ data class MusicPlan(
     val arpeggioRate: Int,      // 1 = quarter, 2 = eighth, 4 = sixteenth
     val bassPulse: Boolean,
     val engineLabel: String,
+    val keyLabel: String = "Auto",
+    val isInstrumental: Boolean = true,
 )
 
 /**
@@ -48,6 +56,16 @@ object EnocMusicGenerator {
         "Ambient calma" to "Ambient espacial tranquilo para concentración y meditación, sin batería fuerte",
     )
 
+    val keyPresets: List<MusicKeyOption> = listOf(
+        MusicKeyOption("Auto", 0, "auto"),
+        MusicKeyOption("C Mayor", 60, "major"),
+        MusicKeyOption("A menor", 57, "minor"),
+        MusicKeyOption("G Mayor", 55, "major"),
+        MusicKeyOption("D menor", 62, "minor"),
+        MusicKeyOption("F Mayor", 53, "major"),
+        MusicKeyOption("E menor", 52, "phrygian"),
+    )
+
     private fun outputDir(context: Context): File {
         val dir = File(context.applicationContext.filesDir, "enoc_artifacts")
         if (!dir.exists()) dir.mkdirs()
@@ -65,37 +83,53 @@ object EnocMusicGenerator {
         durationSec: Int,
         isOnline: Boolean,
         aiService: EnocAiService,
+        forcedBpm: Int? = null,
+        forcedKeyLabel: String = "Auto",
+        instrumentalOnly: Boolean = true,
     ): MusicPlan {
         val clean = prompt.trim()
-        if (isOnline && clean.isNotBlank()) {
-            val systemPrompt = """
-                Eres el compositor algorítmico de Enoc. Traduce el prompt del usuario en parámetros JSON puros (sin markdown ni ```):
-                {
-                  "title": "Título corto (máx 40 chars)",
-                  "mood": "lo-fi|epica|misterio|alegre|ambient|synth",
-                  "bpm": 92,
-                  "rootMidi": 60,
-                  "scale": "major|minor|dorian|pentatonic|phrygian",
-                  "chordDegrees": [0, 3, 4, 0],
-                  "drumEnergy": 0.45,
-                  "padWarmth": 0.72,
-                  "arpeggioRate": 2,
-                  "bassPulse": true
-                }
-                Valores válidos: bpm 58..138, rootMidi 50..67, drumEnergy 0..1, padWarmth 0.2..1, arpeggioRate 1|2|4.
-            """.trimIndent()
-            val aiRes = runCatching {
-                aiService.generateQuickJsonText(
-                    systemPrompt = systemPrompt,
-                    userPrompt = "Duración objetivo: ${durationSec}s. Estilo/Prompt musical: $clean",
-                )
-            }.getOrNull()
+        val keyOpt = keyPresets.firstOrNull { it.labelEs == forcedKeyLabel } ?: keyPresets.first()
+        val basePlan = run {
+            if (isOnline && clean.isNotBlank()) {
+                val systemPrompt = """
+                    Eres el compositor algorítmico de Enoc. Traduce el prompt del usuario en parámetros JSON puros (sin markdown ni ```):
+                    {
+                      "title": "Título corto (máx 40 chars)",
+                      "mood": "lo-fi|epica|misterio|alegre|ambient|synth",
+                      "bpm": 92,
+                      "rootMidi": 60,
+                      "scale": "major|minor|dorian|pentatonic|phrygian",
+                      "chordDegrees": [0, 3, 4, 0],
+                      "drumEnergy": 0.45,
+                      "padWarmth": 0.72,
+                      "arpeggioRate": 2,
+                      "bassPulse": true
+                    }
+                    Valores válidos: bpm 58..180, rootMidi 50..67, drumEnergy 0..1, padWarmth 0.2..1, arpeggioRate 1|2|4.
+                """.trimIndent()
+                val tag = if (instrumentalOnly) "[Instrumental] " else ""
+                val keyHint = if (keyOpt.scaleName != "auto") " Tonalidad fija: ${keyOpt.labelEs}." else ""
+                val bpmHint = if (forcedBpm != null) " Tempo fijo: $forcedBpm BPM." else ""
+                val aiRes = runCatching {
+                    aiService.generateQuickJsonText(
+                        systemPrompt = systemPrompt,
+                        userPrompt = "${tag}Duración objetivo: ${durationSec}s.$keyHint$bpmHint Estilo/Prompt musical: $clean",
+                    )
+                }.getOrNull()
 
-            if (aiRes != null) {
-                parsePlanJson(aiRes.first, clean, aiRes.second)?.let { return it }
+                if (aiRes != null) {
+                    parsePlanJson(aiRes.first, clean, aiRes.second)?.let { return@run it }
+                }
             }
+            offlinePlanFromPrompt(clean)
         }
-        return offlinePlanFromPrompt(clean)
+        return basePlan.copy(
+            bpm = (forcedBpm ?: basePlan.bpm).coerceIn(58, 180),
+            rootMidi = if (keyOpt.rootMidi > 0) keyOpt.rootMidi else basePlan.rootMidi,
+            scaleIntervals = if (keyOpt.scaleName != "auto") scaleForName(keyOpt.scaleName) else basePlan.scaleIntervals,
+            keyLabel = keyOpt.labelEs,
+            isInstrumental = instrumentalOnly,
+        )
     }
 
     private fun parsePlanJson(rawJson: String, fallbackPrompt: String, modelUsed: String): MusicPlan? {
@@ -115,7 +149,7 @@ object EnocMusicGenerator {
         return MusicPlan(
             title = obj.optString("title").trim().ifBlank { fallbackPrompt.take(36) }.ifBlank { "Pista Enoc" },
             mood = obj.optString("mood", scaleName).trim(),
-            bpm = obj.optInt("bpm", 88).coerceIn(58, 138),
+            bpm = obj.optInt("bpm", 88).coerceIn(58, 180),
             rootMidi = obj.optInt("rootMidi", 60).coerceIn(48, 67),
             scaleIntervals = scale,
             chordDegrees = degrees,
@@ -230,7 +264,7 @@ object EnocMusicGenerator {
             val chunkSize = sampleRate // 1-second streaming window
             val chunk = ShortArray(chunkSize)
 
-            val beatSec = 60.0 / plan.bpm.coerceIn(58, 138)
+            val beatSec = 60.0 / plan.bpm.coerceIn(58, 180)
             val barSec = beatSec * 4.0
             val arpStepSec = beatSec / plan.arpeggioRate.coerceIn(1, 4)
             val rng = Random(plan.title.hashCode())

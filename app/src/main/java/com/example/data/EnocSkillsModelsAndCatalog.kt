@@ -2,7 +2,9 @@ package com.example.data
 
 enum class SkillSource(val labelEs: String) {
     BUNDLED_ES("Enoc · Offline"),
+    ANTHROPIC_SKILLS("Anthropic · agentskills.io"),
     COMMUNITY_MUSE("Muse Hub · MIT"),
+    BOOK_TO_SKILL("Documento → Skill"),
     CUSTOM("Propia"),
 }
 
@@ -18,6 +20,9 @@ data class EnocSkill(
     val remotePath: String = "",
     val active: Boolean = true,
     val installedAtMillis: Long = System.currentTimeMillis(),
+    val license: String = "",
+    val compatibility: String = "",
+    val allowedTools: String = "",
 )
 
 data class RemoteSkillEntry(
@@ -583,6 +588,207 @@ object BundledEnocSkills {
                 2. **Contratos de datos** (qué recibe y qué devuelve cada agente).
                 3. **Estrategia de fallback y límites** (timeouts, cuotas, qué pasa si un nodo falla).
                 4. **Plan de evaluación** (3 casos de prueba concretos + métricas de latencia y exactitud).
+            """.trimIndent(),
+        ),
+        EnocSkill(
+            id = "enoc_harness2",
+            trigger = "/harness",
+            name = "Optimizador Harness2 (Auto-Mejora)",
+            category = "Tecnología",
+            description = "Optimiza prompts, memoria, guardrails y orquestación con el ciclo recursivo Propose → Probe → Compose sin reentrenar modelos (Apache-2.0).",
+            source = SkillSource.BUNDLED_ES,
+            attribution = "Enoc · Inspirado en google-research/harness2 (Apache-2.0)",
+            license = "Apache-2.0",
+            compatibility = "agentskills.io · Enoc Dual-Sphere",
+            markdownBody = """
+                ---
+                name: Optimizador Harness2
+                category: Tecnología
+                license: Apache-2.0
+                compatibility: agentskills.io · solo texto
+                ---
+                # Optimizador Harness2 (Recursive Agent Harnessing)
+                Mejora el desempeño del sistema alrededor del modelo (sin tocar pesos): *prompts, guardrails, memoria, guía de herramientas, subagentes y skills*.
+
+                ## Ciclo de doble recursión
+                1. **PROPOSE (Proponer)**: formula 2-3 variantes concretas de prompt, reglas o pasos de orquestación.
+                2. **PROBE (Contrastar)**: audita cada variante buscando ambigüedades, omisiones, riesgo de alucinación y costo en tokens.
+                3. **COMPOSE (Componer)**: combina lo mejor de cada variante en un arnés final limpio y verificable.
+                4. **LECCIÓN (Recursión larga)**: destila 1 regla reutilizable para futuras tareas de la misma categoría.
+            """.trimIndent(),
+        ),
+        EnocSkill(
+            id = "enoc_book_to_skill",
+            trigger = "/book-to-skill",
+            name = "Book-to-Skill (Compilador)",
+            category = "Estudio",
+            description = "Convierte libros, manuales o PDFs en skills modulares con modelos mentales, reglas y capítulos consultables bajo demanda (MIT).",
+            source = SkillSource.BUNDLED_ES,
+            attribution = "Enoc · Inspirado en virgiliojr94/book-to-skill (MIT)",
+            license = "MIT",
+            compatibility = "agentskills.io · solo texto",
+            markdownBody = """
+                ---
+                name: Book-to-Skill
+                category: Estudio
+                license: MIT
+                compatibility: agentskills.io · solo texto
+                ---
+                # Book-to-Skill
+                Transforma documentos extensos en una skill compacta y reutilizable para ahorrar tokens:
+                1. **Preserva el vocabulario exacto del autor** (sin resúmenes genéricos vacíos).
+                2. **Modelos mentales y principios**: lista las reglas que guían las decisiones.
+                3. **Anti-patrones**: errores explícitos que el texto advierte evitar.
+                4. **Índice modular por capítulos/bloques** para cargar solo la sección necesaria en cada consulta.
+            """.trimIndent(),
+        ),
+        EnocSkill(
+            id = "enoc_explainer_director",
+            trigger = "/explainer",
+            name = "Director Explainer Video",
+            category = "Redacción",
+            description = "Diseña videos explicativos estilo Vox, Kurzgesagt, 3Blue1Brown, Fern o Keynote listos para el Estudio de Enoc sin stickman (MIT).",
+            source = SkillSource.BUNDLED_ES,
+            attribution = "Enoc · Inspirado en doorlessai/explainer-video (MIT)",
+            license = "MIT",
+            compatibility = "Enoc Video Studio (Canvas nativo)",
+            markdownBody = """
+                ---
+                name: Director Explainer Video
+                category: Redacción
+                license: MIT
+                compatibility: Enoc Video Studio
+                ---
+                # Director Explainer Video
+                Planifica videos explicativos visuales de alto impacto (con o sin personaje Stickman):
+                - **VOX (Editorial)**: papel crema, cinta amarilla, recorte documental y contraste nítido.
+                - **KRZ (Vector Glow)**: fondo cosmos índigo, órbitas luminosas y divulgación científica fluida.
+                - **MTH (Pizarra Math)**: ejes coordenados, ondas/vectores dorados y rigor visual paso a paso.
+                - **ISO (Isométrico Dark)**: rejilla técnica en pizarra oscura y análisis tipo documental.
+                - **KEY (Keynote Minimal)**: ritmo elegante, una sola idea por lámina y silencio visual.
+                Entrega siempre por escena: *Titular (3-5 palabras) · Locución breve · Metáfora visual · Movimiento de cámara*.
+            """.trimIndent(),
+        ),
+        EnocSkill(
+            id = "enoc_hooks",
+            trigger = "/hooks",
+            name = "Ganchos Virales (Hooks)",
+            category = "Redacción",
+            description = "Genera 10 aperturas de alto impacto para los primeros 3 segundos de video, hilo o artículo sin clickbait engañoso (MIT).",
+            source = SkillSource.BUNDLED_ES,
+            attribution = "Enoc · Inspirado en blotato/contentskills (MIT)",
+            license = "MIT",
+            compatibility = "agentskills.io · solo texto",
+            markdownBody = """
+                ---
+                name: Ganchos Virales
+                category: Redacción
+                license: MIT
+                ---
+                # Ganchos Virales (Hooks)
+                Crea 10 ganchos variados combinando:
+                1. **Pregunta de fricción** (rompe una creencia común).
+                2. **Dato o contraste sorprendente** (cifra o antes vs. después).
+                3. **Promesa concreta** (qué resolverá en 30-60 segundos).
+                4. **Historia en acción** (*in media res*, sin saludos lentos).
+                Califica cada gancho de 1 a 10 en *claridad, curiosidad y honestidad*.
+            """.trimIndent(),
+        ),
+        EnocSkill(
+            id = "enoc_repurpose",
+            trigger = "/repurpose",
+            name = "Multiplicador de Contenido",
+            category = "Redacción",
+            description = "Convierte una sola idea, guion o documento en Short, hilo, carrusel, publicación breve y resumen para boletín (MIT).",
+            source = SkillSource.BUNDLED_ES,
+            attribution = "Enoc · Inspirado en blotato/contentskills (MIT)",
+            license = "MIT",
+            compatibility = "agentskills.io · solo texto",
+            markdownBody = """
+                ---
+                name: Multiplicador de Contenido
+                category: Redacción
+                license: MIT
+                ---
+                # Multiplicador de Contenido (Repurpose)
+                A partir del texto fuente, entrega sin inventar datos:
+                1. **Guion de Short/Reel (45-60s)**: gancho + 3 puntos + cierre.
+                2. **Hilo de 5-7 posts**: una idea fuerte por publicación.
+                3. **Carrusel de 6 láminas**: titular + frase corta por diapositiva.
+                4. **Post editorial breve** para comunidad o LinkedIn.
+            """.trimIndent(),
+        ),
+        EnocSkill(
+            id = "enoc_content_grader",
+            trigger = "/grader",
+            name = "Puntuador de Guiones (Grader)",
+            category = "Análisis",
+            description = "Audita un guion o post puntuando gancho, ritmo, claridad, retención y cierre, con correcciones directas (MIT).",
+            source = SkillSource.BUNDLED_ES,
+            attribution = "Enoc · Inspirado en blotato/contentskills (MIT)",
+            license = "MIT",
+            compatibility = "agentskills.io · solo texto",
+            markdownBody = """
+                ---
+                name: Puntuador de Guiones
+                category: Análisis
+                license: MIT
+                ---
+                # Puntuador de Guiones (Content Grader)
+                Evalúa del 1 al 10:
+                - **Gancho inicial**
+                - **Claridad y sencillez**
+                - **Ritmo / retención**
+                - **Valor práctico**
+                - **Llamado / cierre**
+                Señala las 3 líneas más débiles y entrega una versión reescrita más nítida.
+            """.trimIndent(),
+        ),
+        EnocSkill(
+            id = "enoc_brand_brief",
+            trigger = "/brand-brief",
+            name = "Ficha de Voz de Marca",
+            category = "Redacción",
+            description = "Define audiencia, tono, palabras prohibidas, pilares temáticos y ejemplos de estilo para mantener coherencia editorial (MIT).",
+            source = SkillSource.BUNDLED_ES,
+            attribution = "Enoc · Inspirado en blotato/contentskills (MIT)",
+            license = "MIT",
+            compatibility = "agentskills.io · solo texto",
+            markdownBody = """
+                ---
+                name: Ficha de Voz de Marca
+                category: Redacción
+                license: MIT
+                ---
+                # Ficha de Voz de Marca (Brand Brief)
+                Construye una guía reutilizable con:
+                1. **Identidad y audiencia exacta**.
+                2. **3 rasgos de voz** (ej. cercano, riguroso, práctico).
+                3. **Qué sí decir / qué evitar** (clichés, jerga, tono).
+                4. **4 pilares de contenido** y 2 ejemplos de frase característica.
+            """.trimIndent(),
+        ),
+        EnocSkill(
+            id = "enoc_astryx_tokens",
+            trigger = "/astryx",
+            name = "Tokens de Diseño UI/Web",
+            category = "Tecnología",
+            description = "Genera sistemas de tokens semánticos (paleta, tipografía, espaciado y radios) en JSON/CSS o Compose inspirados en Astryx (MIT).",
+            source = SkillSource.BUNDLED_ES,
+            attribution = "Enoc · Inspirado en meta/astryx (MIT · solo tokens)",
+            license = "MIT",
+            compatibility = "Design Tokens (JSON / CSS / Compose)",
+            markdownBody = """
+                ---
+                name: Tokens de Diseño UI/Web
+                category: Tecnología
+                license: MIT
+                ---
+                # Generador de Tokens Semánticos UI
+                Crea un sistema visual consistente inspirado en principios de diseño modular (`surface`, `onSurface`, `accent`, `muted`, `border`, radios y escala tipográfica):
+                1. Define **paleta clara y oscura** con contraste accesible (WCAG AA).
+                2. Sugiere un **arquetipo visual** (ej. *neutral, matcha, stone, editorial, obsidian gold*).
+                3. Exporta los tokens en el formato pedido (JSON semántico, variables CSS o `ColorScheme` de Material 3).
             """.trimIndent(),
         ),
     )

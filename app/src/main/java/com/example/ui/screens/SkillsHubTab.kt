@@ -3,7 +3,10 @@ package com.example.ui.screens
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.net.Uri
 import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -93,6 +96,16 @@ fun SkillsHubTabContent(
     val scope = rememberCoroutineScope()
 
     val ossuProgress by viewModel.ossuProgressState.collectAsStateWithLifecycle()
+    val harnessState by viewModel.harnessState.collectAsStateWithLifecycle()
+
+    // SAF Document Picker for native Doc → Skill (agentskills.io)
+    val docToSkillLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            viewModel.convertDocumentToSkill(uri)
+        }
+    }
 
     var sectionIndex by remember { mutableIntStateOf(0) } // 0=Instaladas, 1=Enoc ES (Offline), 2=Muse Hub (Online), 3=Ruta OSSU
     var searchQuery by remember { mutableStateOf("") }
@@ -240,6 +253,40 @@ fun SkillsHubTabContent(
                             Spacer(Modifier.width(6.dp))
                             Text(if (skillsState.isLoadingCatalog) "Sincronizando..." else "Muse Hub", maxLines = 1)
                         }
+                        OutlinedButton(
+                            onClick = { viewModel.refreshAnthropicSkillsCatalog() },
+                            enabled = !skillsState.isLoadingCatalog && isOnline,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("sync_anthropic_skills_button"),
+                        ) {
+                            Icon(Icons.Outlined.CloudDownload, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Anthropic", maxLines = 1)
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(
+                            onClick = {
+                                docToSkillLauncher.launch(
+                                    arrayOf(
+                                        "application/pdf",
+                                        "text/plain",
+                                        "text/markdown",
+                                        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                                    )
+                                )
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("doc_to_skill_button"),
+                        ) {
+                            Icon(Icons.Outlined.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Doc → Skill", maxLines = 1)
+                        }
                         Button(
                             onClick = onOpenImportDialog,
                             shape = RoundedCornerShape(12.dp),
@@ -273,6 +320,68 @@ fun SkillsHubTabContent(
                             color = MaterialTheme.colorScheme.error,
                         )
                     }
+                }
+            }
+        }
+
+        // Harness2 Recursive Auto-Improvement Card
+        item(key = "harness2_status_card") {
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.surfaceContainer,
+                border = BorderStroke(
+                    0.7.dp,
+                    if (harnessState.enabled) MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+                    else MaterialTheme.colorScheme.outlineVariant,
+                ),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Text(
+                                text = "Harness2 · Auto-Mejora",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                            MetallicBadge(
+                                text = "${harnessState.lessons.size} lecciones",
+                                accentGold = harnessState.enabled,
+                            )
+                        }
+                        Text(
+                            text = "Propose → Probe → Compose · ${harnessState.totalOptimizations} optimizaciones locales",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    IconButton(
+                        onClick = { viewModel.resetHarnessLessons() },
+                        modifier = Modifier.testTag("harness2_reset_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.DeleteOutline,
+                            contentDescription = "Reiniciar lecciones Harness2",
+                            tint = MaterialTheme.colorScheme.secondary,
+                        )
+                    }
+                    Switch(
+                        checked = harnessState.enabled,
+                        onCheckedChange = { viewModel.toggleHarnessEnabled(it) },
+                        modifier = Modifier.testTag("harness2_toggle_switch"),
+                    )
                 }
             }
         }
@@ -396,7 +505,7 @@ fun SkillsHubTabContent(
                             subtitle = if (isOnline) {
                                 "Pulsa \"Muse Hub\" arriba para consultar gratis el índice público de awesome-muse-skills (MIT) desde GitHub."
                             } else {
-                                "Sin conexión a internet. Mientras tanto usa las 24 skills integradas en \"Enoc ES · Offline\"."
+                                "Sin conexión a internet. Mientras tanto usa las ${BundledEnocSkills.all.size} skills integradas en \"Enoc ES · Offline\"."
                             },
                         )
                     }
@@ -417,8 +526,8 @@ fun SkillsHubTabContent(
                         )
                     }
                     items(filteredRemote, key = { it.id }) { entry ->
-                        val installedId = "muse_${entry.id}"
-                        val isInstalled = installedId in installedIds
+                        val isAnthropic = entry.sourceCollection == "anthropics/skills" || entry.id.startsWith("anthropic_")
+                        val isInstalled = if (isAnthropic) entry.id in installedIds else ("muse_${entry.id}" in installedIds)
                         val isInstalling = skillsState.installingSkillId == entry.id
                         RemoteSkillCard(
                             entry = entry,
@@ -476,9 +585,21 @@ fun SkillsHubTabContent(
                     modifier = Modifier.verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
                         MetallicBadge(text = skill.source.labelEs, accentGold = true)
                         MetallicBadge(text = skill.category, accentGold = false)
+                        if (skill.license.isNotBlank()) {
+                            MetallicBadge(text = skill.license, accentGold = false)
+                        }
+                        if (skill.compatibility.isNotBlank()) {
+                            MetallicBadge(text = skill.compatibility.take(24), accentGold = false)
+                        }
+                        if (skill.allowedTools.isNotBlank()) {
+                            MetallicBadge(text = "Tools: ${skill.allowedTools.take(22)}", accentGold = false)
+                        }
                     }
                     Text(
                         text = skill.attribution,
@@ -529,12 +650,20 @@ fun SkillsHubTabContent(
                     modifier = Modifier.verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
+                    val isAnthropic = entry.sourceCollection == "anthropics/skills" || entry.id.startsWith("anthropic_")
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        MetallicBadge(text = "Muse Hub · MIT", accentGold = true)
+                        MetallicBadge(
+                            text = if (isAnthropic) "Anthropic · agentskills.io" else "Muse Hub · MIT",
+                            accentGold = true,
+                        )
                         MetallicBadge(text = entry.category, accentGold = false)
                     }
                     Text(
-                        text = "Fuente: aicodedecode/awesome-muse-skills · ${entry.repoPath} (solo lectura textual).",
+                        text = if (isAnthropic) {
+                            "Fuente: anthropics/skills · ${entry.repoPath} (solo lectura textual)."
+                        } else {
+                            "Fuente: aicodedecode/awesome-muse-skills · ${entry.repoPath} (solo lectura textual)."
+                        },
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.secondary,
                     )
@@ -657,6 +786,12 @@ private fun InstalledSkillCard(
                 ) {
                     MetallicBadge(text = skill.category, accentGold = false)
                     MetallicBadge(text = skill.source.labelEs, accentGold = skill.active)
+                    if (skill.license.isNotBlank()) {
+                        MetallicBadge(text = skill.license, accentGold = false)
+                    }
+                    if (skill.compatibility.isNotBlank()) {
+                        MetallicBadge(text = skill.compatibility.take(20), accentGold = false)
+                    }
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClick = onPreview) {

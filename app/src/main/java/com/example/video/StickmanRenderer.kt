@@ -156,6 +156,56 @@ object StickmanRenderer {
             captionText = Color.parseColor("#FFF7FA"),
             floorColor = Color.parseColor("#CDB4DB"),
         )
+        StickmanStyle.EXPLAINER_VOX -> StylePalette(
+            bgTop = Color.parseColor("#F5F1E6"),
+            bgBottom = Color.parseColor("#E7DFCE"),
+            ink = Color.parseColor("#181818"),
+            accent = Color.parseColor("#FACC15"),
+            secondary = Color.parseColor("#DC2626"),
+            captionBg = Color.argb(240, 24, 24, 24),
+            captionText = Color.parseColor("#FEF08A"),
+            floorColor = Color.parseColor("#B5AC9A"),
+        )
+        StickmanStyle.EXPLAINER_KURZGESAGT -> StylePalette(
+            bgTop = Color.parseColor("#1A1347"),
+            bgBottom = Color.parseColor("#0A0826"),
+            ink = Color.parseColor("#FFFFFF"),
+            accent = Color.parseColor("#00E5FF"),
+            secondary = Color.parseColor("#FF6B6B"),
+            captionBg = Color.argb(232, 14, 12, 42),
+            captionText = Color.parseColor("#E0F7FF"),
+            floorColor = Color.parseColor("#3B2F80"),
+        )
+        StickmanStyle.EXPLAINER_3B1B -> StylePalette(
+            bgTop = Color.parseColor("#0B0F1A"),
+            bgBottom = Color.parseColor("#06080F"),
+            ink = Color.parseColor("#F0F4F8"),
+            accent = Color.parseColor("#58C4DD"),
+            secondary = Color.parseColor("#F4D35E"),
+            captionBg = Color.argb(230, 10, 14, 24),
+            captionText = Color.parseColor("#E3F6FC"),
+            floorColor = Color.parseColor("#2A3B54"),
+        )
+        StickmanStyle.EXPLAINER_FERN -> StylePalette(
+            bgTop = Color.parseColor("#182026"),
+            bgBottom = Color.parseColor("#0E1418"),
+            ink = Color.parseColor("#EDF2F4"),
+            accent = Color.parseColor("#F59E0B"),
+            secondary = Color.parseColor("#2DD4BF"),
+            captionBg = Color.argb(235, 16, 22, 26),
+            captionText = Color.parseColor("#F8FAFC"),
+            floorColor = Color.parseColor("#334155"),
+        )
+        StickmanStyle.EXPLAINER_KEYNOTE -> StylePalette(
+            bgTop = Color.parseColor("#1C1D22"),
+            bgBottom = Color.parseColor("#0B0B0E"),
+            ink = Color.parseColor("#F9FAFB"),
+            accent = Color.parseColor("#D4AF37"),
+            secondary = Color.parseColor("#94A3B8"),
+            captionBg = Color.argb(228, 15, 16, 20),
+            captionText = Color.parseColor("#F3F4F6"),
+            floorColor = Color.parseColor("#374151"),
+        )
     }
 
     fun renderFrame(
@@ -169,6 +219,7 @@ object StickmanRenderer {
         sceneCount: Int,
         bgBitmap: Bitmap? = null,
         motionPersonality: MotionPersonality = MotionPersonality.PREMIUM,
+        includeStickman: Boolean = true,
     ) {
         val p = localProgress.coerceIn(0f, 1f)
         val w = width.toFloat()
@@ -225,14 +276,19 @@ object StickmanRenderer {
         val floorEndX = w * 0.10f + (w * 0.80f * MotionDesignEngine.easeOutQuart(p / 0.28f))
         canvas.drawLine(w * 0.10f, floorY, floorEndX, floorY, floorPaint)
 
-        // Stage positions
+        // Stage positions (center graphic cleanly when Stickman character is OFF)
         val stickX = if (scene.prop == StickmanProp.NONE) w * 0.50f else if (isPortrait) w * 0.34f else w * 0.35f
-        val propX = if (isPortrait) w * 0.69f else w * 0.66f
-        val propY = if (isPortrait) h * 0.47f else h * 0.46f
+        val propX = if (!includeStickman) w * 0.50f else if (isPortrait) w * 0.69f else w * 0.66f
+        val propY = if (!includeStickman) (if (isPortrait) h * 0.48f else h * 0.47f) else if (isPortrait) h * 0.47f else h * 0.46f
+        val propSize = (if (!includeStickman) {
+            if (isPortrait) 212f else 192f
+        } else {
+            if (isPortrait) 142f else 132f
+        }) * unit
         val figScale = (if (isPortrait) 1.05f else 0.92f) * unit
 
-        // 2. Animated Stickman with squash & stretch + arc settle landing
-        if (choreo.stickmanReveal > 0.01f) {
+        // 2. Animated Stickman with squash & stretch + arc settle landing (optional via toggle)
+        if (includeStickman && choreo.stickmanReveal > 0.01f) {
             canvas.save()
             val arcLift = choreo.stickmanOffsetY * (if (style == StickmanStyle.B9_WHITEBOARD) 12f else 56f) * unit
             canvas.translate(stickX, floorY + arcLift)
@@ -252,7 +308,7 @@ object StickmanRenderer {
             canvas.restore()
         }
 
-        // 3. Procedural Prop with staggered overshoot / spring pop + organic arc float
+        // 3. Procedural Prop / Graphic Card with staggered overshoot + organic arc float
         if (scene.prop != StickmanProp.NONE && choreo.propReveal > 0.01f && choreo.propScale > 0.01f) {
             val propArcY = choreo.propOffsetY * 38f * unit
             drawProp(
@@ -260,7 +316,7 @@ object StickmanRenderer {
                 prop = scene.prop,
                 cx = propX,
                 cy = propY + propArcY,
-                size = (if (isPortrait) 142f else 132f) * unit,
+                size = propSize,
                 pal = pal,
                 style = style,
                 timeSec = globalTimeSec,
@@ -270,7 +326,7 @@ object StickmanRenderer {
         }
 
         // 4. Whiteboard marker tip with organic follow-through arc when drawing in B9
-        if (style == StickmanStyle.B9_WHITEBOARD && p < 0.44f) {
+        if (includeStickman && style == StickmanStyle.B9_WHITEBOARD && p < 0.44f) {
             val mp = MotionDesignEngine.easeInOutCubic(p / 0.44f)
             val markerX = stickX + sin(globalTimeSec * 12f) * 32f * unit + (mp * 185f * unit)
             val markerY = floorY - 120f * unit - cos(globalTimeSec * 9.5f) * 42f * unit
@@ -532,6 +588,125 @@ object StickmanRenderer {
                     canvas.drawCircle(sx, sy, sr, spark)
                 }
             }
+            StickmanStyle.EXPLAINER_VOX -> {
+                // Newsprint grid + bold highlighter tape strips + halftone dots
+                val dot = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(26, 24, 24, 24) }
+                val step = 32f * unit
+                var y = step
+                while (y < h) {
+                    var x = step
+                    while (x < w) {
+                        canvas.drawCircle(x, y, 2f * unit, dot)
+                        x += step
+                    }
+                    y += step
+                }
+                val tapeY = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(115, 250, 204, 21) }
+                canvas.save()
+                canvas.rotate(-2.5f, w * 0.5f, h * 0.22f)
+                canvas.drawRect(-w * 0.05f, h * 0.18f, w * 1.05f, h * 0.24f, tapeY)
+                canvas.restore()
+                val rule = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = pal.secondary; strokeWidth = 4f * unit }
+                canvas.drawLine(w * 0.08f, h * 0.72f, w * 0.92f, h * 0.72f, rule)
+            }
+            StickmanStyle.EXPLAINER_KURZGESAGT -> {
+                // Deep space radial glow + layered geometric planetary orbs + crisp stars
+                val glow1 = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    shader = RadialGradient(w * 0.22f, h * 0.28f, w * 0.42f, Color.argb(95, 0, 229, 255), Color.TRANSPARENT, Shader.TileMode.CLAMP)
+                }
+                val glow2 = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    shader = RadialGradient(w * 0.80f, h * 0.62f, w * 0.36f, Color.argb(85, 255, 107, 107), Color.TRANSPARENT, Shader.TileMode.CLAMP)
+                }
+                canvas.drawRect(0f, 0f, w, h, glow1)
+                canvas.drawRect(0f, 0f, w, h, glow2)
+                val orbit = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = Color.argb(55, 255, 255, 255)
+                    this.style = Paint.Style.STROKE
+                    strokeWidth = 1.6f * unit
+                }
+                canvas.drawCircle(w * 0.5f, h * 0.48f, min(w, h) * 0.36f, orbit)
+                val orbAngle = timeSec * 0.35f
+                val ox = w * 0.5f + cos(orbAngle) * min(w, h) * 0.36f
+                val oy = h * 0.48f + sin(orbAngle) * min(w, h) * 0.36f
+                canvas.drawCircle(ox, oy, 14f * unit, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = pal.accent })
+            }
+            StickmanStyle.EXPLAINER_3B1B -> {
+                // Crisp coordinate blackboard grid + sine wave trace in glowing cyan/gold
+                val gridMinor = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = Color.argb(38, 88, 196, 221)
+                    strokeWidth = 1.2f * unit
+                }
+                val step = 56f * unit
+                var gx = (w * 0.5f) % step
+                while (gx < w) {
+                    canvas.drawLine(gx, 0f, gx, h, gridMinor)
+                    gx += step
+                }
+                var gy = (h * 0.5f) % step
+                while (gy < h) {
+                    canvas.drawLine(0f, gy, w, gy, gridMinor)
+                    gy += step
+                }
+                val axis = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = Color.argb(120, 240, 244, 248)
+                    strokeWidth = 2.4f * unit
+                }
+                canvas.drawLine(w * 0.08f, h * 0.50f, w * 0.92f, h * 0.50f, axis)
+                canvas.drawLine(w * 0.50f, h * 0.16f, w * 0.50f, h * 0.80f, axis)
+                val wavePath = Path()
+                var started = false
+                var wx = w * 0.10f
+                while (wx <= w * 0.90f) {
+                    val norm = (wx - w * 0.10f) / (w * 0.80f)
+                    val wy = h * 0.50f - sin(norm * PI * 3.0 + timeSec * 1.4).toFloat() * 58f * unit
+                    if (!started) {
+                        wavePath.moveTo(wx, wy)
+                        started = true
+                    } else {
+                        wavePath.lineTo(wx, wy)
+                    }
+                    wx += 12f * unit
+                }
+                canvas.drawPath(
+                    wavePath,
+                    Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        color = pal.secondary
+                        this.style = Paint.Style.STROKE
+                        strokeWidth = 3.2f * unit
+                    },
+                )
+            }
+            StickmanStyle.EXPLAINER_FERN -> {
+                // Dark slate isometric diagonal grid + floating documentary corner ticks
+                val iso = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = Color.argb(30, 148, 163, 184)
+                    strokeWidth = 1.2f * unit
+                }
+                val step = 64f * unit
+                var offset = -h
+                while (offset < w + h) {
+                    canvas.drawLine(offset, 0f, offset + h * 0.6f, h, iso)
+                    canvas.drawLine(offset, h, offset + h * 0.6f, 0f, iso)
+                    offset += step
+                }
+                val glow = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    shader = RadialGradient(w * 0.5f, h * 0.45f, min(w, h) * 0.65f, Color.argb(40, 45, 212, 191), Color.TRANSPARENT, Shader.TileMode.CLAMP)
+                }
+                canvas.drawRect(0f, 0f, w, h, glow)
+            }
+            StickmanStyle.EXPLAINER_KEYNOTE -> {
+                // Sleek stage radial spotlight + subtle horizontal glass divider
+                val spot = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    shader = RadialGradient(w * 0.5f, h * 0.36f, max(w, h) * 0.62f, Color.argb(65, 212, 175, 55), Color.TRANSPARENT, Shader.TileMode.CLAMP)
+                }
+                canvas.drawRect(0f, 0f, w, h, spot)
+                val frame = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = Color.argb(48, 255, 255, 255)
+                    this.style = Paint.Style.STROKE
+                    strokeWidth = 1.5f * unit
+                }
+                canvas.drawRoundRect(RectF(28f * unit, 28f * unit, w - 28f * unit, h - 28f * unit), 24f * unit, 24f * unit, frame)
+            }
         }
     }
 
@@ -575,6 +750,7 @@ object StickmanRenderer {
             StickmanStyle.NLM_PAPERCRAFT,
             StickmanStyle.NLM_RETRO_PRINT,
             StickmanStyle.NLM_KAWAII,
+            StickmanStyle.EXPLAINER_VOX,
         )
         val scrimTop = if (isLight) Color.argb(150, 248, 245, 236) else Color.argb(145, 10, 12, 18)
         val scrimMid = if (isLight) Color.argb(72, 248, 245, 236) else Color.argb(70, 10, 12, 18)

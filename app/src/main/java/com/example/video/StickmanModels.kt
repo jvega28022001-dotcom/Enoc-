@@ -8,6 +8,7 @@ enum class StickmanStyle(
     val subtitleEs: String,
     val isPureCodeFree: Boolean = true,
     val isNotebookStyle: Boolean = false,
+    val isExplainerStyle: Boolean = false,
     val stylePromptEn: String = "",
 ) {
     B9_WHITEBOARD(
@@ -89,6 +90,41 @@ enum class StickmanStyle(
         isNotebookStyle = true,
         stylePromptEn = "adorable kawaii pastel illustration, soft cotton-candy clouds, gentle cream and lavender palette, tiny sparkles, cozy rounded shapes, cheerful calm mood, no text",
     ),
+    EXPLAINER_VOX(
+        code = "VOX",
+        labelEs = "Vox Editorial",
+        subtitleEs = "Papel crema, cinta amarilla y recorte gráfico",
+        isExplainerStyle = true,
+        stylePromptEn = "editorial documentary paper collage illustration inspired by Vox explainers, warm off-white newsprint texture, bold highlighter yellow and crimson accents, subtle halftone dots, minimalist modern framing, no text",
+    ),
+    EXPLAINER_KURZGESAGT(
+        code = "KRZ",
+        labelEs = "Vector Glow",
+        subtitleEs = "Cosmos índigo, orbes luminosos y color plano",
+        isExplainerStyle = true,
+        stylePromptEn = "flat geometric space science illustration inspired by modern animated explainers, deep indigo cosmos backdrop, glowing cyan coral and amber planetary orbs, clean vector minimalism, no text",
+    ),
+    EXPLAINER_3B1B(
+        code = "MTH",
+        labelEs = "Pizarra Math",
+        subtitleEs = "Ejes cian, vectores dorados y geometría pura",
+        isExplainerStyle = true,
+        stylePromptEn = "minimalist mathematical blackboard aesthetic, deep midnight blue background, luminous cyan coordinate grid, crisp golden geometric vectors and curves, clean scientific elegance, no text",
+    ),
+    EXPLAINER_FERN(
+        code = "ISO",
+        labelEs = "Isométrico Dark",
+        subtitleEs = "Plano pizarra, bloques 3D y cotas limpias",
+        isExplainerStyle = true,
+        stylePromptEn = "sleek dark slate isometric architectural documentary backdrop, subtle perspective grid, glowing amber and cool teal focal lighting, refined technical minimalism, no text",
+    ),
+    EXPLAINER_KEYNOTE(
+        code = "KEY",
+        labelEs = "Keynote Minimal",
+        subtitleEs = "Degradado limpio, tarjetas de vidrio y acentos",
+        isExplainerStyle = true,
+        stylePromptEn = "ultra-clean modern tech keynote stage backdrop, subtle obsidian and deep charcoal radial light, soft translucent glass layers, crisp minimal silver and gold accents, no text",
+    ),
 }
 
 enum class VideoAspectRatio(
@@ -167,6 +203,7 @@ data class StickmanScene(
     val sfxCue: String = "pop",
     val externalPrompt: String = "",
     val backgroundImagePath: String = "",
+    val reviewNote: String = "",
 )
 
 data class StickmanProject(
@@ -178,6 +215,7 @@ data class StickmanProject(
     val scenes: List<StickmanScene>,
     val createdAtMs: Long = System.currentTimeMillis(),
     val isPreviewApproved: Boolean = false,
+    val includeStickman: Boolean = true,
     val includeVoiceover: Boolean = true,
     val includeSfx: Boolean = true,
     val selectedVoiceId: String = "Charon",

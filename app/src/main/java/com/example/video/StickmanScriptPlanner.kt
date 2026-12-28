@@ -27,6 +27,7 @@ object StickmanScriptPlanner {
         backgroundMusicPath: String = "",
         references: List<StudioReferenceAttachment> = emptyList(),
         motionPersonality: MotionPersonality = MotionPersonality.PREMIUM,
+        includeStickman: Boolean = true,
     ): StickmanProject {
         val safeDuration = targetDurationSec.coerceIn(15, 420)
         val imageRefs = references.filter { it.isImage && it.localPath.isNotBlank() && File(it.localPath).exists() }
@@ -108,6 +109,7 @@ object StickmanScriptPlanner {
                     imageRefs = imageRefs,
                     modelUsed = aiResult.second,
                     motionPersonality = motionPersonality,
+                    includeStickman = includeStickman,
                 )
                 if (parsed != null && parsed.scenes.size >= 2) {
                     return parsed
@@ -130,6 +132,7 @@ object StickmanScriptPlanner {
             references = references,
             imageRefs = imageRefs,
             motionPersonality = motionPersonality,
+            includeStickman = includeStickman,
         )
     }
 
@@ -149,6 +152,7 @@ object StickmanScriptPlanner {
         imageRefs: List<StudioReferenceAttachment>,
         modelUsed: String,
         motionPersonality: MotionPersonality = MotionPersonality.PREMIUM,
+        includeStickman: Boolean = true,
     ): StickmanProject? {
         val start = rawJson.indexOf('{')
         val end = rawJson.lastIndexOf('}')
@@ -200,6 +204,7 @@ object StickmanScriptPlanner {
             references = references,
             modelUsed = modelUsed,
             motionPersonality = motionPersonality,
+            includeStickman = includeStickman,
         )
     }
 
@@ -218,6 +223,7 @@ object StickmanScriptPlanner {
         references: List<StudioReferenceAttachment>,
         imageRefs: List<StudioReferenceAttachment>,
         motionPersonality: MotionPersonality = MotionPersonality.PREMIUM,
+        includeStickman: Boolean = true,
     ): StickmanProject {
         val combinedText = listOf(rawScript, docContext).filter { it.isNotBlank() }.joinToString(". ")
         val sentences = combinedText
@@ -291,6 +297,75 @@ object StickmanScriptPlanner {
             references = references,
             modelUsed = "Director Local (Offline)",
             motionPersonality = motionPersonality,
+            includeStickman = includeStickman,
+        )
+    }
+
+    /**
+     * Rewrites a single scene based on the user's editorial review note
+     * (inspired by blotato/contentskills storyboard → preview → notes → approve loop).
+     */
+    suspend fun regenerateSingleScene(
+        project: StickmanProject,
+        scene: StickmanScene,
+        reviewNote: String,
+        isOnline: Boolean,
+        aiService: EnocAiService,
+    ): StickmanScene {
+        val cleanNote = reviewNote.trim()
+        if (cleanNote.isBlank()) return scene
+        if (isOnline) {
+            val systemPrompt = """
+                Eres el Editor de Escenas de Enoc Video Studio.
+                Reescribe únicamente UNA escena aplicando con precisión la nota de revisión del usuario.
+                Devuelve JSON puro (sin markdown ni ```):
+                {
+                  "headline": "TITULAR CORTO (3-5 palabras)",
+                  "narration": "Locución refinada en español adecuada para ${scene.durationSec.toInt()}s",
+                  "caption": "Subtítulo directo (máx 78 chars)",
+                  "pose": "IDLE|TALKING|POINTING|WALKING|THINKING|CELEBRATING|SHOCKED|TYPING",
+                  "prop": "NONE|LIGHTBULB|CHART|LAPTOP|CLOCK|CHECKLIST|ROCKET|SHIELD|ARROW_UP|QUESTION|MONEY|BOOKS|GLOBE",
+                  "cameraMove": "STATIC|ZOOM_IN|PAN_LEFT|PAN_RIGHT",
+                  "externalPrompt": "Updated visual prompt in English (no text)"
+                }
+            """.trimIndent()
+            val userPrompt = """
+                Proyecto: ${project.title} (${project.style.labelEs}, personaje stickman: ${if (project.includeStickman) "SI" else "NO"})
+                Escena actual #${scene.index + 1}:
+                Titular: ${scene.headline}
+                Locución: ${scene.narration}
+                Nota de revisión del usuario: $cleanNote
+            """.trimIndent()
+            val aiRes = runCatching {
+                aiService.generateQuickJsonText(systemPrompt, userPrompt)
+            }.getOrNull()
+            if (aiRes != null) {
+                val start = aiRes.first.indexOf('{')
+                val end = aiRes.first.lastIndexOf('}')
+                if (start >= 0 && end > start) {
+                    val obj = runCatching { JSONObject(aiRes.first.substring(start, end + 1)) }.getOrNull()
+                    if (obj != null) {
+                        val narration = obj.optString("narration").trim().ifBlank { scene.narration }
+                        return scene.copy(
+                            headline = obj.optString("headline").trim().ifBlank { scene.headline }.take(46),
+                            narration = narration,
+                            caption = obj.optString("caption").trim().ifBlank { narration.take(78) },
+                            pose = runCatching { StickmanPose.valueOf(obj.optString("pose").uppercase(Locale.ROOT)) }.getOrDefault(scene.pose),
+                            prop = runCatching { StickmanProp.valueOf(obj.optString("prop").uppercase(Locale.ROOT)) }.getOrDefault(scene.prop),
+                            cameraMove = runCatching { CameraMove.valueOf(obj.optString("cameraMove").uppercase(Locale.ROOT)) }.getOrDefault(scene.cameraMove),
+                            externalPrompt = obj.optString("externalPrompt").trim().ifBlank { scene.externalPrompt },
+                            reviewNote = cleanNote,
+                        )
+                    }
+                }
+            }
+        }
+        // Offline deterministic polish applying the note tag directly
+        val refinedNarration = "${scene.narration.trim()} (${cleanNote.take(80)})"
+        return scene.copy(
+            narration = refinedNarration,
+            caption = refinedNarration.take(78),
+            reviewNote = cleanNote,
         )
     }
 }

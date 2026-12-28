@@ -246,6 +246,7 @@ private fun VideoStudioContent(
     var includeVoiceover by remember { mutableStateOf(true) }
     var includeSfx by remember { mutableStateOf(true) }
     var useAiBackgrounds by remember { mutableStateOf(false) }
+    var includeStickman by remember { mutableStateOf(true) }
     var selectedMotion by remember { mutableStateOf(MotionPersonality.PREMIUM) }
     var references by remember { mutableStateOf<List<StudioReferenceAttachment>>(emptyList()) }
 
@@ -352,6 +353,7 @@ private fun VideoStudioContent(
                 backgroundMusicPath = selectedMusicPath,
                 includeVoiceover = includeVoiceover,
                 includeSfx = includeSfx,
+                includeStickman = includeStickman,
                 motionPersonality = selectedMotion,
             )
             val isOnline = NetworkMonitor.currentStatus(context).isOnline
@@ -462,7 +464,7 @@ private fun VideoStudioContent(
                         MetallicBadge(text = "Hasta 7m", accentGold = true)
                     }
                     Text(
-                        text = "Estilos Stickman + NotebookLM (código puro + fondos IA opcionales con Nano Banana), imágenes/documentos de referencia, 14 voces M/F y música de fondo.",
+                        text = "Estilos Stickman, NotebookLM y Explainer (código puro + fondos IA opcionales), personaje Stickman opcional, referencias locales, 14 voces M/F y música de fondo.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -562,7 +564,7 @@ private fun VideoStudioContent(
                         }
                     }
 
-                    // Styles: Stickman B-modes + 7 NotebookLM styles
+                    // Styles: Stickman B-modes + 7 NotebookLM styles + 5 Explainer styles
                     Text(
                         text = "Estilos Stickman (código puro)",
                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
@@ -574,7 +576,7 @@ private fun VideoStudioContent(
                             .horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        StickmanStyle.entries.filter { !it.isNotebookStyle }.forEach { st ->
+                        StickmanStyle.entries.filter { !it.isNotebookStyle && !it.isExplainerStyle }.forEach { st ->
                             StyleChip(st, selectedStyle == st) {
                                 selectedStyle = st
                                 project = project?.copy(style = st)
@@ -599,6 +601,49 @@ private fun VideoStudioContent(
                                 project = project?.copy(style = st)
                             }
                         }
+                    }
+
+                    Text(
+                        text = "Estilos Explainer (ideal sin Stickman)",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = AntiqueGold,
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        StickmanStyle.entries.filter { it.isExplainerStyle }.forEach { st ->
+                            StyleChip(st, selectedStyle == st) {
+                                selectedStyle = st
+                                project = project?.copy(style = st)
+                            }
+                        }
+                    }
+
+                    // Stickman Character ON/OFF Switch
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Incluir personaje Stickman", style = MaterialTheme.typography.bodySmall)
+                            Text(
+                                "Desactívalo para videos solo con gráficos, texto y fondos",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Switch(
+                            checked = includeStickman,
+                            onCheckedChange = {
+                                includeStickman = it
+                                project = project?.copy(includeStickman = it)
+                            },
+                            modifier = Modifier.testTag("studio_include_stickman_switch"),
+                        )
                     }
 
                     // Aspect Ratio + Extended Duration up to 7 min
@@ -788,8 +833,9 @@ private fun VideoStudioContent(
                                     selectedVoiceId = selectedVoiceId,
                                     useAiBackgrounds = useAiBackgrounds,
                                     backgroundMusicPath = selectedMusicPath,
-                                    references = references,
                                     motionPersonality = selectedMotion,
+                                    references = references,
+                                    includeStickman = includeStickman,
                                 )
                                 project = planned
                                 previewTimeSec = 0f
@@ -907,6 +953,7 @@ private fun VideoStudioContent(
                                         sceneCount = proj.scenes.size,
                                         bgBitmap = previewBitmap,
                                         motionPersonality = proj.motionPersonality,
+                                        includeStickman = proj.includeStickman,
                                     )
                                 }
                             }
@@ -1071,6 +1118,9 @@ private fun VideoStudioContent(
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
+                            if (scene.reviewNote.isNotBlank()) {
+                                MetallicBadge(text = "Nota: ${scene.reviewNote.take(36)}", accentGold = true)
+                            }
                         }
                         IconButton(onClick = { editingScene = scene }) {
                             Icon(Icons.Outlined.Edit, contentDescription = "Editar escena ${scene.index + 1}", tint = AntiqueSilver, modifier = Modifier.size(18.dp))
@@ -1113,6 +1163,12 @@ private fun VideoStudioContent(
             onGenerateAiBg = if (curProject != null) {
                 { targetScene ->
                     viewModel.generateSceneBackground(curProject.style, targetScene, curProject.title)
+                }
+            } else null,
+            onRegenerateScene = if (curProject != null) {
+                { targetScene, note ->
+                    val online = NetworkMonitor.currentStatus(context).isOnline
+                    viewModel.regenerateStickmanScene(curProject, targetScene, note, online)
                 }
             } else null,
             onSave = { updated ->
@@ -1295,6 +1351,7 @@ private fun EditSceneDialog(
     uploadedImages: List<StudioReferenceAttachment>,
     onDismiss: () -> Unit,
     onGenerateAiBg: (suspend (StickmanScene) -> String?)?,
+    onRegenerateScene: (suspend (StickmanScene, String) -> StickmanScene)?,
     onSave: (StickmanScene) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
@@ -1304,7 +1361,9 @@ private fun EditSceneDialog(
     var prop by remember { mutableStateOf(scene.prop) }
     var durationSec by remember { mutableStateOf(scene.durationSec.toInt().coerceIn(3, 35)) }
     var bgPath by remember { mutableStateOf(scene.backgroundImagePath) }
+    var reviewNote by remember { mutableStateOf(scene.reviewNote) }
     var isGenBg by remember { mutableStateOf(false) }
+    var isRegenerating by remember { mutableStateOf(false) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -1383,6 +1442,57 @@ private fun EditSceneDialog(
                         }
                     }
                 }
+                if (onRegenerateScene != null) {
+                    OutlinedTextField(
+                        value = reviewNote,
+                        onValueChange = { reviewNote = it.take(180) },
+                        label = { Text("Nota de revisión (regenerar escena)") },
+                        placeholder = { Text("Ej: Hazlo más dinámico, añade un dato concreto…") },
+                        minLines = 1,
+                        maxLines = 3,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("scene_review_note_input"),
+                    )
+                    OutlinedButton(
+                        onClick = {
+                            scope.launch {
+                                isRegenerating = true
+                                val currentDraft = scene.copy(
+                                    headline = headline.trim().ifBlank { scene.headline },
+                                    narration = narration.trim().ifBlank { scene.narration },
+                                    pose = pose,
+                                    prop = prop,
+                                    durationSec = durationSec.toFloat(),
+                                    backgroundImagePath = bgPath,
+                                    reviewNote = reviewNote.trim(),
+                                )
+                                val regenerated = onRegenerateScene(currentDraft, reviewNote.trim())
+                                headline = regenerated.headline
+                                narration = regenerated.narration
+                                pose = regenerated.pose
+                                prop = regenerated.prop
+                                durationSec = regenerated.durationSec.toInt().coerceIn(3, 35)
+                                reviewNote = regenerated.reviewNote
+                                isRegenerating = false
+                            }
+                        },
+                        enabled = !isRegenerating && !isGenBg,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("scene_regenerate_btn"),
+                    ) {
+                        if (isRegenerating) {
+                            CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
+                            Spacer(Modifier.width(6.dp))
+                            Text("Regenerando escena…")
+                        } else {
+                            Icon(Icons.Outlined.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Regenerar escena")
+                        }
+                    }
+                }
             }
         },
         confirmButton = {
@@ -1397,6 +1507,7 @@ private fun EditSceneDialog(
                             prop = prop,
                             durationSec = durationSec.toFloat(),
                             backgroundImagePath = bgPath,
+                            reviewNote = reviewNote.trim(),
                         )
                     )
                 }

@@ -156,7 +156,7 @@ object AdkWorkflowEngine {
         onlineOrgans.forEach { trace ->
             val role = when {
                 trace.passesCompleted >= 3 -> "Tríada A⇄B→C"
-                trace.passesCompleted == 2 -> "Gen + Crítico"
+                trace.passesCompleted == 2 -> "Propose→Probe→Compose"
                 else -> "Especialista"
             }
             steps += AdkTraceStep(
@@ -176,7 +176,11 @@ object AdkWorkflowEngine {
                 role = "Síntesis Final",
                 status = if (usedFallback) "FALLBACK" else "OK",
                 durationMs = (totalDurationMs * 0.16).toLong().coerceAtLeast(25L),
-                detail = "Integración final verificada sin contradicciones",
+                detail = if (pattern == AdkWorkflowPattern.GENERATOR_CRITIC_LOOP) {
+                    "Harness2: lección destilada y síntesis verificada"
+                } else {
+                    "Integración final verificada sin contradicciones"
+                },
             )
         }
 
