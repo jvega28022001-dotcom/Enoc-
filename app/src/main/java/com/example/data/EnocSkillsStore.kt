@@ -21,6 +21,11 @@ private const val MAX_REMOTE_ENTRIES = 1_500
 private const val MUSE_REPO_RAW_BASE = "https://raw.githubusercontent.com/aicodedecode/awesome-muse-skills/main/"
 private const val ANTHROPIC_SKILLS_API = "https://api.github.com/repos/anthropics/skills/contents/skills"
 private const val ANTHROPIC_SKILLS_RAW_BASE = "https://raw.githubusercontent.com/anthropics/skills/main/"
+private const val ADK_RECIPES_PLUGINS_API = "https://api.github.com/repos/google/adk-recipes/contents/plugins"
+private const val ADK_RECIPES_CORE_API = "https://api.github.com/repos/google/adk-recipes/contents/core"
+private const val ADK_RECIPES_RAW_BASE = "https://raw.githubusercontent.com/google/adk-recipes/main/"
+private const val AWESOME_LLM_SKILLS_API = "https://api.github.com/repos/Shubhamsaboo/awesome-llm-apps/contents/agent_skills"
+private const val AWESOME_LLM_RAW_BASE = "https://raw.githubusercontent.com/Shubhamsaboo/awesome-llm-apps/main/"
 
 /**
  * Hybrid local store + zero-key GitHub catalog client for Enoc Skills Hub.
@@ -191,15 +196,156 @@ class EnocSkillsStore(private val context: Context) {
         }
     }
 
+    /**
+     * Fetches official plain-text recipes/skills from `google/adk-recipes` (Apache-2.0).
+     * Strictly text-only (`SKILL.md`, `AGENTS.md`, or `README.md`): never downloads or runs scripts.
+     */
+    suspend fun refreshAdkRecipesCatalog(): Result<Int> = withContext(Dispatchers.IO) {
+        _state.value = _state.value.copy(isLoadingCatalog = true, catalogError = null)
+        try {
+            val collected = mutableListOf<RemoteSkillEntry>()
+            val endpoints = listOf(
+                ADK_RECIPES_PLUGINS_API to "plugins",
+                ADK_RECIPES_CORE_API to "core",
+            )
+            for ((apiUrl, section) in endpoints) {
+                val apiRaw = runCatching { fetchText(apiUrl, timeoutMs = 15_000) }.getOrNull() ?: continue
+                val arr = JSONArray(apiRaw)
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    if (obj.optString("type") != "dir") continue
+                    val folder = obj.optString("name").trim()
+                    if (folder.isBlank() || folder.startsWith(".")) continue
+                    val pretty = folder.replace('-', ' ').replace('_', ' ')
+                        .replaceFirstChar { it.titlecase(Locale.getDefault()) }
+                    val fileName = if (section == "plugins") "SKILL.md" else "README.md"
+                    val path = "$section/$folder/$fileName"
+                    collected.add(
+                        RemoteSkillEntry(
+                            id = "adk_${section}_${slugify(folder)}",
+                            name = pretty.take(80),
+                            category = if (section == "plugins") "ADK Plugins" else "ADK Core",
+                            description = "Receta oficial google/adk-recipes ($section · Apache-2.0 · solo lectura textual, sin ejecutar scripts).",
+                            rawUrl = ADK_RECIPES_RAW_BASE + path,
+                            repoPath = path,
+                            sourceCollection = "google/adk-recipes",
+                        )
+                    )
+                }
+            }
+            if (collected.isEmpty()) {
+                throw IllegalStateException("No se encontraron recetas en google/adk-recipes.")
+            }
+            val merged = LinkedHashMap<String, RemoteSkillEntry>()
+            collected.forEach { merged[it.id] = it }
+            _state.value.remoteCatalog.forEach { merged.putIfAbsent(it.id, it) }
+            val list = merged.values.toList()
+            val nowMs = System.currentTimeMillis()
+            val summary = "ADK Recipes (${collected.size}) · Total catálogo: ${list.size}"
+            saveCatalogCacheToDisk(list, nowMs, summary)
+            _state.value = _state.value.copy(
+                remoteCatalog = list,
+                isLoadingCatalog = false,
+                catalogLastUpdatedMs = nowMs,
+                catalogSourceSummary = summary,
+                catalogError = null,
+            )
+            Result.success(collected.size)
+        } catch (e: Exception) {
+            val msg = e.localizedMessage ?: "Error al consultar google/adk-recipes"
+            _state.value = _state.value.copy(
+                isLoadingCatalog = false,
+                catalogError = msg,
+            )
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Fetches plain-text Agent Skills from `Shubhamsaboo/awesome-llm-apps/agent_skills` (Apache-2.0).
+     * Strictly text-only `SKILL.md`: never downloads MCP servers or Python scripts.
+     */
+    suspend fun refreshAwesomeLlmSkillsCatalog(): Result<Int> = withContext(Dispatchers.IO) {
+        _state.value = _state.value.copy(isLoadingCatalog = true, catalogError = null)
+        try {
+            val apiRaw = fetchText(AWESOME_LLM_SKILLS_API, timeoutMs = 15_000)
+            val arr = JSONArray(apiRaw)
+            val skills = mutableListOf<RemoteSkillEntry>()
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                if (obj.optString("type") != "dir") continue
+                val folder = obj.optString("name").trim()
+                if (folder.isBlank() || folder.startsWith(".")) continue
+                val pretty = folder.replace('-', ' ').replace('_', ' ')
+                    .replaceFirstChar { it.titlecase(Locale.getDefault()) }
+                val path = "agent_skills/$folder/SKILL.md"
+                skills.add(
+                    RemoteSkillEntry(
+                        id = "awllm_${slugify(folder)}",
+                        name = pretty.take(80),
+                        category = "Awesome LLM",
+                        description = "Skill textual de Shubhamsaboo/awesome-llm-apps (Apache-2.0 · sin MCP ni código ejecutable).",
+                        rawUrl = AWESOME_LLM_RAW_BASE + path,
+                        repoPath = path,
+                        sourceCollection = "Shubhamsaboo/awesome-llm-apps",
+                    )
+                )
+            }
+            if (skills.isEmpty()) {
+                throw IllegalStateException("No se encontraron skills en agent_skills de awesome-llm-apps.")
+            }
+            val merged = LinkedHashMap<String, RemoteSkillEntry>()
+            skills.forEach { merged[it.id] = it }
+            _state.value.remoteCatalog.forEach { merged.putIfAbsent(it.id, it) }
+            val list = merged.values.toList()
+            val nowMs = System.currentTimeMillis()
+            val summary = "Awesome LLM (${skills.size}) · Total catálogo: ${list.size}"
+            saveCatalogCacheToDisk(list, nowMs, summary)
+            _state.value = _state.value.copy(
+                remoteCatalog = list,
+                isLoadingCatalog = false,
+                catalogLastUpdatedMs = nowMs,
+                catalogSourceSummary = summary,
+                catalogError = null,
+            )
+            Result.success(skills.size)
+        } catch (e: Exception) {
+            val msg = e.localizedMessage ?: "Error al consultar awesome-llm-apps"
+            _state.value = _state.value.copy(
+                isLoadingCatalog = false,
+                catalogError = msg,
+            )
+            Result.failure(e)
+        }
+    }
+
     suspend fun fetchRemoteSkillMarkdown(entry: RemoteSkillEntry): Result<String> =
         withContext(Dispatchers.IO) {
             try {
-                val md = fetchText(entry.rawUrl, timeoutMs = 15_000)
-                    .replace("\u0000", "")
-                    .trim()
-                    .take(MAX_SKILL_MARKDOWN_CHARS)
+                val baseDir = entry.rawUrl.substringBeforeLast('/')
+                val candidates = listOf(
+                    entry.rawUrl,
+                    "$baseDir/AGENTS.md",
+                    "$baseDir/README.md",
+                ).distinct()
+                var lastErr: Exception? = null
+                var md = ""
+                for (candidate in candidates) {
+                    try {
+                        val fetched = fetchText(candidate, timeoutMs = 15_000)
+                            .replace("\u0000", "")
+                            .trim()
+                            .take(MAX_SKILL_MARKDOWN_CHARS)
+                        if (fetched.isNotBlank()) {
+                            md = fetched
+                            break
+                        }
+                    } catch (e: Exception) {
+                        lastErr = e
+                    }
+                }
                 if (md.isBlank()) {
-                    throw IllegalStateException("El archivo SKILL.md está vacío.")
+                    throw lastErr ?: IllegalStateException("El archivo SKILL.md está vacío.")
                 }
                 Result.success(md)
             } catch (e: Exception) {
@@ -233,15 +379,34 @@ class EnocSkillsStore(private val context: Context) {
             }
             val current = _state.value.installedSkills.toMutableList()
             val isAnthropic = entry.sourceCollection == "anthropics/skills" || entry.id.startsWith("anthropic_")
-            val skillId = if (isAnthropic) "anthropic_${slugify(entry.id.removePrefix("anthropic_"))}" else "muse_${slugify(entry.id)}"
+            val isAdkRecipes = entry.sourceCollection == "google/adk-recipes" || entry.id.startsWith("adk_")
+            val isAwesomeLlm = entry.sourceCollection == "Shubhamsaboo/awesome-llm-apps" || entry.id.startsWith("awllm_")
+            val skillId = when {
+                isAnthropic -> "anthropic_${slugify(entry.id.removePrefix("anthropic_"))}"
+                isAdkRecipes -> "adk_${slugify(entry.id.removePrefix("adk_"))}"
+                isAwesomeLlm -> "awllm_${slugify(entry.id.removePrefix("awllm_"))}"
+                else -> "muse_${slugify(entry.id)}"
+            }
+            val resolvedSource = when {
+                isAnthropic -> SkillSource.ANTHROPIC_SKILLS
+                isAdkRecipes -> SkillSource.ADK_RECIPES
+                isAwesomeLlm -> SkillSource.AWESOME_LLM_APPS
+                else -> SkillSource.COMMUNITY_MUSE
+            }
+            val resolvedAttribution = when {
+                isAnthropic -> "anthropics/skills (agentskills.io · solo texto)"
+                isAdkRecipes -> "google/adk-recipes (Apache-2.0 · solo texto)"
+                isAwesomeLlm -> "Shubhamsaboo/awesome-llm-apps (Apache-2.0 · solo texto)"
+                else -> "awesome-muse-skills (MIT)"
+            }
             val parsed = parseSkillMarkdown(
                 rawMarkdown = md,
                 id = skillId,
                 fallbackName = entry.name,
                 fallbackCategory = entry.category,
                 fallbackDescription = entry.description,
-                source = if (isAnthropic) SkillSource.ANTHROPIC_SKILLS else SkillSource.COMMUNITY_MUSE,
-                attribution = if (isAnthropic) "anthropics/skills (agentskills.io · solo texto)" else "awesome-muse-skills (MIT)",
+                source = resolvedSource,
+                attribution = resolvedAttribution,
                 remotePath = entry.repoPath,
             )
             val unique = parsed.copy(

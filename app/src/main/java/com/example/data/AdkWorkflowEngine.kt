@@ -53,7 +53,60 @@ data class AdkRunTrace(
     val steps: List<AdkTraceStep>,
 )
 
+data class AdkCanonicalRecipe(
+    val code: String,
+    val labelEs: String,
+    val triggerHint: String,
+    val summaryEs: String,
+)
+
 object AdkWorkflowEngine {
+
+    /**
+     * Canonical reference patterns inspired by `google/adk-recipes` (Apache-2.0).
+     */
+    val canonicalRecipes: List<AdkCanonicalRecipe> = listOf(
+        AdkCanonicalRecipe(
+            code = "GUARDRAILS",
+            labelEs = "Guardrails",
+            triggerHint = "seguridad, políticas, legal, riesgo",
+            summaryEs = "Valida límites de seguridad, privacidad y precisión antes de emitir la respuesta.",
+        ),
+        AdkCanonicalRecipe(
+            code = "SESSION_MEM",
+            labelEs = "Memoria de Sesión",
+            triggerHint = "recuerda, antes, historial, contexto",
+            summaryEs = "Separa el estado temporal de la charla de los hechos persistentes del usuario.",
+        ),
+        AdkCanonicalRecipe(
+            code = "HYBRID_RAG",
+            labelEs = "RAG Híbrido",
+            triggerHint = "biblioteca, documento, pdf, wiki, fuente",
+            summaryEs = "Combina recuperación local privada (Proyectos/Biblioteca/Wiki) con citas web verificadas.",
+        ),
+        AdkCanonicalRecipe(
+            code = "CRITIC_EVAL",
+            labelEs = "Evaluación Crítica",
+            triggerHint = "audita, revisa, compara, verifica",
+            summaryEs = "Doble pasada de revisión y verificación de consistencia con criterio objetivo.",
+        ),
+    )
+
+    fun matchRecipeCode(
+        pattern: AdkWorkflowPattern,
+        localHits: Int,
+        webSourcesCount: Int,
+        routeReason: String,
+    ): String {
+        val lower = routeReason.lowercase()
+        return when {
+            listOf("seguridad", "legal", "riesgo", "contrato").any { it in lower } -> "GUARDRAILS"
+            pattern == AdkWorkflowPattern.GENERATOR_CRITIC_LOOP -> "CRITIC_EVAL"
+            localHits > 0 && webSourcesCount > 0 -> "HYBRID_RAG"
+            localHits > 0 -> "SESSION_MEM"
+            else -> ""
+        }
+    }
 
     /**
      * Deterministic Coordinator/Dispatcher classifier (ADK pattern) determining
@@ -116,13 +169,15 @@ object AdkWorkflowEngine {
         val steps = mutableListOf<AdkTraceStep>()
         var order = 1
 
+        val recipeCode = matchRecipeCode(pattern, localHits, webSourcesCount, routeReason)
+        val recipeSuffix = if (recipeCode.isNotBlank()) " · Receta ADK: $recipeCode" else ""
         steps += AdkTraceStep(
             stepOrder = order++,
             agentName = "AdkCoordinator",
             role = "Router",
             status = "OK",
             durationMs = 4L,
-            detail = "${pattern.code} · $routeReason",
+            detail = "${pattern.code} · $routeReason$recipeSuffix",
         )
 
         if (localHits > 0 || localCrossLinks > 0) {

@@ -128,6 +128,59 @@ private val VIDEO_DURATION_OPTIONS = listOf(
     420 to "7m",
 )
 
+private data class VideoPromptTemplate(
+    val id: String,
+    val labelEs: String,
+    val recommendedStyle: StickmanStyle,
+    val includeStickman: Boolean,
+    val promptText: String,
+)
+
+private val VIDEO_PROMPT_TEMPLATES = listOf(
+    VideoPromptTemplate(
+        id = "vox_explainer",
+        labelEs = "Explicación Vox",
+        recommendedStyle = StickmanStyle.EXPLAINER_VOX,
+        includeStickman = false,
+        promptText = "Explica en estilo documental periodístico cómo funcionan los microhábitos diarios: abre con una pregunta sorprendente, muestra 3 datos comparativos claros, contrasta el error más común y cierra con una regla práctica aplicable hoy.",
+    ),
+    VideoPromptTemplate(
+        id = "kurz_science",
+        labelEs = "Ciencia Vector",
+        recommendedStyle = StickmanStyle.EXPLAINER_KURZGESAGT,
+        includeStickman = false,
+        promptText = "Explica qué ocurre dentro del cerebro cuando aprendemos una habilidad nueva: metáfora visual clara, 3 etapas de conexión neuronal, impacto del descanso y cierre optimista.",
+    ),
+    VideoPromptTemplate(
+        id = "math_visual",
+        labelEs = "Matemática Visual",
+        recommendedStyle = StickmanStyle.EXPLAINER_3B1B,
+        includeStickman = false,
+        promptText = "Visualiza el interés compuesto paso a paso en estilo matemático limpio: punto de partida, crecimiento en línea recta vs exponencial, efecto del tiempo y conclusión accionable.",
+    ),
+    VideoPromptTemplate(
+        id = "keynote_launch",
+        labelEs = "Keynote Producto",
+        recommendedStyle = StickmanStyle.EXPLAINER_KEYNOTE,
+        includeStickman = false,
+        promptText = "Presenta una idea o producto nuevo en estilo keynote minimalista: problema real en 1 frase, solución en 3 beneficios concretos, caso de uso rápido y llamado final claro.",
+    ),
+    VideoPromptTemplate(
+        id = "iso_systems",
+        labelEs = "Sistemas ISO",
+        recommendedStyle = StickmanStyle.EXPLAINER_FERN,
+        includeStickman = false,
+        promptText = "Recorre cómo fluye una consulta desde tu teléfono hasta una respuesta de IA local vs en la nube: diagrama paso a paso, privacidad, latencia y ventajas de un enfoque híbrido.",
+    ),
+    VideoPromptTemplate(
+        id = "stickman_story",
+        labelEs = "Historia Stickman",
+        recommendedStyle = StickmanStyle.B9_WHITEBOARD,
+        includeStickman = true,
+        promptText = "Cuenta una historia breve y cercana sobre alguien que siempre posponía sus proyectos: el obstáculo inicial, el descubrimiento de dividir tareas en pasos de 10 minutos, el giro y la lección final.",
+    ),
+)
+
 @Composable
 fun StickmanStudioTab(
     viewModel: EnocViewModel,
@@ -496,6 +549,36 @@ private fun VideoStudioContent(
                             .fillMaxWidth()
                             .testTag("stickman_script_input"),
                     )
+
+                    Text(
+                        text = "Plantillas de prompts (offline · listas para editar)",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = AntiqueSilver,
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        VIDEO_PROMPT_TEMPLATES.forEach { tpl ->
+                            FilterChip(
+                                selected = false,
+                                onClick = {
+                                    rawScript = tpl.promptText
+                                    selectedStyle = tpl.recommendedStyle
+                                    includeStickman = tpl.includeStickman
+                                    project = project?.copy(
+                                        style = tpl.recommendedStyle,
+                                        includeStickman = tpl.includeStickman,
+                                    )
+                                    viewModel.showMessage("Plantilla \"${tpl.labelEs}\" cargada (${tpl.recommendedStyle.labelEs})")
+                                },
+                                label = { Text(tpl.labelEs, style = MaterialTheme.typography.labelSmall) },
+                                modifier = Modifier.testTag("video_template_${tpl.id}"),
+                            )
+                        }
+                    }
 
                     // Reference Upload Row (Zero-permission Photo Picker + SAF Document Picker)
                     Row(

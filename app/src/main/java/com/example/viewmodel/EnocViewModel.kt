@@ -273,6 +273,36 @@ class EnocViewModel(
         }
     }
 
+    fun refreshAdkRecipesCatalog() {
+        if (!NetworkMonitor.currentStatus(appContext).isOnline) {
+            showMessage("Sin conexión para consultar google/adk-recipes.")
+            return
+        }
+        viewModelScope.launch {
+            val res = skillsStore.refreshAdkRecipesCatalog()
+            res.onSuccess { count ->
+                showMessage("ADK Recipes sincronizado: $count recetas (Apache-2.0 · solo texto)")
+            }.onFailure { err ->
+                showMessage(err.localizedMessage ?: "No se pudo consultar google/adk-recipes")
+            }
+        }
+    }
+
+    fun refreshAwesomeLlmSkillsCatalog() {
+        if (!NetworkMonitor.currentStatus(appContext).isOnline) {
+            showMessage("Sin conexión para consultar awesome-llm-apps.")
+            return
+        }
+        viewModelScope.launch {
+            val res = skillsStore.refreshAwesomeLlmSkillsCatalog()
+            res.onSuccess { count ->
+                showMessage("Awesome LLM sincronizado: $count agent skills (Apache-2.0 · solo texto)")
+            }.onFailure { err ->
+                showMessage(err.localizedMessage ?: "No se pudo consultar awesome-llm-apps")
+            }
+        }
+    }
+
     fun convertDocumentToSkill(uri: android.net.Uri) {
         viewModelScope.launch {
             val online = NetworkMonitor.currentStatus(appContext).isOnline

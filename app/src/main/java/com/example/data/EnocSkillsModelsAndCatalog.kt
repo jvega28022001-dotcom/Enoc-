@@ -3,6 +3,8 @@ package com.example.data
 enum class SkillSource(val labelEs: String) {
     BUNDLED_ES("Enoc · Offline"),
     ANTHROPIC_SKILLS("Anthropic · agentskills.io"),
+    ADK_RECIPES("ADK Recipes · Apache-2.0"),
+    AWESOME_LLM_APPS("Awesome LLM · Apache-2.0"),
     COMMUNITY_MUSE("Muse Hub · MIT"),
     BOOK_TO_SKILL("Documento → Skill"),
     CUSTOM("Propia"),
@@ -789,6 +791,147 @@ object BundledEnocSkills {
                 1. Define **paleta clara y oscura** con contraste accesible (WCAG AA).
                 2. Sugiere un **arquetipo visual** (ej. *neutral, matcha, stone, editorial, obsidian gold*).
                 3. Exporta los tokens en el formato pedido (JSON semántico, variables CSS o `ColorScheme` de Material 3).
+            """.trimIndent(),
+        ),
+        EnocSkill(
+            id = "enoc_adk_recipes",
+            trigger = "/adk-recipes",
+            name = "Recetas Canónicas ADK",
+            category = "Tecnología",
+            description = "Aplica patrones oficiales de Google ADK (guardrails, memoria de sesión, RAG híbrido y evaluación) sin dependencias externas (Apache-2.0).",
+            source = SkillSource.BUNDLED_ES,
+            attribution = "Enoc · Inspirado en google/adk-recipes (Apache-2.0)",
+            license = "Apache-2.0",
+            compatibility = "agentskills.io · solo texto",
+            markdownBody = """
+                ---
+                name: Recetas Canónicas ADK
+                category: Tecnología
+                license: Apache-2.0
+                ---
+                # Recetas Canónicas de Agentes (ADK)
+                Estructura cualquier flujo o diseño de agente aplicando los 4 patrones base de `google/adk-recipes`:
+                1. **Guardrails**: valida entradas, límites de seguridad y criterios de rechazo antes de actuar.
+                2. **Memoria de sesión**: separa estado efímero de la conversación vs. hechos persistentes verificados.
+                3. **RAG híbrido**: prioriza documentos locales/privados, complementa con fuentes verificadas y cita origen.
+                4. **Evaluación (`EVAL`)**: define 3 casos de prueba (feliz, ambiguo, borde) y criterio objetivo de éxito.
+            """.trimIndent(),
+        ),
+        EnocSkill(
+            id = "enoc_project_graveyard",
+            trigger = "/project-graveyard",
+            name = "Rescate de Proyectos Pausados",
+            category = "Análisis",
+            description = "Diagnostica proyectos inacabados para decidir en minutos si retomarlos, simplificarlos, archivarlos o reciclar sus piezas (Apache-2.0).",
+            source = SkillSource.BUNDLED_ES,
+            attribution = "Enoc · Inspirado en Shubhamsaboo/awesome-llm-apps (Apache-2.0)",
+            license = "Apache-2.0",
+            compatibility = "agentskills.io · solo texto",
+            markdownBody = """
+                ---
+                name: Rescate de Proyectos Pausados
+                category: Análisis
+                license: Apache-2.0
+                ---
+                # Project Graveyard — Triaje de Proyectos
+                Evalúa cada proyecto pausado o idea pendiente con claridad y sin culpa:
+                1. **Qué sí funciona hoy** y qué quedó bloqueado.
+                2. **Costo real de terminar** (tiempo, mantenimiento, valor esperado).
+                3. **Veredicto único**: *Revivir (MVP 48h)*, *Fusionar*, *Reciclar piezas* o *Archivar*.
+                4. Si se revive, entrega el **siguiente paso mínimo ejecutable**.
+            """.trimIndent(),
+        ),
+        EnocSkill(
+            id = "enoc_scope_creep",
+            trigger = "/scope-creep",
+            name = "Detector de Alcance Extra",
+            category = "Análisis",
+            description = "Compara el objetivo original contra cambios o requisitos nuevos para detectar desvíos antes de perder tiempo (Apache-2.0).",
+            source = SkillSource.BUNDLED_ES,
+            attribution = "Enoc · Inspirado en Shubhamsaboo/awesome-llm-apps (Apache-2.0)",
+            license = "Apache-2.0",
+            compatibility = "agentskills.io · solo texto",
+            markdownBody = """
+                ---
+                name: Detector de Alcance Extra
+                category: Análisis
+                license: Apache-2.0
+                ---
+                # Scope Creep Detector
+                Contrasta la **meta original** con la **lista actual de cambios/tareas**:
+                - Clasifica cada punto en: **Esencial**, **Mejora aplazable** o **Desvío de alcance**.
+                - Calcula el riesgo de retraso/complejidad añadido.
+                - Propone qué **cortar o mover a v+1** sin sacrificar calidad.
+            """.trimIndent(),
+        ),
+        EnocSkill(
+            id = "enoc_commit_archaeologist",
+            trigger = "/commit-archaeologist",
+            name = "Arqueólogo de Cambios",
+            category = "Tecnología",
+            description = "Reconstruye por qué se tomó una decisión técnica o qué causó un cambio a partir de notas, diffs o historial (Apache-2.0).",
+            source = SkillSource.BUNDLED_ES,
+            attribution = "Enoc · Inspirado en Shubhamsaboo/awesome-llm-apps (Apache-2.0)",
+            license = "Apache-2.0",
+            compatibility = "agentskills.io · solo texto",
+            markdownBody = """
+                ---
+                name: Arqueólogo de Cambios
+                category: Tecnología
+                license: Apache-2.0
+                ---
+                # Commit Archaeologist
+                A partir del diff, historial o fragmentos que te comparta el usuario:
+                1. Resume **qué cambió** en términos funcionales (no solo sintaxis).
+                2. Infiere el **motivo probable y las restricciones** detrás de esa decisión.
+                3. Señala **supuestos ocultos o riesgos** antes de modificar o revertir ese código.
+            """.trimIndent(),
+        ),
+        EnocSkill(
+            id = "enoc_dep_doctor",
+            trigger = "/dep-doctor",
+            name = "Revisor de Dependencias",
+            category = "Tecnología",
+            description = "Audita listas de librerías (`build.gradle.kts`, `package.json`, `requirements.txt`) buscando duplicados, versiones viejas o riesgos (Apache-2.0).",
+            source = SkillSource.BUNDLED_ES,
+            attribution = "Enoc · Inspirado en Shubhamsaboo/awesome-llm-apps (Apache-2.0)",
+            license = "Apache-2.0",
+            compatibility = "agentskills.io · solo texto",
+            markdownBody = """
+                ---
+                name: Revisor de Dependencias
+                category: Tecnología
+                license: Apache-2.0
+                ---
+                # Dependency Doctor
+                Analiza el archivo de dependencias pegado por el usuario:
+                1. Detecta **duplicados o librerías solapadas**.
+                2. Marca **paquetes abandonados, riesgosos o pesados** innecesarios.
+                3. Recomienda **versiones/alternativas más ligeras y seguras** compatibles con su plataforma.
+            """.trimIndent(),
+        ),
+        EnocSkill(
+            id = "enoc_video_prompts",
+            trigger = "/video-prompts",
+            name = "Prompts para Video en Código",
+            category = "Video/Guion",
+            description = "Convierte una idea en un prompt estructurado de escenas, ritmo, paleta y estilo visual listo para el Estudio de Enoc.",
+            source = SkillSource.BUNDLED_ES,
+            attribution = "Enoc · Inspirado en colecciones comunitarias de prompts de video",
+            license = "MIT",
+            compatibility = "Estudio Video Enoc (solo texto)",
+            markdownBody = """
+                ---
+                name: Prompts para Video en Código
+                category: Video/Guion
+                license: MIT
+                ---
+                # Diseñador de Prompts para Video
+                Transforma cualquier tema en un guion-prompt preciso y ejecutable en el **Estudio de Enoc**:
+                1. **Estilo visual recomendado** (Vox, Kurzgesagt, 3B1B, Fern, Keynote o Whiteboard) y si conviene activar o desactivar el personaje Stickman.
+                2. **Gancho inicial (0–4 s)**: afirmación, pregunta o contraste visual claro.
+                3. **Secuencia de escenas**: titular breve, narración limpia, objeto/metáfora visual y duración sugerida.
+                4. **Música y tono de voz**: BPM aproximado, tonalidad y energía.
             """.trimIndent(),
         ),
     )

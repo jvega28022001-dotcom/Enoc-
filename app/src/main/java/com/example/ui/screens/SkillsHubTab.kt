@@ -202,7 +202,7 @@ fun SkillsHubTabContent(
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.primary,
                         )
-                        MetallicBadge(text = "MIT · Gratis", accentGold = true)
+                        MetallicBadge(text = "MIT · Apache-2.0", accentGold = true)
                     }
                     Row(
                         modifier = Modifier.horizontalScroll(rememberScrollState()),
@@ -264,6 +264,32 @@ fun SkillsHubTabContent(
                             Icon(Icons.Outlined.CloudDownload, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(6.dp))
                             Text("Anthropic", maxLines = 1)
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(
+                            onClick = { viewModel.refreshAdkRecipesCatalog() },
+                            enabled = !skillsState.isLoadingCatalog && isOnline,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("sync_adk_recipes_button"),
+                        ) {
+                            Icon(Icons.Outlined.CloudDownload, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("ADK Recipes", maxLines = 1)
+                        }
+                        OutlinedButton(
+                            onClick = { viewModel.refreshAwesomeLlmSkillsCatalog() },
+                            enabled = !skillsState.isLoadingCatalog && isOnline,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("sync_awesome_llm_button"),
+                        ) {
+                            Icon(Icons.Outlined.CloudDownload, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Awesome LLM", maxLines = 1)
                         }
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -520,14 +546,18 @@ fun SkillsHubTabContent(
                 } else {
                     item(key = "remote_cap_note") {
                         Text(
-                            text = "Mostrando ${filteredRemote.size} coincidencias (usa el buscador para filtrar todo el catálogo MIT de aicodedecode/awesome-muse-skills).",
+                            text = "Mostrando ${filteredRemote.size} coincidencias (Muse Hub, Anthropic, ADK Recipes y Awesome LLM · solo lectura textual).",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                     items(filteredRemote, key = { it.id }) { entry ->
-                        val isAnthropic = entry.sourceCollection == "anthropics/skills" || entry.id.startsWith("anthropic_")
-                        val isInstalled = if (isAnthropic) entry.id in installedIds else ("muse_${entry.id}" in installedIds)
+                        val isInstalled = when {
+                            entry.sourceCollection == "anthropics/skills" || entry.id.startsWith("anthropic_") -> entry.id in installedIds
+                            entry.sourceCollection == "google/adk-recipes" || entry.id.startsWith("adk_") -> entry.id in installedIds
+                            entry.sourceCollection == "Shubhamsaboo/awesome-llm-apps" || entry.id.startsWith("awllm_") -> entry.id in installedIds
+                            else -> "muse_${entry.id}" in installedIds
+                        }
                         val isInstalling = skillsState.installingSkillId == entry.id
                         RemoteSkillCard(
                             entry = entry,
@@ -650,20 +680,31 @@ fun SkillsHubTabContent(
                     modifier = Modifier.verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    val isAnthropic = entry.sourceCollection == "anthropics/skills" || entry.id.startsWith("anthropic_")
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        MetallicBadge(
-                            text = if (isAnthropic) "Anthropic · agentskills.io" else "Muse Hub · MIT",
-                            accentGold = true,
-                        )
+                    val badgeLabel = when {
+                        entry.sourceCollection == "anthropics/skills" || entry.id.startsWith("anthropic_") -> "Anthropic · agentskills.io"
+                        entry.sourceCollection == "google/adk-recipes" || entry.id.startsWith("adk_") -> "ADK Recipes · Apache-2.0"
+                        entry.sourceCollection == "Shubhamsaboo/awesome-llm-apps" || entry.id.startsWith("awllm_") -> "Awesome LLM · Apache-2.0"
+                        else -> "Muse Hub · MIT"
+                    }
+                    val sourceText = when {
+                        entry.sourceCollection == "anthropics/skills" || entry.id.startsWith("anthropic_") ->
+                            "Fuente: anthropics/skills · ${entry.repoPath} (solo lectura textual)."
+                        entry.sourceCollection == "google/adk-recipes" || entry.id.startsWith("adk_") ->
+                            "Fuente: google/adk-recipes · ${entry.repoPath} (Apache-2.0 · solo lectura textual)."
+                        entry.sourceCollection == "Shubhamsaboo/awesome-llm-apps" || entry.id.startsWith("awllm_") ->
+                            "Fuente: Shubhamsaboo/awesome-llm-apps · ${entry.repoPath} (Apache-2.0 · solo lectura textual)."
+                        else ->
+                            "Fuente: aicodedecode/awesome-muse-skills · ${entry.repoPath} (solo lectura textual)."
+                    }
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        MetallicBadge(text = badgeLabel, accentGold = true)
                         MetallicBadge(text = entry.category, accentGold = false)
                     }
                     Text(
-                        text = if (isAnthropic) {
-                            "Fuente: anthropics/skills · ${entry.repoPath} (solo lectura textual)."
-                        } else {
-                            "Fuente: aicodedecode/awesome-muse-skills · ${entry.repoPath} (solo lectura textual)."
-                        },
+                        text = sourceText,
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.secondary,
                     )
