@@ -934,5 +934,123 @@ object BundledEnocSkills {
                 4. **Música y tono de voz**: BPM aproximado, tonalidad y energía.
             """.trimIndent(),
         ),
+        EnocSkill(
+            id = "enoc_docling",
+            trigger = "/docling",
+            name = "Parser Documental (Docling-lite)",
+            category = "Análisis",
+            description = "Convierte PDFs, informes o tablas pegadas en Markdown estructurado limpio listo para reutilizar o exportar a DOCX/PPTX (MIT).",
+            source = SkillSource.BUNDLED_ES,
+            attribution = "Enoc · Inspirado en docling-project/docling (MIT)",
+            license = "MIT",
+            compatibility = "agentskills.io · solo texto",
+            markdownBody = """
+                ---
+                name: Parser Documental Estructurado
+                category: Análisis
+                license: MIT
+                ---
+                # Docling-lite — Conversión Estructural
+                Reorganiza cualquier documento o fragmento desordenado en Markdown de alta fidelidad:
+                1. **Jerarquía clara** (`#`, `##`, `###`) conservando títulos exactos.
+                2. **Tablas Markdown** limpias sin mezclar columnas.
+                3. **Metadatos clave** (fecha, autor, cifras, anexos, pendientes).
+                4. **Bloque de citas** separando hechos textuales de interpretaciones.
+            """.trimIndent(),
+        ),
+        EnocSkill(
+            id = "enoc_json_strict",
+            trigger = "/json-strict",
+            name = "Salida JSON Estricta (Instructor-lite)",
+            category = "Tecnología",
+            description = "Obliga respuestas JSON válidas, tipadas y sin texto extra, ideales para automatizaciones y validación con el validador local de Enoc (MIT).",
+            source = SkillSource.BUNDLED_ES,
+            attribution = "Enoc · Inspirado en Instructor / Outlines (MIT/Apache-2.0)",
+            license = "MIT",
+            compatibility = "agentskills.io · JSON estricto",
+            markdownBody = """
+                ---
+                name: Salida JSON Estricta
+                category: Tecnología
+                license: MIT
+                ---
+                # JSON Strict Mode
+                Responde **únicamente** con un objeto o arreglo JSON válido (sin texto adicional antes ni después):
+                - Usa comillas dobles estándar `"` y sin comas finales.
+                - Si falta un dato, usa `null` o `[]`, nunca inventes valores.
+                - Incluye siempre `"resumen"`, `"datos"` y `"confianza"` (`"alta"|"media"|"baja"`) salvo que el usuario indique otro esquema exacto.
+            """.trimIndent(),
+        ),
+        EnocSkill(
+            id = "enoc_cookbook",
+            trigger = "/cookbook",
+            name = "Recetario IA Aplicada",
+            category = "Tecnología",
+            description = "Diseña soluciones paso a paso usando patrones probados de prompting, RAG, evaluación y agentes gratuitos (MIT/Apache-2.0).",
+            source = SkillSource.BUNDLED_ES,
+            attribution = "Enoc · Inspirado en recetas abiertas de ingeniería IA",
+            license = "Apache-2.0",
+            compatibility = "agentskills.io · solo texto",
+            markdownBody = """
+                ---
+                name: Recetario IA Aplicada
+                category: Tecnología
+                license: Apache-2.0
+                ---
+                # Cookbook de Patrones IA
+                Para cada caso práctico entrega:
+                1. **Patrón recomendado** (RAG, ReAct, Routing, Reflexión, Extracción JSON o Evaluación).
+                2. **Flujo mínimo viable** a $0 (modelo gratuito + fuente de datos + verificación).
+                3. **Ejemplo de prompt** listo para copiar.
+                4. **Métrica de éxito y fallo típico** que conviene vigilar.
+            """.trimIndent(),
+        ),
+        EnocSkill(
+            id = "enoc_agents_101",
+            trigger = "/agents-101",
+            name = "Tutor de Agentes y RAG",
+            category = "Estudio",
+            description = "Explica desde cero cómo funcionan los agentes, embeddings, GraphRAG, MCP y evaluación automática sin requerir GPU (MIT).",
+            source = SkillSource.BUNDLED_ES,
+            attribution = "Enoc · Inspirado en currículos abiertos de AI Agents",
+            license = "MIT",
+            compatibility = "agentskills.io · solo texto",
+            markdownBody = """
+                ---
+                name: Tutor de Agentes y RAG
+                category: Estudio
+                license: MIT
+                ---
+                # AI Agents 101
+                Explica cualquier concepto de agentes IA con enfoque práctico:
+                1. **Analogía sencilla** (sin jerga pesada).
+                2. **Cómo funciona por dentro** (prompt → memoria → herramienta → verificación).
+                3. **Ejemplo real en Enoc** (cómo se aplica localmente con costo cero).
+                4. **Mini reto** de 1 paso para probarlo ahora mismo.
+            """.trimIndent(),
+        ),
+        EnocSkill(
+            id = "enoc_mem_audit",
+            trigger = "/mem-audit",
+            name = "Auditor de Memoria (Mem0-lite)",
+            category = "Productividad",
+            description = "Revisa hechos guardados en memoria, detecta duplicados o datos viejos y propone una versión compacta y actualizada.",
+            source = SkillSource.BUNDLED_ES,
+            attribution = "Enoc · Inspirado en Mem0 / Letta (Apache-2.0)",
+            license = "Apache-2.0",
+            compatibility = "agentskills.io · solo texto",
+            markdownBody = """
+                ---
+                name: Auditor de Memoria
+                category: Productividad
+                license: Apache-2.0
+                ---
+                # Auditoría de Memoria Persistente
+                Al revisar notas, proyectos o hechos del usuario:
+                1. Agrupa por **Identidad/Preferencias**, **Proyectos Activos**, **Restricciones** y **Pendientes**.
+                2. Marca elementos **duplicados, obsoletos o contradictorios**.
+                3. Entrega una **lista depurada y compacta** (máx. 12 ítems de alto valor) lista para actualizar en memoria.
+            """.trimIndent(),
+        ),
     )
 }

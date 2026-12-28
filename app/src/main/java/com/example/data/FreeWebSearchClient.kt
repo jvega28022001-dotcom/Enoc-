@@ -75,6 +75,9 @@ class FreeWebSearchClient {
     // Per-engine / per-instance cooldown map so busy or blocked sources are skipped immediately
     private val cooldownUntil = ConcurrentHashMap<String, Long>()
 
+    @Volatile
+    var customSearxngUrl: String = ""
+
     private val searxngInstances = listOf(
         "https://searx.be",
         "https://searx.tiekoetter.com",
@@ -981,7 +984,16 @@ class FreeWebSearchClient {
 
     private fun searchSearxngCascade(query: String, limit: Int): List<WebSearchHit> {
         val encoded = URLEncoder.encode(query, StandardCharsets.UTF_8.name())
-        val activeInstances = searxngInstances.filterNot { isCooledDown("searx:$it") }.take(3)
+        val privateBase = customSearxngUrl.trim().trimEnd('/').takeIf { url ->
+            val l = url.lowercase()
+            l.startsWith("https://") ||
+                l.startsWith("http://127.0.0.1") ||
+                l.startsWith("http://localhost") ||
+                l.startsWith("http://192.168.") ||
+                l.startsWith("http://10.")
+        }
+        val candidates = if (privateBase != null) listOf(privateBase) + searxngInstances else searxngInstances
+        val activeInstances = candidates.distinct().filterNot { isCooledDown("searx:$it") }.take(3)
         for (base in activeInstances) {
             try {
                 val req = Request.Builder()

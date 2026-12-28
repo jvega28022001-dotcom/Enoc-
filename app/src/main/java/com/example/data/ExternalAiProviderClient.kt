@@ -39,6 +39,40 @@ data class ExternalAiTarget(
     val maxTotalChars: Int = 24_000,
 )
 
+/**
+ * Optional self-hosted OpenAI-compatible LLM server (Ollama, llama.cpp, vLLM,
+ * SGLang, LM Studio, exo). Allows HTTPS remotely or HTTP only on loopback/LAN.
+ */
+data class CustomLlmServerConfig(
+    val baseUrl: String,
+    val modelId: String,
+    val apiKey: String = "",
+) {
+    fun normalizedEndpoint(): String? {
+        val raw = baseUrl.trim().trimEnd('/')
+        if (raw.isBlank() || modelId.isBlank()) return null
+        val lower = raw.lowercase()
+        val isHttps = lower.startsWith("https://")
+        val isLocalHttp = lower.startsWith("http://127.0.0.1") ||
+            lower.startsWith("http://localhost") ||
+            lower.startsWith("http://10.") ||
+            lower.startsWith("http://192.168.") ||
+            lower.startsWith("http://172.16.") ||
+            lower.startsWith("http://172.17.") ||
+            lower.startsWith("http://172.18.") ||
+            lower.startsWith("http://172.19.") ||
+            lower.startsWith("http://172.2") ||
+            lower.startsWith("http://172.30.") ||
+            lower.startsWith("http://172.31.")
+        if (!isHttps && !isLocalHttp) return null
+        return when {
+            lower.endsWith("/chat/completions") -> raw
+            lower.endsWith("/v1") -> "$raw/chat/completions"
+            else -> "$raw/v1/chat/completions"
+        }
+    }
+}
+
 private class PayloadTooLargeException(message: String) : IllegalStateException(message)
 private class FreeRateLimitException(val retryAfterSeconds: Int, message: String) : IllegalStateException(message)
 private val RETRY_AFTER_REGEX = Regex("retry\\s+after\\s+(\\d+)\\s*s", RegexOption.IGNORE_CASE)
@@ -68,11 +102,31 @@ class ExternalAiProviderClient(
 
     private val cooldownUntil = ConcurrentHashMap<String, Long>()
 
+    @Volatile
+    var customServer: CustomLlmServerConfig? = null
+
     fun buildRotationTargets(
         effortLevel: EffortLevel,
         hasImages: Boolean,
     ): List<ExternalAiTarget> {
         val raw = mutableListOf<ExternalAiTarget>()
+
+        // 0. User's own self-hosted OpenAI-compatible server (Ollama / vLLM / LM Studio / llama.cpp)
+        customServer?.let { cfg ->
+            val endpoint = cfg.normalizedEndpoint()
+            if (endpoint != null && cfg.modelId.isNotBlank()) {
+                raw += ExternalAiTarget(
+                    providerId = "custom_self_hosted",
+                    displayLabel = "Servidor Propio · ${cfg.modelId.trim()}",
+                    endpointUrl = endpoint,
+                    modelId = cfg.modelId.trim(),
+                    apiKey = cfg.apiKey.trim().ifBlank { null },
+                    supportsVision = false,
+                    timeoutMs = 35_000L,
+                    maxTotalChars = 24_000,
+                )
+            }
+        }
 
         // 1. Groq (ultra-fast free tier when GROQ_API_KEY is configured in Secrets)
         SecretKeyResolver.groqApiKey?.let { key ->

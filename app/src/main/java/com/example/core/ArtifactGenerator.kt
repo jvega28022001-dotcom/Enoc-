@@ -291,6 +291,66 @@ object ArtifactGenerator {
         artifact
     }
 
+    suspend fun createDocx(
+        context: Context,
+        conversationId: String,
+        title: String,
+        bodyText: String,
+        sources: List<String> = emptyList(),
+    ): GeneratedArtifact = withContext(Dispatchers.IO) {
+        val cleanTitle = DocumentExtractor.sanitizeText(title).ifBlank { "Documento Enoc" }
+        val slug = sanitizeSlug(cleanTitle, "enoc_docx")
+        val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
+        val fileName = "${slug}_$stamp.docx"
+        val file = File(artifactsDir(context), fileName)
+        val bytes = OfficeDocumentGenerator.buildDocxBytes(
+            title = cleanTitle,
+            bodyMarkdown = bodyText,
+            sources = sources,
+        )
+        file.writeBytes(bytes)
+        val artifact = GeneratedArtifact(
+            conversationId = conversationId,
+            title = cleanTitle.take(90),
+            fileName = fileName,
+            mimeType = "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            kind = ArtifactKind.DOCUMENT,
+            filePath = file.absolutePath,
+            sizeBytes = file.length(),
+        )
+        appendToIndex(context, artifact)
+        artifact
+    }
+
+    suspend fun createPptx(
+        context: Context,
+        conversationId: String,
+        deckTitle: String,
+        slides: List<SlideDeckItem>,
+    ): GeneratedArtifact = withContext(Dispatchers.IO) {
+        val cleanTitle = DocumentExtractor.sanitizeText(deckTitle).ifBlank { "Presentacion Enoc" }
+        val slug = sanitizeSlug(cleanTitle, "enoc_pptx")
+        val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
+        val fileName = "${slug}_$stamp.pptx"
+        val file = File(artifactsDir(context), fileName)
+        val bytes = OfficeDocumentGenerator.buildPptxBytes(
+            deckTitle = cleanTitle,
+            slides = slides,
+        )
+        file.writeBytes(bytes)
+        val artifact = GeneratedArtifact(
+            conversationId = conversationId,
+            title = cleanTitle.take(90),
+            fileName = fileName,
+            mimeType = "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+            kind = ArtifactKind.DOCUMENT,
+            filePath = file.absolutePath,
+            sizeBytes = file.length(),
+        )
+        appendToIndex(context, artifact)
+        artifact
+    }
+
     suspend fun createZipFromFiles(
         context: Context,
         conversationId: String,

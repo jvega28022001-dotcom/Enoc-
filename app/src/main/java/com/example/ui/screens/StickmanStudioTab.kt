@@ -1094,6 +1094,18 @@ private fun VideoStudioContent(
                             Spacer(Modifier.width(6.dp))
                             Text("Exportar Paquete Híbrido ZIP")
                         }
+
+                        OutlinedButton(
+                            onClick = { viewModel.exportStoryboardToPptx(proj) },
+                            enabled = !isRendering && proj.scenes.isNotEmpty(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("stickman_export_pptx_btn"),
+                        ) {
+                            Icon(Icons.Outlined.Description, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Exportar Presentación PPTX")
+                        }
                     }
                 }
             }

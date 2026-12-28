@@ -27,8 +27,21 @@ data class HarnessLesson(
     val updatedAtMs: Long = System.currentTimeMillis(),
 )
 
+data class OrganScoreRecord(
+    val category: String,
+    val modelId: String,
+    val successCount: Int = 0,
+    val failCount: Int = 0,
+    val avgLatencyMs: Long = 0L,
+    val updatedAtMs: Long = System.currentTimeMillis(),
+) {
+    val totalCount: Int get() = successCount + failCount
+    val successRate: Float get() = if (totalCount == 0) 0f else successCount.toFloat() / totalCount.toFloat()
+}
+
 data class HarnessState(
     val lessons: List<HarnessLesson> = emptyList(),
+    val organScores: List<OrganScoreRecord> = emptyList(),
     val totalOptimizations: Int = 0,
     val enabled: Boolean = true,
 )
@@ -143,8 +156,69 @@ class HarnessMemoryStore(private val context: Context) {
         return saved
     }
 
+    fun recordOrganScore(
+        prompt: String,
+        modelId: String,
+        latencyMs: Long,
+        success: Boolean,
+    ) {
+        val cleanModel = modelId.trim().take(64)
+        if (cleanModel.isBlank()) return
+        val current = _state.value
+        val category = classifyCategory(prompt)
+        val mutable = current.organScores.toMutableList()
+        val idx = mutable.indexOfFirst { it.category == category && it.modelId == cleanModel }
+        val safeLatency = latencyMs.coerceIn(0L, 300_000L)
+        if (idx >= 0) {
+            val prev = mutable[idx]
+            val newSuccess = prev.successCount + if (success) 1 else 0
+            val newFail = prev.failCount + if (success) 0 else 1
+            val prevTotal = prev.totalCount.coerceAtLeast(1)
+            val newAvg = if (safeLatency > 0L) {
+                ((prev.avgLatencyMs * prevTotal) + safeLatency) / (prevTotal + 1)
+            } else {
+                prev.avgLatencyMs
+            }
+            mutable[idx] = prev.copy(
+                successCount = newSuccess,
+                failCount = newFail,
+                avgLatencyMs = newAvg,
+                updatedAtMs = System.currentTimeMillis(),
+            )
+        } else {
+            mutable.add(
+                0,
+                OrganScoreRecord(
+                    category = category,
+                    modelId = cleanModel,
+                    successCount = if (success) 1 else 0,
+                    failCount = if (success) 0 else 1,
+                    avgLatencyMs = safeLatency,
+                ),
+            )
+        }
+        val trimmed = mutable
+            .sortedByDescending { it.updatedAtMs }
+            .take(60)
+        val next = current.copy(organScores = trimmed)
+        _state.value = next
+        saveToDisk(next)
+    }
+
+    fun bestModelForCategory(prompt: String): OrganScoreRecord? {
+        val category = classifyCategory(prompt)
+        return _state.value.organScores
+            .filter { it.category == category && it.successCount > 0 }
+            .maxWithOrNull(compareBy<OrganScoreRecord> { it.successRate }.thenByDescending { it.successCount }.thenBy { it.avgLatencyMs })
+    }
+
     fun resetLessons() {
-        val next = HarnessState(lessons = emptyList(), totalOptimizations = 0, enabled = _state.value.enabled)
+        val next = HarnessState(
+            lessons = emptyList(),
+            organScores = emptyList(),
+            totalOptimizations = 0,
+            enabled = _state.value.enabled,
+        )
         _state.value = next
         saveToDisk(next)
     }
@@ -164,10 +238,24 @@ class HarnessMemoryStore(private val context: Context) {
                     }
                 )
             }
+            val scoreArr = JSONArray()
+            state.organScores.forEach { s ->
+                scoreArr.put(
+                    JSONObject().apply {
+                        put("category", s.category)
+                        put("modelId", s.modelId)
+                        put("successCount", s.successCount)
+                        put("failCount", s.failCount)
+                        put("avgLatencyMs", s.avgLatencyMs)
+                        put("updatedAtMs", s.updatedAtMs)
+                    }
+                )
+            }
             val root = JSONObject().apply {
                 put("enabled", state.enabled)
                 put("totalOptimizations", state.totalOptimizations)
                 put("lessons", arr)
+                put("organScores", scoreArr)
             }
             storeFile.writeText(root.toString())
         }
@@ -193,8 +281,28 @@ class HarnessMemoryStore(private val context: Context) {
                     )
                 }
             }.filter { it.lessonText.isNotBlank() }
+            val scoreArr = root.optJSONArray("organScores") ?: JSONArray()
+            val scores = buildList {
+                for (i in 0 until scoreArr.length()) {
+                    val o = scoreArr.getJSONObject(i)
+                    val modelId = o.optString("modelId")
+                    if (modelId.isNotBlank()) {
+                        add(
+                            OrganScoreRecord(
+                                category = o.optString("category", "General"),
+                                modelId = modelId,
+                                successCount = o.optInt("successCount", 0),
+                                failCount = o.optInt("failCount", 0),
+                                avgLatencyMs = o.optLong("avgLatencyMs", 0L),
+                                updatedAtMs = o.optLong("updatedAtMs", 0L),
+                            )
+                        )
+                    }
+                }
+            }
             HarnessState(
                 lessons = list,
+                organScores = scores,
                 totalOptimizations = root.optInt("totalOptimizations", list.size),
                 enabled = root.optBoolean("enabled", true),
             )

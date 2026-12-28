@@ -145,6 +145,20 @@ class EnocAiService(
     private val _lastSphereSnapshot = MutableStateFlow(SphereExecutionSnapshot())
     val lastSphereSnapshot: StateFlow<SphereExecutionSnapshot> = _lastSphereSnapshot.asStateFlow()
 
+    fun configureCustomLlmServer(baseUrl: String, modelId: String, apiKey: String) {
+        val cleanUrl = baseUrl.trim()
+        val cleanModel = modelId.trim()
+        externalAiClient.customServer = if (cleanUrl.isNotBlank() && cleanModel.isNotBlank()) {
+            CustomLlmServerConfig(baseUrl = cleanUrl, modelId = cleanModel, apiKey = apiKey.trim())
+        } else {
+            null
+        }
+    }
+
+    fun configureCustomSearxngUrl(url: String) {
+        webSearchClient.customSearxngUrl = url.trim()
+    }
+
     fun recordOfflineTriadSnapshot(analysis: LocalTriadAnalysis) {
         _lastSphereSnapshot.value = SphereExecutionSnapshot(
             modeLabel = "Esfera Local 3×3 (Offline)",

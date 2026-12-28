@@ -243,17 +243,22 @@ fun MemoryScreen(
         ) { tab ->
             when (tab) {
             0 -> {
-                if (memories.isEmpty()) {
-                    EnocEmptyState(
-                        icon = Icons.Outlined.Psychology,
-                        title = strings.emptyMemoryTitle,
-                        subtitle = strings.emptyMemorySubtitle,
-                    )
-                } else {
-                    LazyColumn(
-                        contentPadding = PaddingValues(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
+                LazyColumn(
+                    contentPadding = PaddingValues(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    item(key = "lightrag_scores_card") {
+                        LightRagAndScoresCard(viewModel = viewModel)
+                    }
+                    if (memories.isEmpty()) {
+                        item(key = "empty_memories_state") {
+                            EnocEmptyState(
+                                icon = Icons.Outlined.Psychology,
+                                title = strings.emptyMemoryTitle,
+                                subtitle = strings.emptyMemorySubtitle,
+                            )
+                        }
+                    } else {
                         items(memories, key = { it.id }) { mem ->
                             MemoryCard(
                                 item = mem,

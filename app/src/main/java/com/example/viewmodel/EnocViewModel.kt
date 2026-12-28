@@ -14,9 +14,12 @@ import com.example.core.LocalPreferences
 import com.example.core.NetworkMonitor
 import com.example.core.NetworkStatus
 import com.example.core.NotificationHelper
+import com.example.core.PiiPrivacyShield
 import com.example.core.PreferencesManager
 import com.example.core.ProjectAttachmentMeta
 import com.example.core.ProjectMediaStore
+import com.example.core.SlideDeckItem
+import com.example.core.StructuredJsonValidator
 import com.example.core.TaskExecutionHeader
 import com.example.core.TaskScheduler
 import com.example.core.TriadOrchestrationMode
@@ -33,6 +36,7 @@ import com.example.data.ApiConnectorClient
 import com.example.data.AuditLog
 import com.example.data.BookToSkillConverter
 import com.example.data.ChatMessage
+import com.example.data.ComparisonOutcome
 import com.example.data.ConnectorPermission
 import com.example.data.Conversation
 import com.example.data.CustomCommand
@@ -41,14 +45,23 @@ import com.example.data.DriveFileItem
 import com.example.data.DriveWorkspaceUiState
 import com.example.data.EnocAiService
 import com.example.data.EnocDriveBridgeClient
+import com.example.data.EnocEvaluatorEngine
 import com.example.data.EnocProjectActionType
 import com.example.data.EnocRepository
 import com.example.data.EnocSkill
 import com.example.data.EnocSkillsStore
 import com.example.data.EnocVoiceSynthesizer
+import com.example.data.EvaluationReport
 import com.example.data.HarnessMemoryStore
 import com.example.data.HarnessState
 import com.example.data.LibraryCategory
+import com.example.data.LightRagGraphEngine
+import com.example.data.LightRagGraphSnapshot
+import com.example.data.McpClientStore
+import com.example.data.McpHubState
+import com.example.data.OfflineModelHubState
+import com.example.data.OfflineModelManager
+import com.example.data.OfflineModelSpec
 import com.example.data.RemoteSkillEntry
 import com.example.data.SkillSource
 import com.example.data.SkillsHubState
@@ -190,6 +203,21 @@ class EnocViewModel(
 
     private val harnessStore = HarnessMemoryStore(appContext)
     val harnessState: StateFlow<HarnessState> = harnessStore.state
+
+    val mcpStore = McpClientStore(appContext)
+    val mcpState: StateFlow<McpHubState> = mcpStore.state
+
+    val offlineModelManager = OfflineModelManager(appContext)
+    val offlineModelsState: StateFlow<OfflineModelHubState> = offlineModelManager.state
+
+    private val _lightRagSnapshot = MutableStateFlow(LightRagGraphSnapshot())
+    val lightRagSnapshot: StateFlow<LightRagGraphSnapshot> = _lightRagSnapshot.asStateFlow()
+
+    private val _lastEvalReport = MutableStateFlow<EvaluationReport?>(null)
+    val lastEvalReport: StateFlow<EvaluationReport?> = _lastEvalReport.asStateFlow()
+
+    private val _lastComparisonOutcome = MutableStateFlow<ComparisonOutcome?>(null)
+    val lastComparisonOutcome: StateFlow<ComparisonOutcome?> = _lastComparisonOutcome.asStateFlow()
 
     private val driveBridgeClient = EnocDriveBridgeClient()
     private val _driveState = MutableStateFlow(DriveWorkspaceUiState())
@@ -722,6 +750,16 @@ class EnocViewModel(
         viewModelScope.launch {
             _artifacts.value = ArtifactGenerator.loadAllArtifacts(appContext)
         }
+        viewModelScope.launch {
+            localPreferences.collect { prefs ->
+                aiService.configureCustomLlmServer(
+                    baseUrl = prefs.customLlmUrl,
+                    modelId = prefs.customLlmModel,
+                    apiKey = prefs.customLlmApiKey,
+                )
+                aiService.configureCustomSearxngUrl(prefs.customSearxngUrl)
+            }
+        }
     }
 
     fun clearSnackbar() {
@@ -1248,11 +1286,18 @@ class EnocViewModel(
                     }
 
                     effectiveMode == ChatCreationMode.DEEP_RESEARCH -> {
+                        val piiRes = PiiPrivacyShield.maskSensitiveData(
+                            rawText = cleanedPrompt,
+                            enabled = localPreferences.value.piiShieldEnabled,
+                        )
+                        if (piiRes.maskedCount > 0) {
+                            showMessage("Escudo PII protegió ${piiRes.maskedCount} dato(s): ${piiRes.categoriesDetected.joinToString(", ")}")
+                        }
                         val localWikiExchange = if (wikiEnabled && wikiHasArticles) {
                             localWikiStore.searchLocalArticles(cleanedPrompt, limit = 4)
                         } else emptyList()
                         val reply = aiService.runDeepResearch(
-                            topic = cleanedPrompt,
+                            topic = piiRes.sanitizedText,
                             attachments = attachments,
                             language = language,
                             settings = settings,
@@ -1302,20 +1347,30 @@ class EnocViewModel(
                             latencyMs = reply.latencyMs,
                         )
                         recordHarnessOutcome(cleanedPrompt, aiService.lastSphereSnapshot.value)
+                        harnessStore.recordOrganScore(cleanedPrompt, reply.modelUsed, reply.latencyMs, true)
                         showMessage("Deep Research completado con fuentes en tiempo real")
                     }
 
                     else -> {
                         val harnessNote = harnessStore.lessonsPromptSnippet(cleanedPrompt)
+                        val piiRes = PiiPrivacyShield.maskSensitiveData(
+                            rawText = cleanedPrompt,
+                            enabled = localPreferences.value.piiShieldEnabled,
+                        )
+                        if (piiRes.maskedCount > 0) {
+                            showMessage("Escudo PII protegió ${piiRes.maskedCount} dato(s): ${piiRes.categoriesDetected.joinToString(", ")}")
+                        }
+                        val graphNote = _lightRagSnapshot.value.buildPromptContext(maxConcepts = 6)
                         val basePrompt = when (effectiveMode) {
                             ChatCreationMode.PDF ->
-                                "Redacta un documento editorial completo, claro y bien estructurado (con título, secciones, puntos clave y conclusiones) listo para compilar en PDF sobre: $cleanedPrompt"
+                                "Redacta un documento editorial completo, claro y bien estructurado (con título, secciones, puntos clave y conclusiones) listo para compilar en PDF sobre: ${piiRes.sanitizedText}"
                             ChatCreationMode.DOCUMENT ->
-                                "Elabora un documento profesional completo en formato Markdown limpio y estructurado sobre: $cleanedPrompt"
-                            else -> cleanedPrompt
+                                "Elabora un documento profesional completo en formato Markdown limpio y estructurado sobre: ${piiRes.sanitizedText}"
+                            else -> piiRes.sanitizedText
                         }
-                        val augmentedPrompt = if (harnessNote.isNotBlank()) {
-                            "$harnessNote\n\n$basePrompt"
+                        val contextPrefix = listOf(harnessNote, graphNote).filter { it.isNotBlank() }.joinToString("\n")
+                        val augmentedPrompt = if (contextPrefix.isNotBlank()) {
+                            "$contextPrefix\n\n$basePrompt"
                         } else {
                             basePrompt
                         }
@@ -1413,6 +1468,7 @@ class EnocViewModel(
                             latencyMs = reply.latencyMs,
                         )
                         recordHarnessOutcome(cleanedPrompt, aiService.lastSphereSnapshot.value)
+                        harnessStore.recordOrganScore(cleanedPrompt, reply.modelUsed, reply.latencyMs, true)
                     }
                 }
 
@@ -1708,6 +1764,166 @@ class EnocViewModel(
         viewModelScope.launch {
             prefsManager.setTriadOrchestrationMode(mode)
             showMessage("Orquestación triádica: ${mode.labelEs}")
+        }
+    }
+
+    // ---- Enoc v30.0: Privacy Shield, Custom Self-Hosted LLM, SearXNG, LightRAG, MCP, Offline Models, Evaluator & OOXML ----
+
+    fun setPiiShieldEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            prefsManager.setPiiShieldEnabled(enabled)
+            showMessage(if (enabled) "Escudo de Privacidad PII activado" else "Escudo PII desactivado")
+        }
+    }
+
+    fun saveCustomLlmConfig(url: String, model: String, apiKey: String) {
+        viewModelScope.launch {
+            prefsManager.setCustomLlmConfig(url, model, apiKey)
+            aiService.configureCustomLlmServer(url, model, apiKey)
+            showMessage(
+                if (url.isBlank() || model.isBlank()) "Servidor propio desactivado"
+                else "Servidor propio configurado: ${model.trim()}"
+            )
+        }
+    }
+
+    fun saveCustomSearxngUrl(url: String) {
+        viewModelScope.launch {
+            prefsManager.setCustomSearxngUrl(url)
+            aiService.configureCustomSearxngUrl(url)
+            showMessage(
+                if (url.isBlank()) "Usando cascada pública SearXNG"
+                else "Instancia SearXNG privada guardada"
+            )
+        }
+    }
+
+    fun refreshLightRagGraph() {
+        viewModelScope.launch {
+            val projects = (projectPagesState.value as? UiState.Success)?.data.orEmpty()
+            val libraryDocs = (libraryState.value as? UiState.Success)?.data.orEmpty()
+            val wiki = if (localPreferences.value.localWikipediaEnabled) {
+                localWikiStore.searchLocalArticles("historia ciencia tecnologia ia", limit = 40)
+            } else emptyList()
+            val snap = LightRagGraphEngine.buildGraph(projects, libraryDocs, wiki)
+            _lightRagSnapshot.value = snap
+            showMessage("Grafo LightRAG actualizado: ${snap.topNodes.size} conceptos, ${snap.crossSourceBridges} puentes")
+        }
+    }
+
+    fun addMcpServer(name: String, endpointUrl: String, bearerToken: String) {
+        val res = mcpStore.addServer(name, endpointUrl, bearerToken)
+        res.onSuccess { showMessage("Servidor MCP añadido: ${it.name}") }
+            .onFailure { showMessage(it.localizedMessage ?: "URL MCP inválida") }
+    }
+
+    fun discoverMcpTools(serverId: String) {
+        viewModelScope.launch {
+            val res = mcpStore.discoverTools(serverId)
+            res.onSuccess { showMessage("MCP: ${it.size} herramienta(s) descubiertas") }
+                .onFailure { showMessage(it.localizedMessage ?: "Error conectando al servidor MCP") }
+        }
+    }
+
+    fun deleteMcpServer(serverId: String) {
+        mcpStore.deleteServer(serverId)
+        showMessage("Servidor MCP eliminado")
+    }
+
+    fun refreshOfflineModels() {
+        offlineModelManager.refreshSnapshot()
+    }
+
+    fun downloadOfflineModel(spec: OfflineModelSpec) {
+        viewModelScope.launch {
+            val res = offlineModelManager.downloadModel(spec)
+            res.onSuccess { showMessage("Modelo descargado fuera del APK: ${spec.name}") }
+                .onFailure { showMessage(it.localizedMessage ?: "No se pudo descargar ${spec.name}") }
+        }
+    }
+
+    fun deleteOfflineModel(spec: OfflineModelSpec) {
+        offlineModelManager.deleteModel(spec)
+        showMessage("Modelo eliminado del almacenamiento")
+    }
+
+    fun evaluateChatAnswer(question: String, answer: String, referenceContext: String, expectJson: Boolean) {
+        _lastComparisonOutcome.value = null
+        val report = EnocEvaluatorEngine.evaluateResponse(question, answer, referenceContext, expectJson)
+        _lastEvalReport.value = report
+        showMessage("Evaluación: ${report.overallScore}/100 · ${report.verdictEs}")
+    }
+
+    fun compareChatAnswers(question: String, answerA: String, answerB: String, referenceContext: String) {
+        _lastEvalReport.value = null
+        val outcome = EnocEvaluatorEngine.compareSideBySide(question, answerA, answerB, referenceContext)
+        _lastComparisonOutcome.value = outcome
+        showMessage("Ganador: ${outcome.winnerLabel}")
+    }
+
+    fun validateJsonSnippet(raw: String): String {
+        val objRes = StructuredJsonValidator.parseAndValidateObject(raw)
+        return if (objRes.isValid) {
+            val note = if (objRes.repaired) " (auto-reparado)" else ""
+            "JSON válido$note · ${objRes.rawCleaned.take(180)}"
+        } else {
+            objRes.errors.joinToString("; ").ifBlank { "JSON inválido" }
+        }
+    }
+
+    fun exportTextToDocx(title: String, body: String, sources: List<String> = emptyList()) {
+        viewModelScope.launch {
+            runCatching {
+                val artifact = ArtifactGenerator.createDocx(
+                    context = appContext,
+                    conversationId = _chatUiState.value.activeConversationId ?: "enoc_docx",
+                    title = title,
+                    bodyText = body,
+                    sources = sources,
+                )
+                registerArtifact(artifact)
+                artifact
+            }.onSuccess {
+                showMessage("DOCX editable creado: ${it.fileName}")
+            }.onFailure { err ->
+                showMessage(err.localizedMessage ?: "No se pudo crear el archivo DOCX")
+            }
+        }
+    }
+
+    fun exportStoryboardToPptx(project: StickmanProject) {
+        if (project.scenes.isEmpty()) {
+            showMessage("Genera al menos 1 escena antes de exportar PPTX")
+            return
+        }
+        viewModelScope.launch {
+            runCatching {
+                val slides = project.scenes.map { sc ->
+                    val bullets = buildList {
+                        if (sc.narration.isNotBlank()) add(sc.narration.take(240))
+                        if (sc.caption.isNotBlank()) add("Subtítulo: ${sc.caption.take(120)}")
+                        add("Escena ${sc.index + 1} · ${sc.durationSec.toInt().coerceAtLeast(1)}s · Cámara: ${sc.cameraMove.labelEs}")
+                        if (sc.reviewNote.isNotBlank()) add("Nota de revisión: ${sc.reviewNote.take(120)}")
+                    }
+                    SlideDeckItem(
+                        title = sc.headline.ifBlank { "Escena ${sc.index + 1}" },
+                        bullets = bullets,
+                        speakerNote = "Enoc Studio · ${project.style.labelEs}",
+                    )
+                }
+                val artifact = ArtifactGenerator.createPptx(
+                    context = appContext,
+                    conversationId = "stickman_studio",
+                    deckTitle = project.title.ifBlank { "Presentación Enoc" },
+                    slides = slides,
+                )
+                registerArtifact(artifact)
+                artifact
+            }.onSuccess {
+                showMessage("Presentación PPTX creada: ${it.fileName}")
+            }.onFailure { err ->
+                showMessage(err.localizedMessage ?: "No se pudo exportar PPTX")
+            }
         }
     }
 

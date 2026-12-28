@@ -58,6 +58,11 @@ data class LocalPreferences(
     val driveBridgeToken: String = "",
     val autoSyncArtifactsToDrive: Boolean = true,
     val autoSyncTasksToDrive: Boolean = true,
+    val piiShieldEnabled: Boolean = true,
+    val customLlmUrl: String = "",
+    val customLlmModel: String = "",
+    val customLlmApiKey: String = "",
+    val customSearxngUrl: String = "",
 ) {
     val driveBridgeConfig: DriveBridgeConfig
         get() = DriveBridgeConfig(
@@ -79,6 +84,11 @@ class PreferencesManager(private val context: Context) {
     private val driveBridgeTokenKey = stringPreferencesKey("drive_bridge_token")
     private val autoSyncArtifactsKey = booleanPreferencesKey("auto_sync_artifacts_drive")
     private val autoSyncTasksKey = booleanPreferencesKey("auto_sync_tasks_drive")
+    private val piiShieldKey = booleanPreferencesKey("pii_shield_enabled")
+    private val customLlmUrlKey = stringPreferencesKey("custom_llm_url")
+    private val customLlmModelKey = stringPreferencesKey("custom_llm_model")
+    private val customLlmApiKeyKey = stringPreferencesKey("custom_llm_api_key")
+    private val customSearxngUrlKey = stringPreferencesKey("custom_searxng_url")
 
     val preferencesFlow: Flow<LocalPreferences> = context.enocDataStore.data.map { prefs ->
         val theme = ThemeMode.entries.firstOrNull { it.name == prefs[themeKey] } ?: ThemeMode.AUTO
@@ -96,6 +106,11 @@ class PreferencesManager(private val context: Context) {
             driveBridgeToken = prefs[driveBridgeTokenKey] ?: "",
             autoSyncArtifactsToDrive = prefs[autoSyncArtifactsKey] ?: true,
             autoSyncTasksToDrive = prefs[autoSyncTasksKey] ?: true,
+            piiShieldEnabled = prefs[piiShieldKey] ?: true,
+            customLlmUrl = prefs[customLlmUrlKey] ?: "",
+            customLlmModel = prefs[customLlmModelKey] ?: "",
+            customLlmApiKey = prefs[customLlmApiKeyKey] ?: "",
+            customSearxngUrl = prefs[customSearxngUrlKey] ?: "",
         )
     }
 
@@ -146,5 +161,21 @@ class PreferencesManager(private val context: Context) {
             it[driveBridgeUrlKey] = ""
             it[driveBridgeTokenKey] = ""
         }
+    }
+
+    suspend fun setPiiShieldEnabled(enabled: Boolean) {
+        context.enocDataStore.edit { it[piiShieldKey] = enabled }
+    }
+
+    suspend fun setCustomLlmConfig(url: String, model: String, apiKey: String) {
+        context.enocDataStore.edit {
+            it[customLlmUrlKey] = url.trim()
+            it[customLlmModelKey] = model.trim()
+            it[customLlmApiKeyKey] = apiKey.trim()
+        }
+    }
+
+    suspend fun setCustomSearxngUrl(url: String) {
+        context.enocDataStore.edit { it[customSearxngUrlKey] = url.trim() }
     }
 }

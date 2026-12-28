@@ -412,6 +412,16 @@ fun StatsSettingsScreen(
             }
         }
 
+        GoldSilverDivider()
+
+        // Section 2B: Enoc v30.0 Open AI Lab ($0, Privacy Shield, Custom Server, MCP Hub, Offline Models & Evaluator)
+        EnocAdvancedLabSection(
+            viewModel = viewModel,
+            localPrefs = localPrefs,
+        )
+
+        GoldSilverDivider()
+
         // Account Card & Sign Out
         Surface(
             shape = RoundedCornerShape(18.dp),
