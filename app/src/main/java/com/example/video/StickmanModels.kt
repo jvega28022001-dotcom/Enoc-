@@ -184,6 +184,7 @@ data class StickmanProject(
     val useAiBackgrounds: Boolean = false,
     val backgroundMusicPath: String = "",
     val backgroundMusicVolume: Float = 0.22f,
+    val motionPersonality: MotionPersonality = MotionPersonality.PREMIUM,
     val references: List<StudioReferenceAttachment> = emptyList(),
     val renderedMp4Path: String = "",
     val renderedPreviewPath: String = "",

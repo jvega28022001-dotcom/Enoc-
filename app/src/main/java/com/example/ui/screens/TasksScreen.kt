@@ -4,6 +4,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.widget.Toast
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.horizontalScroll
@@ -83,6 +84,7 @@ import com.example.ui.components.EnocEmptyState
 import com.example.ui.components.FormattedAiText
 import com.example.ui.components.GoldSilverDivider
 import com.example.ui.components.MetallicBadge
+import com.example.ui.theme.EnocMotionTokens
 import com.example.viewmodel.EnocViewModel
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -217,101 +219,110 @@ fun TasksScreen(
         }
         GoldSilverDivider()
 
-        when (selectedTab) {
-            0 -> {
-                LazyColumn(
-                    contentPadding = PaddingValues(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    item(key = "hybrid_status_banner") {
-                        HybridExecutionBanner(
-                            onOpenGuide = { showHybridDialog = true },
-                        )
-                    }
-                    if (tasks.isEmpty()) {
-                        item(key = "tasks_empty_state") {
-                            EnocEmptyState(
-                                icon = Icons.Outlined.TaskAlt,
-                                title = strings.emptyTasksTitle,
-                                subtitle = strings.emptyTasksSubtitle,
-                            )
-                        }
-                    } else {
-                        items(tasks, key = { it.id }) { task ->
-                            PersistentTaskCard(
-                                task = task,
-                                isRunning = task.id in runningTaskIds,
-                                onRunNow = {
-                                    viewModel.runTaskNow(context, task, currentLanguage, notificationsEnabled)
-                                },
-                                onApprove = {
-                                    viewModel.approveSentinelTask(context, task, currentLanguage, notificationsEnabled)
-                                },
-                                onDeny = { viewModel.denySentinelTask(task) },
-                                onDelete = { viewModel.deleteTask(task.id) },
-                            )
-                        }
-                    }
-                }
-            }
-
-            1 -> {
-                if (connectors.isEmpty()) {
-                    EnocEmptyState(
-                        icon = Icons.Outlined.Api,
-                        title = "Conectores API en tiempo real",
-                        subtitle = "Conecta endpoints HTTPS con permisos granulares (Solo lectura / Aprobación Sentinel) y pruebas de disponibilidad en vivo.",
-                    )
-                } else {
+        AnimatedContent(
+            targetState = selectedTab,
+            transitionSpec = {
+                EnocMotionTokens.tabTransition(targetState, initialState)
+            },
+            label = "tasks_tab_motion",
+            modifier = Modifier.weight(1f),
+        ) { tab ->
+            when (tab) {
+                0 -> {
                     LazyColumn(
                         contentPadding = PaddingValues(16.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        items(connectors, key = { it.id }) { connector ->
-                            ApiConnectorCard(
-                                connector = connector,
-                                isTesting = connector.id in testingConnectorIds,
-                                onTest = { viewModel.testConnector(connector) },
-                                onDelete = { viewModel.deleteConnector(connector.id) },
+                        item(key = "hybrid_status_banner") {
+                            HybridExecutionBanner(
+                                onOpenGuide = { showHybridDialog = true },
                             )
                         }
-                    }
-                }
-            }
-
-            2 -> {
-                if (logs.isEmpty()) {
-                    EnocEmptyState(
-                        icon = Icons.Outlined.Shield,
-                        title = "Registro Sentinel vacío",
-                        subtitle = "Aquí quedará auditada cada consulta IA, búsqueda web, lectura de Biblioteca, ejecución de tarea y aprobación humana.",
-                    )
-                } else {
-                    LazyColumn(
-                        contentPadding = PaddingValues(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        items(logs, key = { it.id }) { log ->
-                            AuditLogRow(log)
+                        if (tasks.isEmpty()) {
+                            item(key = "tasks_empty_state") {
+                                EnocEmptyState(
+                                    icon = Icons.Outlined.TaskAlt,
+                                    title = strings.emptyTasksTitle,
+                                    subtitle = strings.emptyTasksSubtitle,
+                                )
+                            }
+                        } else {
+                            items(tasks, key = { it.id }) { task ->
+                                PersistentTaskCard(
+                                    task = task,
+                                    isRunning = task.id in runningTaskIds,
+                                    onRunNow = {
+                                        viewModel.runTaskNow(context, task, currentLanguage, notificationsEnabled)
+                                    },
+                                    onApprove = {
+                                        viewModel.approveSentinelTask(context, task, currentLanguage, notificationsEnabled)
+                                    },
+                                    onDeny = { viewModel.denySentinelTask(task) },
+                                    onDelete = { viewModel.deleteTask(task.id) },
+                                )
+                            }
                         }
                     }
                 }
-            }
 
-            3 -> {
-                DriveWorkspaceTabContent(
-                    viewModel = viewModel,
-                    driveState = driveState,
-                    driveConfig = localPrefs.driveBridgeConfig,
-                    artifacts = artifacts,
-                    showConfigDialog = showDriveConfigDialog,
-                    onOpenConfigDialog = { showDriveConfigDialog = true },
-                    onDismissConfigDialog = { showDriveConfigDialog = false },
-                )
-            }
+                1 -> {
+                    if (connectors.isEmpty()) {
+                        EnocEmptyState(
+                            icon = Icons.Outlined.Api,
+                            title = "Conectores API en tiempo real",
+                            subtitle = "Conecta endpoints HTTPS con permisos granulares (Solo lectura / Aprobación Sentinel) y pruebas de disponibilidad en vivo.",
+                        )
+                    } else {
+                        LazyColumn(
+                            contentPadding = PaddingValues(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            items(connectors, key = { it.id }) { connector ->
+                                ApiConnectorCard(
+                                    connector = connector,
+                                    isTesting = connector.id in testingConnectorIds,
+                                    onTest = { viewModel.testConnector(connector) },
+                                    onDelete = { viewModel.deleteConnector(connector.id) },
+                                )
+                            }
+                        }
+                    }
+                }
 
-            else -> {
-                StickmanStudioTab(viewModel = viewModel)
+                2 -> {
+                    if (logs.isEmpty()) {
+                        EnocEmptyState(
+                            icon = Icons.Outlined.Shield,
+                            title = "Registro Sentinel vacío",
+                            subtitle = "Aquí quedará auditada cada consulta IA, búsqueda web, lectura de Biblioteca, ejecución de tarea y aprobación humana.",
+                        )
+                    } else {
+                        LazyColumn(
+                            contentPadding = PaddingValues(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            items(logs, key = { it.id }) { log ->
+                                AuditLogRow(log)
+                            }
+                        }
+                    }
+                }
+
+                3 -> {
+                    DriveWorkspaceTabContent(
+                        viewModel = viewModel,
+                        driveState = driveState,
+                        driveConfig = localPrefs.driveBridgeConfig,
+                        artifacts = artifacts,
+                        showConfigDialog = showDriveConfigDialog,
+                        onOpenConfigDialog = { showDriveConfigDialog = true },
+                        onDismissConfigDialog = { showDriveConfigDialog = false },
+                    )
+                }
+
+                else -> {
+                    StickmanStudioTab(viewModel = viewModel)
+                }
             }
         }
     }

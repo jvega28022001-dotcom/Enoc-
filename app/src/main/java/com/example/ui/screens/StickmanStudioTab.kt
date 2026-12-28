@@ -7,6 +7,7 @@ import android.widget.VideoView
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.horizontalScroll
@@ -92,7 +93,9 @@ import com.example.ui.components.MetallicBadge
 import com.example.ui.theme.AntiqueGold
 import com.example.ui.theme.AntiqueSilver
 import com.example.ui.theme.EmeraldVerified
+import com.example.ui.theme.EnocMotionTokens
 import com.example.video.EnocVoiceCatalog
+import com.example.video.MotionPersonality
 import com.example.video.StickmanPose
 import com.example.video.StickmanProject
 import com.example.video.StickmanProp
@@ -179,35 +182,44 @@ fun StickmanStudioTab(
             }
         }
 
-        when (subMode) {
-            StudioSubMode.VIDEO -> VideoStudioContent(
-                viewModel = viewModel,
-                artifacts = artifacts,
-                savedVideos = savedVideos,
-                savedMusic = savedMusic,
-                driveConfigured = localPrefs.driveBridgeConfig.isConfigured,
-                selectedVoiceId = selectedVoiceId,
-                onSelectVoiceId = { selectedVoiceId = it },
-                selectedMusicPath = selectedMusicPath,
-                onSelectMusicPath = { selectedMusicPath = it },
-            )
-            StudioSubMode.VOICES -> StudioVoiceSubTab(
-                viewModel = viewModel,
-                savedAudios = savedAudios,
-                driveConfigured = localPrefs.driveBridgeConfig.isConfigured,
-                selectedVoiceId = selectedVoiceId,
-                onSelectVoiceId = { selectedVoiceId = it },
-            )
-            StudioSubMode.MUSIC -> StudioMusicSubTab(
-                viewModel = viewModel,
-                savedMusic = savedMusic,
-                driveConfigured = localPrefs.driveBridgeConfig.isConfigured,
-                onUseTrackInVideo = { path ->
-                    selectedMusicPath = path
-                    subMode = StudioSubMode.VIDEO
-                    viewModel.showMessage("Música de fondo seleccionada para tu video")
-                },
-            )
+        AnimatedContent(
+            targetState = subMode,
+            transitionSpec = {
+                EnocMotionTokens.tabTransition(targetState.ordinal, initialState.ordinal)
+            },
+            label = "studio_submode_anim",
+            modifier = Modifier.weight(1f),
+        ) { activeMode ->
+            when (activeMode) {
+                StudioSubMode.VIDEO -> VideoStudioContent(
+                    viewModel = viewModel,
+                    artifacts = artifacts,
+                    savedVideos = savedVideos,
+                    savedMusic = savedMusic,
+                    driveConfigured = localPrefs.driveBridgeConfig.isConfigured,
+                    selectedVoiceId = selectedVoiceId,
+                    onSelectVoiceId = { selectedVoiceId = it },
+                    selectedMusicPath = selectedMusicPath,
+                    onSelectMusicPath = { selectedMusicPath = it },
+                )
+                StudioSubMode.VOICES -> StudioVoiceSubTab(
+                    viewModel = viewModel,
+                    savedAudios = savedAudios,
+                    driveConfigured = localPrefs.driveBridgeConfig.isConfigured,
+                    selectedVoiceId = selectedVoiceId,
+                    onSelectVoiceId = { selectedVoiceId = it },
+                )
+                StudioSubMode.MUSIC -> StudioMusicSubTab(
+                    viewModel = viewModel,
+                    savedMusic = savedMusic,
+                    driveConfigured = localPrefs.driveBridgeConfig.isConfigured,
+                    onUseTrackInVideo = { path ->
+                        selectedMusicPath = path
+                        subMode = StudioSubMode.VIDEO
+                        viewModel.showMessage("Música de fondo seleccionada para tu video")
+                    },
+                )
+            }
         }
     }
 }
@@ -234,6 +246,7 @@ private fun VideoStudioContent(
     var includeVoiceover by remember { mutableStateOf(true) }
     var includeSfx by remember { mutableStateOf(true) }
     var useAiBackgrounds by remember { mutableStateOf(false) }
+    var selectedMotion by remember { mutableStateOf(MotionPersonality.PREMIUM) }
     var references by remember { mutableStateOf<List<StudioReferenceAttachment>>(emptyList()) }
 
     var project by remember { mutableStateOf<StickmanProject?>(null) }
@@ -339,6 +352,7 @@ private fun VideoStudioContent(
                 backgroundMusicPath = selectedMusicPath,
                 includeVoiceover = includeVoiceover,
                 includeSfx = includeSfx,
+                motionPersonality = selectedMotion,
             )
             val isOnline = NetworkMonitor.currentStatus(context).isOnline
             if (useAiBackgrounds && isOnline) {
@@ -613,6 +627,40 @@ private fun VideoStudioContent(
                         }
                     }
 
+                    // Motion Design Personality Selector
+                    Text(
+                        text = "Personalidad de movimiento (Motion Design)",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = AntiqueGold,
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        MotionPersonality.entries.forEach { mp ->
+                            FilterChip(
+                                selected = selectedMotion == mp,
+                                onClick = {
+                                    selectedMotion = mp
+                                    project = project?.copy(motionPersonality = mp)
+                                },
+                                label = { Text(mp.labelEs, style = MaterialTheme.typography.labelSmall) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = AntiqueGold.copy(alpha = 0.22f),
+                                    selectedLabelColor = AntiqueGold,
+                                ),
+                                modifier = Modifier.testTag("motion_chip_${mp.name.lowercase(Locale.ROOT)}"),
+                            )
+                        }
+                    }
+                    Text(
+                        text = "${selectedMotion.emotionalIntentEs} · Stagger ${selectedMotion.staggerMs} ms",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+
                     // Hybrid Nano Banana Backgrounds Switch
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -741,6 +789,7 @@ private fun VideoStudioContent(
                                     useAiBackgrounds = useAiBackgrounds,
                                     backgroundMusicPath = selectedMusicPath,
                                     references = references,
+                                    motionPersonality = selectedMotion,
                                 )
                                 project = planned
                                 previewTimeSec = 0f
@@ -820,7 +869,7 @@ private fun VideoStudioContent(
                                     overflow = TextOverflow.Ellipsis,
                                 )
                                 Text(
-                                    text = "${proj.scenes.size} escenas · ${"%.0f".format(Locale.US, proj.totalDurationSec)} s · ${proj.style.code} ${proj.style.labelEs}",
+                                    text = "${proj.scenes.size} escenas · ${"%.0f".format(Locale.US, proj.totalDurationSec)} s · ${proj.style.code} ${proj.style.labelEs} · ${proj.motionPersonality.labelEs}",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
@@ -857,6 +906,7 @@ private fun VideoStudioContent(
                                         globalTimeSec = previewTimeSec,
                                         sceneCount = proj.scenes.size,
                                         bgBitmap = previewBitmap,
+                                        motionPersonality = proj.motionPersonality,
                                     )
                                 }
                             }

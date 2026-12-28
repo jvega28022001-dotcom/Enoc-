@@ -26,6 +26,7 @@ object StickmanScriptPlanner {
         useAiBackgrounds: Boolean = false,
         backgroundMusicPath: String = "",
         references: List<StudioReferenceAttachment> = emptyList(),
+        motionPersonality: MotionPersonality = MotionPersonality.PREMIUM,
     ): StickmanProject {
         val safeDuration = targetDurationSec.coerceIn(15, 420)
         val imageRefs = references.filter { it.isImage && it.localPath.isNotBlank() && File(it.localPath).exists() }
@@ -73,6 +74,7 @@ object StickmanScriptPlanner {
                   ]
                 }
                 Genera exactamente $desiredScenes escenas que sumen aproximadamente $safeDuration segundos.
+                Aplica principios de dirección de movimiento con personalidad "${motionPersonality.labelEs}" (${motionPersonality.emotionalIntentEs}): ritmo Setup → Acción → Resolución y variación natural de poses, props y cámara.
                 Si hay material de referencia adjunto, integra sus datos clave de forma fiel.
             """.trimIndent()
 
@@ -105,6 +107,7 @@ object StickmanScriptPlanner {
                     references = references,
                     imageRefs = imageRefs,
                     modelUsed = aiResult.second,
+                    motionPersonality = motionPersonality,
                 )
                 if (parsed != null && parsed.scenes.size >= 2) {
                     return parsed
@@ -126,6 +129,7 @@ object StickmanScriptPlanner {
             backgroundMusicPath = backgroundMusicPath,
             references = references,
             imageRefs = imageRefs,
+            motionPersonality = motionPersonality,
         )
     }
 
@@ -144,6 +148,7 @@ object StickmanScriptPlanner {
         references: List<StudioReferenceAttachment>,
         imageRefs: List<StudioReferenceAttachment>,
         modelUsed: String,
+        motionPersonality: MotionPersonality = MotionPersonality.PREMIUM,
     ): StickmanProject? {
         val start = rawJson.indexOf('{')
         val end = rawJson.lastIndexOf('}')
@@ -194,6 +199,7 @@ object StickmanScriptPlanner {
             backgroundMusicPath = backgroundMusicPath,
             references = references,
             modelUsed = modelUsed,
+            motionPersonality = motionPersonality,
         )
     }
 
@@ -211,6 +217,7 @@ object StickmanScriptPlanner {
         backgroundMusicPath: String,
         references: List<StudioReferenceAttachment>,
         imageRefs: List<StudioReferenceAttachment>,
+        motionPersonality: MotionPersonality = MotionPersonality.PREMIUM,
     ): StickmanProject {
         val combinedText = listOf(rawScript, docContext).filter { it.isNotBlank() }.joinToString(". ")
         val sentences = combinedText
@@ -283,6 +290,7 @@ object StickmanScriptPlanner {
             backgroundMusicPath = backgroundMusicPath,
             references = references,
             modelUsed = "Director Local (Offline)",
+            motionPersonality = motionPersonality,
         )
     }
 }

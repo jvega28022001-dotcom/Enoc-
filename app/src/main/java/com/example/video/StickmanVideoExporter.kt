@@ -140,6 +140,7 @@ object StickmanVideoExporter {
                 height = height,
                 videoFps = videoFps,
                 style = project.style,
+                motionPersonality = project.motionPersonality,
                 scenes = scenesToRender,
                 totalDurationSec = totalDuration,
                 onFrameProgress = { frac ->
@@ -210,6 +211,7 @@ object StickmanVideoExporter {
         height: Int,
         videoFps: Int,
         style: StickmanStyle,
+        motionPersonality: MotionPersonality,
         scenes: List<StickmanScene>,
         totalDurationSec: Float,
         onFrameProgress: (Float) -> Unit,
@@ -294,6 +296,7 @@ object StickmanVideoExporter {
                                 globalTimeSec = globalTime,
                                 sceneCount = scenes.size,
                                 bgBitmap = bgBmp,
+                                motionPersonality = motionPersonality,
                             )
                         } finally {
                             inputSurface.unlockCanvasAndPost(canvas)
@@ -622,6 +625,7 @@ object StickmanVideoExporter {
                     put("width", project.aspectRatio.widthPx)
                     put("height", project.aspectRatio.heightPx)
                     put("totalDurationSec", project.totalDurationSec.toDouble())
+                    put("motionDesign", project.motionPersonality.toJsonObject())
                     put("scenes", JSONArray().apply {
                         project.scenes.forEach { s ->
                             put(JSONObject().apply {
@@ -645,9 +649,13 @@ object StickmanVideoExporter {
                 val fullScript = project.scenes.joinToString("\n\n") {
                     "[Escena ${it.index + 1} · ${it.durationSec}s · ${it.headline}]\n${it.narration}"
                 }
+                val mp = project.motionPersonality
                 val promptsMd = buildString {
                     appendLine("# Prompts Flujo A — ${project.title}")
                     appendLine("Relación: ${project.aspectRatio.labelEs} · Estilo: ${project.style.code} ${project.style.labelEs} · Voz: ${project.selectedVoiceId}")
+                    appendLine("Motion Design: ${mp.labelEs} (${mp.emotionalIntentEs})")
+                    appendLine("Curvas: entrada `${mp.enterCurveCss}` · salida `${mp.exitCurveCss}` · stagger `${mp.staggerMs}ms`")
+                    appendLine("Principios activos: ${mp.disneyPrinciplesEs.joinToString(", ")}")
                     appendLine()
                     project.scenes.forEach { s ->
                         appendLine("## Escena ${s.index + 1} (${s.durationSec}s) — ${s.headline}")
@@ -661,6 +669,7 @@ object StickmanVideoExporter {
                     appendLine("# Paquete Híbrido — Enoc Video Studio")
                     appendLine("- **Título:** ${project.title}")
                     appendLine("- **Estilo:** ${project.style.code} · ${project.style.labelEs}")
+                    appendLine("- **Personalidad Motion Design:** ${mp.labelEs} (`${mp.enterCurveCss}`, stagger `${mp.staggerMs}ms`)")
                     appendLine("- **Voz:** ${project.selectedVoiceId}")
                     appendLine("- **Formato:** ${project.aspectRatio.labelEs} (${project.aspectRatio.widthPx}×${project.aspectRatio.heightPx})")
                     appendLine("- **Duración total:** ${"%.1f".format(Locale.US, project.totalDurationSec)} s")

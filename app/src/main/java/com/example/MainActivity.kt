@@ -4,6 +4,7 @@ import android.os.Bundle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -99,6 +100,7 @@ import com.example.ui.screens.MemoryScreen
 import com.example.ui.screens.ProjectsScreen
 import com.example.ui.screens.StatsSettingsScreen
 import com.example.ui.screens.TasksScreen
+import com.example.ui.theme.EnocMotionTokens
 import com.example.ui.theme.EnocTheme
 import com.example.ui.theme.ThemeMode
 import com.example.viewmodel.EnocViewModel
@@ -377,39 +379,49 @@ private fun EnocAuthenticatedShell(
                 }
 
                 Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
-                    when (selectedTab) {
-                        EnocTab.CHAT -> ChatScreen(
-                            viewModel = viewModel,
-                            currentLanguage = localPrefs.language,
-                            isImeVisible = isImeVisible,
-                        )
-                        EnocTab.PROJECTS -> ProjectsScreen(
-                            viewModel = viewModel,
-                            currentLanguage = localPrefs.language,
-                        )
-                        EnocTab.LIBRARY -> LibraryScreen(
-                            viewModel = viewModel,
-                        )
-                        EnocTab.TASKS -> TasksScreen(
-                            viewModel = viewModel,
-                            currentLanguage = localPrefs.language,
-                            notificationsEnabled = localPrefs.notificationsEnabled,
-                        )
-                        EnocTab.MEMORY -> MemoryScreen(
-                            viewModel = viewModel,
-                            currentLanguage = localPrefs.language,
-                        )
-                        EnocTab.PANEL -> StatsSettingsScreen(
-                            viewModel = viewModel,
-                            userEmail = userEmail,
-                            userDisplayName = userDisplayName,
-                            localPrefs = localPrefs,
-                            onSetThemeMode = onSetThemeMode,
-                            onSetLanguage = onSetLanguage,
-                            onSetBiometricEnabled = onSetBiometricEnabled,
-                            onSetNotificationsEnabled = onSetNotificationsEnabled,
-                            onSignOut = onSignOut,
-                        )
+                    AnimatedContent(
+                        targetState = selectedTab,
+                        transitionSpec = {
+                            EnocMotionTokens.screenTransition(
+                                forward = targetState.ordinal >= initialState.ordinal,
+                            )
+                        },
+                        label = "main_tab_motion",
+                    ) { tab ->
+                        when (tab) {
+                            EnocTab.CHAT -> ChatScreen(
+                                viewModel = viewModel,
+                                currentLanguage = localPrefs.language,
+                                isImeVisible = isImeVisible,
+                            )
+                            EnocTab.PROJECTS -> ProjectsScreen(
+                                viewModel = viewModel,
+                                currentLanguage = localPrefs.language,
+                            )
+                            EnocTab.LIBRARY -> LibraryScreen(
+                                viewModel = viewModel,
+                            )
+                            EnocTab.TASKS -> TasksScreen(
+                                viewModel = viewModel,
+                                currentLanguage = localPrefs.language,
+                                notificationsEnabled = localPrefs.notificationsEnabled,
+                            )
+                            EnocTab.MEMORY -> MemoryScreen(
+                                viewModel = viewModel,
+                                currentLanguage = localPrefs.language,
+                            )
+                            EnocTab.PANEL -> StatsSettingsScreen(
+                                viewModel = viewModel,
+                                userEmail = userEmail,
+                                userDisplayName = userDisplayName,
+                                localPrefs = localPrefs,
+                                onSetThemeMode = onSetThemeMode,
+                                onSetLanguage = onSetLanguage,
+                                onSetBiometricEnabled = onSetBiometricEnabled,
+                                onSetNotificationsEnabled = onSetNotificationsEnabled,
+                                onSignOut = onSignOut,
+                            )
+                        }
                     }
                 }
             }

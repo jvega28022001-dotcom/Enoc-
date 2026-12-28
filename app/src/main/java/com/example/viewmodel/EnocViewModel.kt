@@ -741,6 +741,7 @@ class EnocViewModel(
         selectedVoiceId: String = "Charon",
         useAiBackgrounds: Boolean = false,
         backgroundMusicPath: String = "",
+        motionPersonality: com.example.video.MotionPersonality = com.example.video.MotionPersonality.PREMIUM,
         references: List<com.example.video.StudioReferenceAttachment> = emptyList(),
     ): StickmanProject {
         return StickmanScriptPlanner.planProject(
@@ -755,6 +756,7 @@ class EnocViewModel(
             selectedVoiceId = selectedVoiceId,
             useAiBackgrounds = useAiBackgrounds,
             backgroundMusicPath = backgroundMusicPath,
+            motionPersonality = motionPersonality,
             references = references,
         )
     }

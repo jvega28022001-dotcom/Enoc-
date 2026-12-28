@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
@@ -70,6 +71,7 @@ import com.example.i18n.LocalAppStrings
 import com.example.ui.components.EnocEmptyState
 import com.example.ui.components.GoldSilverDivider
 import com.example.ui.components.MetallicBadge
+import com.example.ui.theme.EnocMotionTokens
 import com.example.viewmodel.EnocViewModel
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -231,7 +233,15 @@ fun MemoryScreen(
         }
         GoldSilverDivider()
 
-        when (selectedTab) {
+        AnimatedContent(
+            targetState = selectedTab,
+            transitionSpec = {
+                EnocMotionTokens.tabTransition(targetState, initialState)
+            },
+            label = "memory_tab_motion",
+            modifier = Modifier.weight(1f),
+        ) { tab ->
+            when (tab) {
             0 -> {
                 if (memories.isEmpty()) {
                     EnocEmptyState(
@@ -412,6 +422,7 @@ fun MemoryScreen(
                     onOpenImportDialog = { showImportSkillDialog = true },
                 )
             }
+        }
         }
     }
 

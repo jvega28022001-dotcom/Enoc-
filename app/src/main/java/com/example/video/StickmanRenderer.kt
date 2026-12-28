@@ -168,6 +168,7 @@ object StickmanRenderer {
         globalTimeSec: Float,
         sceneCount: Int,
         bgBitmap: Bitmap? = null,
+        motionPersonality: MotionPersonality = MotionPersonality.PREMIUM,
     ) {
         val p = localProgress.coerceIn(0f, 1f)
         val w = width.toFloat()
@@ -176,27 +177,35 @@ object StickmanRenderer {
         val isPortrait = h >= w
         val unit = min(w, h) / 720f
 
-        // 1. Background (hybrid image with Ken Burns OR pure-code procedural backdrop)
+        // Compute universal motion-design choreography (easing, stagger, squash & stretch, overshoot)
+        val choreo = MotionDesignEngine.computeSceneChoreography(
+            localProgress = p,
+            sceneDurationSec = scene.durationSec,
+            personality = motionPersonality,
+        )
+
+        // 1. Background (hybrid image with eased Ken Burns OR pure-code procedural backdrop)
         if (bgBitmap != null && !bgBitmap.isRecycled) {
-            drawBitmapBackground(canvas, w, h, bgBitmap, p, scene.cameraMove, style)
+            drawBitmapBackground(canvas, w, h, bgBitmap, choreo.cameraProgress, scene.cameraMove, style)
         } else {
             drawBackground(canvas, w, h, style, pal, unit, globalTimeSec)
         }
 
-        // Subtle camera motion
+        // Eased organic camera motion (no rigid linear pan/zoom)
+        val drift = motionPersonality.cameraDriftStrength
         val camScale = when (scene.cameraMove) {
-            CameraMove.ZOOM_IN -> 1f + (p * 0.045f)
-            else -> 1f
+            CameraMove.ZOOM_IN -> 1f + (choreo.cameraProgress * 0.05f * drift)
+            else -> 1f + (choreo.cameraProgress * 0.014f * drift)
         }
         val camOffsetX = when (scene.cameraMove) {
-            CameraMove.PAN_LEFT -> (0.5f - p) * 18f * unit
-            CameraMove.PAN_RIGHT -> (p - 0.5f) * 18f * unit
+            CameraMove.PAN_LEFT -> (0.5f - choreo.cameraProgress) * 24f * unit * drift
+            CameraMove.PAN_RIGHT -> (choreo.cameraProgress - 0.5f) * 24f * unit * drift
             else -> 0f
         }
 
         // Reveal factor for B9 progressive stroke-by-stroke whiteboard drawing
         val drawReveal = if (style == StickmanStyle.B9_WHITEBOARD) {
-            (p / 0.42f).coerceIn(0.08f, 1f)
+            (choreo.stickmanReveal).coerceIn(0.08f, 1f)
         } else {
             1f
         }
@@ -206,14 +215,14 @@ object StickmanRenderer {
         canvas.scale(camScale, camScale)
         canvas.translate(-w / 2f, -h / 2f)
 
-        // Floor baseline
+        // Floor baseline draws smoothly with ease-out
         val floorY = if (isPortrait) h * 0.665f else h * 0.72f
         val floorPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = pal.floorColor
             strokeWidth = 3f * unit
             strokeCap = Paint.Cap.ROUND
         }
-        val floorEndX = w * 0.10f + (w * 0.80f * drawReveal)
+        val floorEndX = w * 0.10f + (w * 0.80f * MotionDesignEngine.easeOutQuart(p / 0.28f))
         canvas.drawLine(w * 0.10f, floorY, floorEndX, floorY, floorPaint)
 
         // Stage positions
@@ -222,55 +231,59 @@ object StickmanRenderer {
         val propY = if (isPortrait) h * 0.47f else h * 0.46f
         val figScale = (if (isPortrait) 1.05f else 0.92f) * unit
 
-        // 2. Animated Stickman
-        drawStickman(
-            canvas = canvas,
-            cx = stickX,
-            floorY = floorY,
-            scale = figScale,
-            pose = scene.pose,
-            style = style,
-            pal = pal,
-            timeSec = globalTimeSec,
-            reveal = drawReveal,
-        )
-
-        // 3. Procedural Prop with progressive entrance
-        if (scene.prop != StickmanProp.NONE) {
-            val propReveal = if (style == StickmanStyle.B9_WHITEBOARD) {
-                ((p - 0.15f) / 0.38f).coerceIn(0f, 1f)
-            } else {
-                (p / 0.20f).coerceIn(0.15f, 1f)
-            }
-            if (propReveal > 0.02f) {
-                drawProp(
-                    canvas = canvas,
-                    prop = scene.prop,
-                    cx = propX,
-                    cy = propY,
-                    size = (if (isPortrait) 142f else 132f) * unit,
-                    pal = pal,
-                    style = style,
-                    timeSec = globalTimeSec,
-                    reveal = propReveal,
-                )
-            }
+        // 2. Animated Stickman with squash & stretch + arc settle landing
+        if (choreo.stickmanReveal > 0.01f) {
+            canvas.save()
+            val arcLift = choreo.stickmanOffsetY * (if (style == StickmanStyle.B9_WHITEBOARD) 12f else 56f) * unit
+            canvas.translate(stickX, floorY + arcLift)
+            canvas.scale(choreo.stickmanScaleX, choreo.stickmanScaleY)
+            canvas.translate(-stickX, -floorY)
+            drawStickman(
+                canvas = canvas,
+                cx = stickX,
+                floorY = floorY,
+                scale = figScale,
+                pose = scene.pose,
+                style = style,
+                pal = pal,
+                timeSec = globalTimeSec * (0.85f + 0.25f * motionPersonality.idleFloatAmplitude),
+                reveal = drawReveal,
+            )
+            canvas.restore()
         }
 
-        // 4. Whiteboard marker tip when actively drawing in B9
-        if (style == StickmanStyle.B9_WHITEBOARD && p < 0.48f) {
-            val markerX = stickX + sin(globalTimeSec * 14f) * 35f * unit + (p * 180f * unit)
-            val markerY = floorY - 120f * unit - cos(globalTimeSec * 11f) * 45f * unit
+        // 3. Procedural Prop with staggered overshoot / spring pop + organic arc float
+        if (scene.prop != StickmanProp.NONE && choreo.propReveal > 0.01f && choreo.propScale > 0.01f) {
+            val propArcY = choreo.propOffsetY * 38f * unit
+            drawProp(
+                canvas = canvas,
+                prop = scene.prop,
+                cx = propX,
+                cy = propY + propArcY,
+                size = (if (isPortrait) 142f else 132f) * unit,
+                pal = pal,
+                style = style,
+                timeSec = globalTimeSec,
+                reveal = choreo.propScale,
+                idleAmp = motionPersonality.idleFloatAmplitude,
+            )
+        }
+
+        // 4. Whiteboard marker tip with organic follow-through arc when drawing in B9
+        if (style == StickmanStyle.B9_WHITEBOARD && p < 0.44f) {
+            val mp = MotionDesignEngine.easeInOutCubic(p / 0.44f)
+            val markerX = stickX + sin(globalTimeSec * 12f) * 32f * unit + (mp * 185f * unit)
+            val markerY = floorY - 120f * unit - cos(globalTimeSec * 9.5f) * 42f * unit
             drawMarkerTip(canvas, markerX, markerY, unit, pal)
         }
 
         canvas.restore()
 
-        // 5. Top Scene Headline + Index Pill (always crisp, unscaled)
-        drawHeadline(canvas, w, h, scene, sceneCount, style, pal, unit, p)
+        // 5. Top Scene Headline + Index Pill (stagger 1: anticipation + ease-out + underline draw)
+        drawHeadline(canvas, w, h, scene, sceneCount, style, pal, unit, choreo)
 
-        // 6. Bottom Timed Subtitles / Captions
-        drawCaptionBox(canvas, w, h, scene.caption.ifBlank { scene.narration }, pal, unit, style)
+        // 6. Bottom Timed Subtitles / Captions (stagger 4: smooth glide-in)
+        drawCaptionBox(canvas, w, h, scene.caption.ifBlank { scene.narration }, pal, unit, style, choreo)
 
         // 7. Progress Strip at very bottom
         val totalProgress = ((scene.index + p) / sceneCount.coerceAtLeast(1)).coerceIn(0f, 1f)
@@ -740,10 +753,11 @@ object StickmanRenderer {
         style: StickmanStyle,
         timeSec: Float,
         reveal: Float,
+        idleAmp: Float = 1f,
     ) {
         canvas.save()
-        canvas.translate(cx, cy + sin(timeSec * 3f) * (size * 0.04f))
-        val popScale = 0.75f + 0.25f * reveal
+        canvas.translate(cx, cy + sin(timeSec * 3f) * (size * 0.04f * idleAmp))
+        val popScale = reveal.coerceIn(0.05f, 1.24f)
         canvas.scale(popScale, popScale)
 
         val r = size * 0.48f
@@ -909,12 +923,23 @@ object StickmanRenderer {
         style: StickmanStyle,
         pal: StylePalette,
         unit: Float,
-        localProgress: Float,
+        choreo: SceneChoreography,
     ) {
+        val alphaInt = (choreo.headlineAlpha * 255f).toInt().coerceIn(0, 255)
+        if (alphaInt < 4) return
+        val slideY = choreo.headlineOffsetY * 26f * unit
+
+        canvas.save()
+        canvas.translate(0f, slideY)
+
         val topPad = if (h >= w) h * 0.065f else h * 0.055f
-        val pillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = pal.accent }
+        val pillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = pal.accent
+            alpha = alphaInt
+        }
         val pillText = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.parseColor("#111214")
+            alpha = alphaInt
             textSize = 20f * unit
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
             textAlign = Paint.Align.CENTER
@@ -928,6 +953,7 @@ object StickmanRenderer {
 
         val headPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = pal.ink
+            alpha = alphaInt
             textSize = (if (h >= w) 44f else 42f) * unit
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
             textAlign = Paint.Align.CENTER
@@ -937,9 +963,10 @@ object StickmanRenderer {
         lines.forEachIndexed { idx, line ->
             canvas.drawText(line, w / 2f, ty, headPaint)
             if (idx == lines.lastIndex) {
-                val lw = headPaint.measureText(line) * (localProgress / 0.25f).coerceIn(0.2f, 1f)
+                val lw = headPaint.measureText(line) * choreo.headlineUnderline.coerceIn(0f, 1f)
                 val underline = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                     color = pal.accent
+                    alpha = alphaInt
                     strokeWidth = 6f * unit
                     strokeCap = Paint.Cap.ROUND
                 }
@@ -947,6 +974,7 @@ object StickmanRenderer {
             }
             ty += 50f * unit
         }
+        canvas.restore()
     }
 
     private fun drawCaptionBox(
@@ -957,9 +985,15 @@ object StickmanRenderer {
         pal: StylePalette,
         unit: Float,
         style: StickmanStyle,
+        choreo: SceneChoreography,
     ) {
+        val capAlpha = (choreo.captionAlpha * 255f).toInt().coerceIn(0, 255)
+        if (capAlpha < 4) return
+        val slideY = choreo.captionOffsetY * 32f * unit
+
         val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = pal.captionText
+            alpha = capAlpha
             textSize = (if (h >= w) 30f else 28f) * unit
             typeface = Typeface.create(
                 if (style == StickmanStyle.B3_RETRO_CRT) Typeface.MONOSPACE else Typeface.DEFAULT,
@@ -976,12 +1010,18 @@ object StickmanRenderer {
         val bottomY = h - (if (h >= w) h * 0.085f else h * 0.06f)
         val topY = bottomY - boxH
 
-        val bg = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = pal.captionBg }
+        val bg = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = pal.captionBg
+            alpha = ((Color.alpha(pal.captionBg) * choreo.captionAlpha).toInt()).coerceIn(0, 255)
+        }
         val border = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = pal.accent
+            alpha = capAlpha
             this.style = Paint.Style.STROKE
             strokeWidth = 2.2f * unit
         }
+        canvas.save()
+        canvas.translate(0f, slideY)
         canvas.drawRoundRect(RectF(left, topY, left + boxW, bottomY), 18f * unit, 18f * unit, bg)
         canvas.drawRoundRect(RectF(left, topY, left + boxW, bottomY), 18f * unit, 18f * unit, border)
 
@@ -990,6 +1030,7 @@ object StickmanRenderer {
             canvas.drawText(line, w / 2f, y, textPaint)
             y += lineH
         }
+        canvas.restore()
     }
 
     private fun drawCrtOverlay(canvas: Canvas, w: Float, h: Float, unit: Float) {

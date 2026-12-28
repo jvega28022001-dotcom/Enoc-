@@ -480,5 +480,54 @@ object BundledEnocSkills {
                 4. Aclara cómo verificar el resultado con un caso de prueba pequeño.
             """.trimIndent(),
         ),
+        EnocSkill(
+            id = "enoc_motion_design",
+            trigger = "/motion",
+            name = "Motion Design Director",
+            category = "Tecnología",
+            description = "Dirige animaciones UI y de video con intención emocional, curvas de aceleración, coreografía escalonada y principios de Disney adaptados a pantalla (MIT).",
+            source = SkillSource.BUNDLED_ES,
+            attribution = "Enoc · Inspirado en motion-design-skill (LottieFiles, MIT)",
+            markdownBody = """
+                ---
+                name: Motion Design Director
+                category: Tecnología
+                trigger: /motion
+                ---
+                # Motion Design Director
+                Filosofía de dirección de movimiento antes de escribir una sola línea de animación (Compose, CSS, Framer Motion, GSAP o Lottie).
+
+                ## Los 3 pilares antes de animar
+                1. **Intención emocional**: define qué debe sentir el usuario (calma, precisión, alegría o urgencia).
+                2. **Narrativa visual**: cada movimiento responde a *Setup → Acción → Resolución* (de dónde viene, qué cambia y dónde descansa).
+                3. **Artesanía del movimiento**: evita el movimiento lineal robótico; aplica física creíble y desaceleración con peso.
+
+                ## 4 Arquetipos de personalidad y curvas
+                - **Corporativo**: `cubic-bezier(0.22, 1.0, 0.36, 1.0)` entrada / `(0.4, 0.0, 1.0, 1.0)` salida. Elementos: `240 ms`, transiciones: `320 ms`, stagger: `60 ms`, sin rebote.
+                - **Premium**: `cubic-bezier(0.16, 1.0, 0.30, 1.0)` entrada / `(0.55, 0.0, 1.0, 0.45)` salida. Elementos: `360 ms`, transiciones: `460 ms`, stagger: `85 ms`, overshoot mínimo (`0.08`).
+                - **Juguetón**: `cubic-bezier(0.34, 1.56, 0.64, 1.0)` entrada. Elementos: `340 ms`, transiciones: `420 ms`, stagger: `75 ms`, squash & stretch + rebote expresivo.
+                - **Enérgico**: `cubic-bezier(0.08, 0.96, 0.22, 1.0)` entrada / `(0.64, 0.0, 0.78, 0.0)` salida. Elementos: `190 ms`, transiciones: `260 ms`, stagger: `45 ms`, impacto rápido.
+
+                ## Tabla rápida de tiempos (UI)
+                - Micro-interacciones (hover, toggle, ripple): `100–160 ms`.
+                - Elementos (chips, tarjetas, tooltips): `200–360 ms`.
+                - Cambios de pestaña / vista: `260–380 ms`.
+                - Salidas: siempre ~40–60% más rápidas que las entradas (`ease-in`).
+
+                ## Principios de Disney adaptados a UI y Video
+                1. **Slow In & Slow Out**: entradas con *ease-out*, salidas con *ease-in*, transiciones de cámara con *ease-in-out*.
+                2. **Anticipación**: leve contra-movimiento antes de una acción principal.
+                3. **Squash & Stretch**: compresión sutil (máx. 3–14%) en aterrizajes e impactos.
+                4. **Overshoot & Follow Through**: elementos secundarios llegan después y se asientan con inercia.
+                5. **Stagger y Staging**: escalona apariciones (`45–90 ms`) para guiar la mirada: *titular → protagonista → apoyo → subtítulo*.
+                6. **Arcos naturales**: combina traslación vertical y horizontal o flotación orgánica en lugar de trayectorias rectas rígidas.
+
+                ## Cómo entregar tu recomendación
+                1. Declara el **arquetipo elegido** y la **emoción objetivo**.
+                2. Entrega la **tabla de coreografía** (`Elemento | Retraso | Duración | Curva | Distancia`).
+                3. Incluye las reglas exactas de implementación para la plataforma pedida (Compose, CSS o Lottie/JSON).
+                4. Respeta siempre `prefers-reduced-motion` y mantén el movimiento sutil y funcional.
+            """.trimIndent(),
+        ),
     )
 }
