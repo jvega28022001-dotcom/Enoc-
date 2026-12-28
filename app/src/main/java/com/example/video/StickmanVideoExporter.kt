@@ -3,6 +3,8 @@ package com.example.video
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.media.MediaCodec
 import android.media.MediaCodecInfo
@@ -13,17 +15,12 @@ import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
-import android.speech.tts.TextToSpeech
-import android.speech.tts.UtteranceProgressListener
 import android.util.Log
 import androidx.core.content.FileProvider
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
-import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
@@ -36,18 +33,19 @@ import java.util.Locale
 import java.util.UUID
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
-import kotlin.coroutines.resume
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.sin
 
 private const val TAG = "StickmanVideoExporter"
-private const val VIDEO_FPS = 24
-private const val AUDIO_SAMPLE_RATE = 22050
 private const val AUDIO_BITRATE = 64_000
 
 /**
  * Pure-Android H.264 MP4 exporter (MediaCodec + MediaMuxer + Canvas InputSurface).
- * Zero FFmpeg, zero external libraries, zero storage permissions on Android 10+.
+ * Supports durations up to 7 min (420 s) cleanly by scaling FPS/sample-rate,
+ * integrates Enoc's 14-voice pack (Gemini 3.1 Flash TTS + offline Android TTS fallback),
+ * composites user-uploaded or Nano Banana 2.1 AI backgrounds with Ken Burns motion,
+ * and mixes optional background music with automatic voice ducking.
  */
 object StickmanVideoExporter {
 
@@ -64,7 +62,29 @@ object StickmanVideoExporter {
         .ifBlank { "enoc_video" }
 
     /**
-     * Renders either the 20-second preview clip or the full approved Stickman project into a real `.mp4`.
+     * Loads and downsamples a scene background bitmap safely to avoid OOM.
+     */
+    fun decodeSampledBitmap(path: String, reqWidth: Int, reqHeight: Int): Bitmap? {
+        if (path.isBlank()) return null
+        val file = File(path)
+        if (!file.exists()) return null
+        return runCatching {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(file.absolutePath, bounds)
+            var inSample = 1
+            while (bounds.outWidth / inSample > reqWidth * 2 || bounds.outHeight / inSample > reqHeight * 2) {
+                inSample *= 2
+            }
+            val opts = BitmapFactory.Options().apply {
+                inSampleSize = inSample
+                inPreferredConfig = Bitmap.Config.RGB_565
+            }
+            BitmapFactory.decodeFile(file.absolutePath, opts)
+        }.getOrNull()
+    }
+
+    /**
+     * Renders either the 20-second preview clip or the full approved project (up to 7 min) into `.mp4`.
      */
     suspend fun exportToMp4(
         context: Context,
@@ -80,14 +100,32 @@ object StickmanVideoExporter {
             val fileName = "${slug(project.title)}_${suffix}_$stamp.mp4"
             val finalFile = File(outputDir(context), fileName)
 
-            val maxDurationSec = if (previewOnly20s) 20f else project.totalDurationSec
+            val maxDurationSec = if (previewOnly20s) 20f else project.totalDurationSec.coerceAtMost(420f)
             val scenesToRender = clipScenesToDuration(project.scenes, maxDurationSec)
             val totalDuration = scenesToRender.sumOf { it.durationSec.toDouble() }.toFloat().coerceAtLeast(1f)
 
-            // 1. Optional native audio synthesis (TTS voiceover + procedural SFX cues)
-            val pcmMono: ShortArray? = if (project.includeVoiceover || project.includeSfx) {
-                onProgress(0.05f, if (project.includeVoiceover) "Preparando voz TTS y SFX…" else "Generando SFX…")
-                buildAudioTrackPcm(context, scenesToRender, totalDuration, project.includeVoiceover, project.includeSfx)
+            val videoFps = if (totalDuration > 90f) 15 else 24
+            val sampleRate = if (totalDuration > 120f) 16_000 else 22_050
+
+            // 1. Optional audio track (voice pack + SFX + background music with voice ducking)
+            val hasMusic = project.backgroundMusicPath.isNotBlank() && File(project.backgroundMusicPath).exists()
+            val pcmMono: ShortArray? = if (project.includeVoiceover || project.includeSfx || hasMusic) {
+                val voice = EnocVoiceCatalog.findById(project.selectedVoiceId)
+                onProgress(
+                    0.04f,
+                    if (project.includeVoiceover) "Sintetizando voz (${voice.displayName}) y mezcla…" else "Generando pista de audio…"
+                )
+                buildAudioTrackPcm(
+                    context = context,
+                    scenes = scenesToRender,
+                    totalDurationSec = totalDuration,
+                    sampleRate = sampleRate,
+                    includeVoice = project.includeVoiceover,
+                    includeSfx = project.includeSfx,
+                    voice = voice,
+                    musicPath = if (hasMusic) project.backgroundMusicPath else "",
+                    musicVolume = project.backgroundMusicVolume,
+                )
             } else {
                 null
             }
@@ -95,26 +133,39 @@ object StickmanVideoExporter {
             // 2. Encode video frames via MediaCodec + InputSurface
             val width = project.aspectRatio.widthPx
             val height = project.aspectRatio.heightPx
-            onProgress(0.16f, "Codificando video H.264 (${width}×${height})…")
+            onProgress(0.18f, "Codificando H.264 (${width}×${height} · ${videoFps} fps)…")
             encodeVideoTrack(
                 outputFile = tempVideo,
                 width = width,
                 height = height,
+                videoFps = videoFps,
                 style = project.style,
                 scenes = scenesToRender,
                 totalDurationSec = totalDuration,
                 onFrameProgress = { frac ->
-                    val scaled = 0.16f + frac * 0.68f
+                    val scaled = 0.18f + frac * 0.68f
                     onProgress(scaled, "Renderizando fotogramas (${(frac * 100).toInt()}%)…")
                 },
             )
 
-            // 3. Encode AAC audio & remux with zero deadlock risk
-            val hasAudio = pcmMono != null && pcmMono.isNotEmpty()
-            if (hasAudio) {
+            // 3. Encode AAC audio in streaming chunks & remux separately (zero deadlock risk)
+            if (pcmMono != null && pcmMono.isNotEmpty()) {
                 onProgress(0.88f, "Mezclando audio AAC y subtítulos…")
                 val audioOk = runCatching {
-                    encodeAacTrack(tempAudio, pcmMono!!, AUDIO_SAMPLE_RATE)
+                    val encoder = StreamingAacEncoder(tempAudio, sampleRate, AUDIO_BITRATE)
+                    try {
+                        encoder.start()
+                        val chunk = sampleRate // 1 s chunk
+                        var off = 0
+                        while (off < pcmMono.size) {
+                            val len = minOf(chunk, pcmMono.size - off)
+                            encoder.writePcm(pcmMono, off, len)
+                            off += len
+                        }
+                        encoder.finish()
+                    } finally {
+                        encoder.releaseSafe()
+                    }
                     true
                 }.getOrElse {
                     Log.w(TAG, "Audio encoding skipped: ${it.localizedMessage}")
@@ -157,16 +208,22 @@ object StickmanVideoExporter {
         outputFile: File,
         width: Int,
         height: Int,
+        videoFps: Int,
         style: StickmanStyle,
         scenes: List<StickmanScene>,
         totalDurationSec: Float,
         onFrameProgress: (Float) -> Unit,
     ) {
         val mime = MediaFormat.MIMETYPE_VIDEO_AVC
+        val bitrate = if (totalDurationSec > 120f) {
+            (width * height * 1.45f).toInt().coerceIn(750_000, 2_200_000)
+        } else {
+            (width * height * 2.1f).toInt().coerceIn(900_000, 3_400_000)
+        }
         val format = MediaFormat.createVideoFormat(mime, width, height).apply {
             setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
-            setInteger(MediaFormat.KEY_BIT_RATE, (width * height * 2.2f).toInt().coerceIn(900_000, 3_600_000))
-            setInteger(MediaFormat.KEY_FRAME_RATE, VIDEO_FPS)
+            setInteger(MediaFormat.KEY_BIT_RATE, bitrate)
+            setInteger(MediaFormat.KEY_FRAME_RATE, videoFps)
             setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 2)
         }
 
@@ -180,7 +237,7 @@ object StickmanVideoExporter {
         var muxerStarted = false
         val bufferInfo = MediaCodec.BufferInfo()
 
-        val totalFrames = (totalDurationSec * VIDEO_FPS).toInt().coerceAtLeast(24)
+        val totalFrames = (totalDurationSec * videoFps).toInt().coerceAtLeast(videoFps)
 
         fun drainEncoder(endOfStream: Boolean) {
             if (endOfStream) codec.signalEndOfInputStream()
@@ -218,32 +275,38 @@ object StickmanVideoExporter {
             var frameCursor = 0
             var elapsedSec = 0f
             for (scene in scenes) {
-                val sceneFrames = (scene.durationSec * VIDEO_FPS).toInt().coerceAtLeast(12)
-                for (f in 0 until sceneFrames) {
-                    val localProgress = f.toFloat() / (sceneFrames - 1).coerceAtLeast(1).toFloat()
-                    val globalTime = elapsedSec + (f.toFloat() / VIDEO_FPS)
+                val bgBmp = decodeSampledBitmap(scene.backgroundImagePath, width, height)
+                try {
+                    val sceneFrames = (scene.durationSec * videoFps).toInt().coerceAtLeast(10)
+                    for (f in 0 until sceneFrames) {
+                        val localProgress = f.toFloat() / (sceneFrames - 1).coerceAtLeast(1).toFloat()
+                        val globalTime = elapsedSec + (f.toFloat() / videoFps)
 
-                    val canvas: Canvas = inputSurface.lockCanvas(null)
-                    try {
-                        StickmanRenderer.renderFrame(
-                            canvas = canvas,
-                            width = width,
-                            height = height,
-                            style = style,
-                            scene = scene,
-                            localProgress = localProgress,
-                            globalTimeSec = globalTime,
-                            sceneCount = scenes.size,
-                        )
-                    } finally {
-                        inputSurface.unlockCanvasAndPost(canvas)
-                    }
+                        val canvas: Canvas = inputSurface.lockCanvas(null)
+                        try {
+                            StickmanRenderer.renderFrame(
+                                canvas = canvas,
+                                width = width,
+                                height = height,
+                                style = style,
+                                scene = scene,
+                                localProgress = localProgress,
+                                globalTimeSec = globalTime,
+                                sceneCount = scenes.size,
+                                bgBitmap = bgBmp,
+                            )
+                        } finally {
+                            inputSurface.unlockCanvasAndPost(canvas)
+                        }
 
-                    drainEncoder(endOfStream = false)
-                    frameCursor++
-                    if (frameCursor % 4 == 0 || frameCursor == totalFrames) {
-                        onFrameProgress((frameCursor.toFloat() / totalFrames.toFloat()).coerceIn(0f, 1f))
+                        drainEncoder(endOfStream = false)
+                        frameCursor++
+                        if (frameCursor % 5 == 0 || frameCursor == totalFrames) {
+                            onFrameProgress((frameCursor.toFloat() / totalFrames.toFloat()).coerceIn(0f, 1f))
+                        }
                     }
+                } finally {
+                    runCatching { bgBmp?.recycle() }
                 }
                 elapsedSec += scene.durationSec
             }
@@ -258,245 +321,191 @@ object StickmanVideoExporter {
     }
 
     /**
-     * Builds a mono PCM track combining offline Android TextToSpeech per scene + subtle procedural SFX.
-     * Gracefully degrades to SFX-only if TTS engine is unavailable.
+     * Memory-safe ShortArray mono mixer (7 min @ 16 kHz = ~13.4 MB instead of 37 MB FloatArray).
+     * Combines Enoc's 14-voice pack + procedural SFX + optional background music with voice ducking.
      */
     private suspend fun buildAudioTrackPcm(
         context: Context,
         scenes: List<StickmanScene>,
         totalDurationSec: Float,
+        sampleRate: Int,
         includeVoice: Boolean,
         includeSfx: Boolean,
+        voice: EnocVoiceProfile,
+        musicPath: String,
+        musicVolume: Float,
     ): ShortArray? {
-        val totalSamples = (totalDurationSec * AUDIO_SAMPLE_RATE).toInt().coerceAtLeast(AUDIO_SAMPLE_RATE)
-        val mix = FloatArray(totalSamples)
+        val totalSamples = (totalDurationSec * sampleRate).toInt().coerceAtLeast(sampleRate)
+        val mix = ShortArray(totalSamples)
         var anySignal = false
 
-        var tts: TextToSpeech? = null
-        val ttsReady = if (includeVoice) {
-            withTimeoutOrNull(4_500L) {
-                suspendCancellableCoroutine<Boolean> { cont ->
-                    var instance: TextToSpeech? = null
-                    instance = TextToSpeech(context.applicationContext) { status ->
-                        if (status == TextToSpeech.SUCCESS) {
-                            instance?.language = Locale("es", "ES")
-                            tts = instance
-                            if (cont.isActive) cont.resume(true)
-                        } else {
-                            if (cont.isActive) cont.resume(false)
-                        }
-                    }
-                    cont.invokeOnCancellation { runCatching { instance?.shutdown() } }
-                }
-            } ?: false
-        } else {
-            false
-        }
+        val localTtsFallback = if (includeVoice) EnocVoiceCatalog.initAndroidTts(context) else null
+        val speechActive = BooleanArray(totalSamples)
 
         try {
             var cursorSec = 0f
             for (scene in scenes) {
-                val startIdx = (cursorSec * AUDIO_SAMPLE_RATE).toInt().coerceIn(0, totalSamples - 1)
+                val startIdx = (cursorSec * sampleRate).toInt().coerceIn(0, totalSamples - 1)
 
-                // Procedural SFX cue at scene start
                 if (includeSfx && scene.sfxCue != "none") {
-                    mixSfx(mix, startIdx, scene.sfxCue)
+                    mixSfx(mix, startIdx, scene.sfxCue, sampleRate)
                     anySignal = true
                 }
 
-                // Offline TTS speech per scene
-                if (ttsReady && tts != null && scene.narration.isNotBlank()) {
-                    val wavFile = File(context.cacheDir, "enoc_tts_${UUID.randomUUID()}.wav")
-                    val synthOk = synthesizeTtsToFile(tts!!, scene.narration.take(360), wavFile)
-                    if (synthOk && wavFile.exists() && wavFile.length() > 100L) {
-                        val decoded = readWavAsMonoFloats(wavFile, AUDIO_SAMPLE_RATE)
-                        val maxLen = (scene.durationSec * AUDIO_SAMPLE_RATE).toInt()
-                        val copyLen = minOf(decoded.size, maxLen, totalSamples - startIdx)
+                if (includeVoice && scene.narration.isNotBlank()) {
+                    val synth = EnocVoiceCatalog.synthesizeSpeechPcm(
+                        context = context,
+                        voice = voice,
+                        text = scene.narration.take(620),
+                        targetSampleRate = sampleRate,
+                        allowCloud = true,
+                        existingAndroidTts = localTtsFallback,
+                    )
+                    if (synth != null) {
+                        val pcm = synth.first
+                        val maxLen = (scene.durationSec * sampleRate).toInt()
+                        val copyLen = minOf(pcm.size, maxLen, totalSamples - startIdx)
                         for (i in 0 until copyLen) {
-                            mix[startIdx + i] += decoded[i] * 0.92f
+                            val idx = startIdx + i
+                            val v = (mix[idx].toInt() + (pcm[i].toInt() * 0.94f).toInt())
+                                .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
+                            mix[idx] = v.toShort()
+                            if (abs(pcm[i].toInt()) > 400) {
+                                speechActive[idx] = true
+                            }
                         }
                         if (copyLen > 0) anySignal = true
                     }
-                    runCatching { wavFile.delete() }
                 }
                 cursorSec += scene.durationSec
             }
         } finally {
-            runCatching { tts?.stop() }
-            runCatching { tts?.shutdown() }
+            runCatching { localTtsFallback?.stop() }
+            runCatching { localTtsFallback?.shutdown() }
         }
 
-        if (!anySignal) return null
-        return ShortArray(mix.size) { i ->
-            (mix[i].coerceIn(-1f, 1f) * Short.MAX_VALUE).toInt().toShort()
-        }
-    }
-
-    private suspend fun synthesizeTtsToFile(tts: TextToSpeech, text: String, outFile: File): Boolean {
-        val uttId = "enoc_${UUID.randomUUID()}"
-        return withTimeoutOrNull(8_000L) {
-            suspendCancellableCoroutine<Boolean> { cont ->
-                tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                    override fun onStart(utteranceId: String?) = Unit
-                    override fun onDone(utteranceId: String?) {
-                        if (utteranceId == uttId && cont.isActive) cont.resume(true)
-                    }
-
-                    @Deprecated("Deprecated in Java")
-                    override fun onError(utteranceId: String?) {
-                        if (utteranceId == uttId && cont.isActive) cont.resume(false)
-                    }
-
-                    override fun onError(utteranceId: String?, errorCode: Int) {
-                        if (utteranceId == uttId && cont.isActive) cont.resume(false)
-                    }
-                })
-                val res = tts.synthesizeToFile(text, null, outFile, uttId)
-                if (res != TextToSpeech.SUCCESS && cont.isActive) {
-                    cont.resume(false)
+        // Mix optional background music with automatic ducking under speech
+        if (musicPath.isNotBlank()) {
+            val musicPcm = decodeAudioFileToMonoShorts(musicPath, sampleRate, maxSamples = totalSamples)
+            if (musicPcm != null && musicPcm.isNotEmpty()) {
+                val normalGain = musicVolume.coerceIn(0.05f, 0.50f)
+                val duckedGain = (normalGain * 0.45f).coerceAtLeast(0.05f)
+                for (i in 0 until totalSamples) {
+                    val mSample = musicPcm[i % musicPcm.size].toInt()
+                    val gain = if (speechActive[i]) duckedGain else normalGain
+                    val sum = (mix[i].toInt() + (mSample * gain).toInt())
+                        .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
+                    mix[i] = sum.toShort()
                 }
+                anySignal = true
             }
-        } ?: false
+        }
+
+        return if (anySignal) mix else null
     }
 
-    private fun mixSfx(buffer: FloatArray, startIdx: Int, cue: String) {
+    private fun mixSfx(buffer: ShortArray, startIdx: Int, cue: String, sampleRate: Int) {
         val len = when (cue) {
-            "whoosh" -> (0.28f * AUDIO_SAMPLE_RATE).toInt()
-            "ding" -> (0.35f * AUDIO_SAMPLE_RATE).toInt()
-            else -> (0.14f * AUDIO_SAMPLE_RATE).toInt()
+            "whoosh" -> (0.28f * sampleRate).toInt()
+            "ding" -> (0.35f * sampleRate).toInt()
+            else -> (0.14f * sampleRate).toInt()
         }
         for (i in 0 until len) {
             val idx = startIdx + i
             if (idx >= buffer.size) break
-            val t = i.toFloat() / AUDIO_SAMPLE_RATE
+            val t = i.toFloat() / sampleRate
             val env = (1f - i.toFloat() / len.toFloat()).let { it * it }
             val sample = when (cue) {
                 "ding" -> sin(2.0 * PI * 880.0 * t).toFloat() * 0.22f * env
                 "whoosh" -> sin(2.0 * PI * (180.0 + 480.0 * (i.toFloat() / len)) * t).toFloat() * 0.14f * env
                 else -> sin(2.0 * PI * (520.0 - 240.0 * (i.toFloat() / len)) * t).toFloat() * 0.20f * env
             }
-            buffer[idx] += sample
+            val added = (buffer[idx].toInt() + (sample * Short.MAX_VALUE).toInt())
+                .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
+            buffer[idx] = added.toShort()
         }
     }
 
-    private fun readWavAsMonoFloats(wavFile: File, targetRate: Int): FloatArray {
-        val bytes = wavFile.readBytes()
-        if (bytes.size <= 44) return FloatArray(0)
-        val bb = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
-        val channels = bb.getShort(22).toInt().coerceAtLeast(1)
-        val sampleRate = bb.getInt(24).coerceAtLeast(8000)
-        // Scan for "data" chunk safely
-        var dataOffset = 12
-        var dataSize = 0
-        while (dataOffset + 8 <= bytes.size) {
-            val id = String(bytes, dataOffset, 4, StandardCharsets.US_ASCII)
-            val chunkSize = bb.getInt(dataOffset + 4).coerceAtLeast(0)
-            if (id == "data") {
-                dataOffset += 8
-                dataSize = chunkSize.coerceAtMost(bytes.size - dataOffset)
-                break
-            }
-            dataOffset += 8 + chunkSize
-        }
-        if (dataSize <= 0) return FloatArray(0)
-        val totalFrames = dataSize / (2 * channels)
-        if (totalFrames <= 0) return FloatArray(0)
-
-        val mono = FloatArray(totalFrames)
-        var pos = dataOffset
-        for (f in 0 until totalFrames) {
-            var sum = 0f
-            for (c in 0 until channels) {
-                if (pos + 2 <= bytes.size) {
-                    sum += bb.getShort(pos) / 32768f
-                }
-                pos += 2
-            }
-            mono[f] = sum / channels
-        }
-        if (sampleRate == targetRate) return mono
-        // Simple linear resampling
-        val outLen = ((mono.size.toLong() * targetRate) / sampleRate).toInt().coerceAtLeast(1)
-        return FloatArray(outLen) { i ->
-            val srcPos = (i.toDouble() * sampleRate) / targetRate
-            val i0 = srcPos.toInt().coerceIn(0, mono.lastIndex)
-            val i1 = (i0 + 1).coerceIn(0, mono.lastIndex)
-            val frac = (srcPos - i0).toFloat()
-            mono[i0] * (1f - frac) + mono[i1] * frac
-        }
-    }
-
-    private fun encodeAacTrack(outFile: File, pcmMono: ShortArray, sampleRate: Int) {
-        val mime = MediaFormat.MIMETYPE_AUDIO_AAC
-        val format = MediaFormat.createAudioFormat(mime, sampleRate, 1).apply {
-            setInteger(MediaFormat.KEY_AAC_PROFILE, MediaCodecInfo.CodecProfileLevel.AACObjectLC)
-            setInteger(MediaFormat.KEY_BIT_RATE, AUDIO_BITRATE)
-            setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 16_384)
-        }
-        val codec = MediaCodec.createEncoderByType(mime)
-        codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
-        codec.start()
-
-        val muxer = MediaMuxer(outFile.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
-        var trackIndex = -1
-        var muxerStarted = false
-        val info = MediaCodec.BufferInfo()
-
-        val rawBytes = ByteArray(pcmMono.size * 2)
-        ByteBuffer.wrap(rawBytes).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().put(pcmMono)
-
-        var offset = 0
-        var inputDone = false
-        var outputDone = false
-        var samplesSent = 0L
-
+    /**
+     * Decodes a local `.m4a` / `.aac` / `.mp3` music file to mono PCM shorts capped at [maxSamples].
+     */
+    private fun decodeAudioFileToMonoShorts(path: String, targetRate: Int, maxSamples: Int): ShortArray? {
+        val file = File(path)
+        if (!file.exists()) return null
+        val extractor = MediaExtractor()
+        var codec: MediaCodec? = null
         try {
-            while (!outputDone) {
+            extractor.setDataSource(file.absolutePath)
+            val audioTrackIdx = (0 until extractor.trackCount).firstOrNull {
+                extractor.getTrackFormat(it).getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true
+            } ?: return null
+            val format = extractor.getTrackFormat(audioTrackIdx)
+            val mime = format.getString(MediaFormat.KEY_MIME) ?: return null
+            val srcRate = format.getInteger(MediaFormat.KEY_SAMPLE_RATE).coerceAtLeast(8000)
+            val channels = format.getInteger(MediaFormat.KEY_CHANNEL_COUNT).coerceAtLeast(1)
+
+            extractor.selectTrack(audioTrackIdx)
+            codec = MediaCodec.createDecoderByType(mime).apply {
+                configure(format, null, null, 0)
+                start()
+            }
+
+            val ratio = targetRate.toDouble() / srcRate.toDouble()
+            val out = ShortArray(minOf(maxSamples, targetRate * 120)) // Decode up to 2 min then loop cleanly
+            var outCursor = 0
+            var inputDone = false
+            var outputDone = false
+            val info = MediaCodec.BufferInfo()
+            var fracAcc = 0.0
+
+            while (!outputDone && outCursor < out.size) {
                 if (!inputDone) {
-                    val inIdx = codec.dequeueInputBuffer(10_000L)
+                    val inIdx = codec.dequeueInputBuffer(5_000L)
                     if (inIdx >= 0) {
                         val inBuf = codec.getInputBuffer(inIdx)!!
-                        inBuf.clear()
-                        val remaining = rawBytes.size - offset
-                        if (remaining <= 0) {
-                            codec.queueInputBuffer(inIdx, 0, 0, (samplesSent * 1_000_000L) / sampleRate, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                        val sampleSize = extractor.readSampleData(inBuf, 0)
+                        if (sampleSize < 0) {
+                            codec.queueInputBuffer(inIdx, 0, 0, 0L, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
                             inputDone = true
                         } else {
-                            val toCopy = minOf(remaining, inBuf.capacity())
-                            inBuf.put(rawBytes, offset, toCopy)
-                            val ptsUs = (samplesSent * 1_000_000L) / sampleRate
-                            codec.queueInputBuffer(inIdx, 0, toCopy, ptsUs, 0)
-                            offset += toCopy
-                            samplesSent += (toCopy / 2)
+                            codec.queueInputBuffer(inIdx, 0, sampleSize, extractor.sampleTime, 0)
+                            extractor.advance()
                         }
                     }
                 }
-                val outIdx = codec.dequeueOutputBuffer(info, 10_000L)
-                when {
-                    outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
-                        if (!muxerStarted) {
-                            trackIndex = muxer.addTrack(codec.outputFormat)
-                            muxer.start()
-                            muxerStarted = true
+                val outIdx = codec.dequeueOutputBuffer(info, 5_000L)
+                if (outIdx >= 0) {
+                    val outBuf = codec.getOutputBuffer(outIdx)
+                    if (outBuf != null && info.size > 0) {
+                        outBuf.position(info.offset)
+                        outBuf.limit(info.offset + info.size)
+                        val sb = outBuf.order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
+                        val frames = sb.remaining() / channels
+                        var f = 0
+                        while (f < frames && outCursor < out.size) {
+                            var sum = 0
+                            for (c in 0 until channels) sum += sb.get().toInt()
+                            val mono = (sum / channels).toShort()
+                            fracAcc += ratio
+                            while (fracAcc >= 1.0 && outCursor < out.size) {
+                                out[outCursor++] = mono
+                                fracAcc -= 1.0
+                            }
+                            f++
                         }
                     }
-                    outIdx >= 0 -> {
-                        val outBuf = codec.getOutputBuffer(outIdx)
-                        if (outBuf != null && info.size > 0 && (info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) == 0 && muxerStarted) {
-                            outBuf.position(info.offset)
-                            outBuf.limit(info.offset + info.size)
-                            muxer.writeSampleData(trackIndex, outBuf, info)
-                        }
-                        codec.releaseOutputBuffer(outIdx, false)
-                        if ((info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) outputDone = true
-                    }
+                    codec.releaseOutputBuffer(outIdx, false)
+                    if ((info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) outputDone = true
                 }
             }
+            return if (outCursor > 0) out.copyOf(outCursor) else null
+        } catch (e: Exception) {
+            Log.w(TAG, "Music decode skipped: ${e.localizedMessage}")
+            return null
         } finally {
-            runCatching { codec.stop() }
-            runCatching { codec.release() }
-            if (muxerStarted) runCatching { muxer.stop() }
-            runCatching { muxer.release() }
+            runCatching { codec?.stop() }
+            runCatching { codec?.release() }
+            runCatching { extractor.release() }
         }
     }
 
@@ -555,9 +564,7 @@ object StickmanVideoExporter {
     }
 
     /**
-     * Saves the rendered `.mp4` straight into the phone Gallery (`Movies/Enoc`)
-     * on Android 10+ with ZERO runtime permissions!
-     * Returns the saved `content://` URI string, or null on Android 7–9 (caller uses SAF CreateDocument).
+     * Saves the rendered `.mp4` straight into `Movies/Enoc` on Android 10+ with ZERO runtime permissions!
      */
     suspend fun saveVideoToGallery(context: Context, mp4File: File, displayTitle: String): Result<String?> =
         withContext(Dispatchers.IO) {
@@ -589,9 +596,6 @@ object StickmanVideoExporter {
             }
         }
 
-    /**
-     * Fallback copy helper for SAF `CreateDocument("video/mp4")` on Android 7–9 or custom folder choice.
-     */
     suspend fun copyFileToUri(context: Context, source: File, destination: Uri): Result<Unit> =
         withContext(Dispatchers.IO) {
             try {
@@ -604,14 +608,6 @@ object StickmanVideoExporter {
             }
         }
 
-    /**
-     * Builds a Hybrid Production Bundle `.zip` containing:
-     *  - storyboard.json (compatible with Flow B cloud/FFmpeg rendering)
-     *  - guion.txt
-     *  - subtitulos.srt (real timed subtitles)
-     *  - prompts_flujo_a.md (scene-by-scene prompts for external AI video generators)
-     *  - README_PRODUCCION.md
-     */
     suspend fun exportHybridBundleZip(context: Context, project: StickmanProject): Result<File> =
         withContext(Dispatchers.IO) {
             try {
@@ -621,6 +617,7 @@ object StickmanVideoExporter {
                     put("title", project.title)
                     put("styleCode", project.style.code)
                     put("styleName", project.style.labelEs)
+                    put("voiceId", project.selectedVoiceId)
                     put("aspectRatio", project.aspectRatio.labelEs)
                     put("width", project.aspectRatio.widthPx)
                     put("height", project.aspectRatio.heightPx)
@@ -638,6 +635,7 @@ object StickmanVideoExporter {
                                 put("cameraMove", s.cameraMove.name)
                                 put("sfxCue", s.sfxCue)
                                 put("externalPrompt", s.externalPrompt)
+                                put("hasBackgroundImage", s.backgroundImagePath.isNotBlank())
                             })
                         }
                     })
@@ -649,28 +647,23 @@ object StickmanVideoExporter {
                 }
                 val promptsMd = buildString {
                     appendLine("# Prompts Flujo A — ${project.title}")
-                    appendLine("Relación: ${project.aspectRatio.labelEs} · Estilo base: ${project.style.code} ${project.style.labelEs}")
+                    appendLine("Relación: ${project.aspectRatio.labelEs} · Estilo: ${project.style.code} ${project.style.labelEs} · Voz: ${project.selectedVoiceId}")
                     appendLine()
                     project.scenes.forEach { s ->
                         appendLine("## Escena ${s.index + 1} (${s.durationSec}s) — ${s.headline}")
-                        appendLine("- **Prompt visual:** ${s.externalPrompt.ifBlank { "Minimalist animated stickman figure (${s.pose.labelEs}) beside a ${s.prop.labelEs} icon, style ${project.style.labelEs}, clean composition, smooth camera ${s.cameraMove.labelEs}" }}")
+                        appendLine("- **Prompt visual:** ${s.externalPrompt.ifBlank { project.style.stylePromptEn }}")
                         appendLine("- **Voz en off:** ${s.narration}")
                         appendLine("- **SFX:** ${s.sfxCue}")
                         appendLine()
                     }
                 }
                 val readme = buildString {
-                    appendLine("# Paquete Híbrido — Enoc Stickman Video Director")
+                    appendLine("# Paquete Híbrido — Enoc Video Studio")
                     appendLine("- **Título:** ${project.title}")
                     appendLine("- **Estilo:** ${project.style.code} · ${project.style.labelEs}")
+                    appendLine("- **Voz:** ${project.selectedVoiceId}")
                     appendLine("- **Formato:** ${project.aspectRatio.labelEs} (${project.aspectRatio.widthPx}×${project.aspectRatio.heightPx})")
                     appendLine("- **Duración total:** ${"%.1f".format(Locale.US, project.totalDurationSec)} s")
-                    appendLine()
-                    appendLine("Archivos incluidos:")
-                    appendLine("- `storyboard.json`: plan estructurado para render local/nube (FFmpeg/Python/Remotion).")
-                    appendLine("- `guion.txt`: narración completa por escena.")
-                    appendLine("- `subtitulos.srt`: subtítulos sincronizados.")
-                    appendLine("- `prompts_flujo_a.md`: prompts listos para modelos externos de video.")
                 }
 
                 ZipOutputStream(FileOutputStream(zipFile)).use { zos ->

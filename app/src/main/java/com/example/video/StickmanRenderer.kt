@@ -1,5 +1,6 @@
 package com.example.video
 
+import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.DashPathEffect
@@ -7,11 +8,13 @@ import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RadialGradient
+import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.Typeface
 import kotlin.math.PI
 import kotlin.math.cos
+import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sin
 
@@ -83,6 +86,76 @@ object StickmanRenderer {
             captionText = Color.parseColor("#F5E6C4"),
             floorColor = Color.parseColor("#1F3A4D"),
         )
+        StickmanStyle.NLM_ANIME -> StylePalette(
+            bgTop = Color.parseColor("#1F3561"),
+            bgBottom = Color.parseColor("#0E1730"),
+            ink = Color.parseColor("#FFFDF7"),
+            accent = Color.parseColor("#FFB703"),
+            secondary = Color.parseColor("#FF5D8F"),
+            captionBg = Color.argb(225, 16, 22, 46),
+            captionText = Color.parseColor("#FFF8E6"),
+            floorColor = Color.parseColor("#4CC9F0"),
+        )
+        StickmanStyle.NLM_HERITAGE -> StylePalette(
+            bgTop = Color.parseColor("#EFE2C6"),
+            bgBottom = Color.parseColor("#DAC49B"),
+            ink = Color.parseColor("#2B2118"),
+            accent = Color.parseColor("#8C5A2B"),
+            secondary = Color.parseColor("#6B4F35"),
+            captionBg = Color.argb(228, 43, 33, 24),
+            captionText = Color.parseColor("#F6ECD4"),
+            floorColor = Color.parseColor("#8C6F4D"),
+        )
+        StickmanStyle.NLM_WATERCOLOR -> StylePalette(
+            bgTop = Color.parseColor("#F4F8F6"),
+            bgBottom = Color.parseColor("#DCEAE5"),
+            ink = Color.parseColor("#253642"),
+            accent = Color.parseColor("#457B9D"),
+            secondary = Color.parseColor("#D4A373"),
+            captionBg = Color.argb(215, 37, 54, 66),
+            captionText = Color.parseColor("#F8FBF9"),
+            floorColor = Color.parseColor("#84A59D"),
+        )
+        StickmanStyle.NLM_PAPERCRAFT -> StylePalette(
+            bgTop = Color.parseColor("#F2ECE1"),
+            bgBottom = Color.parseColor("#E1D6C4"),
+            ink = Color.parseColor("#2B2D42"),
+            accent = Color.parseColor("#E76F51"),
+            secondary = Color.parseColor("#2A9D8F"),
+            captionBg = Color.argb(232, 43, 45, 66),
+            captionText = Color.parseColor("#FAF6F0"),
+            floorColor = Color.parseColor("#B8AA95"),
+        )
+        StickmanStyle.NLM_RETRO_PRINT -> StylePalette(
+            bgTop = Color.parseColor("#F4EBD0"),
+            bgBottom = Color.parseColor("#E6D5A9"),
+            ink = Color.parseColor("#1D3557"),
+            accent = Color.parseColor("#D64933"),
+            secondary = Color.parseColor("#E9C46A"),
+            captionBg = Color.argb(232, 29, 53, 87),
+            captionText = Color.parseColor("#F4EBD0"),
+            floorColor = Color.parseColor("#457B9D"),
+        )
+        StickmanStyle.NLM_CLASSIC -> StylePalette(
+            bgTop = Color.parseColor("#16171B"),
+            bgBottom = Color.parseColor("#0D0E12"),
+            ink = Color.parseColor("#F1EDE4"),
+            accent = Color.parseColor("#C9A24B"),
+            secondary = Color.parseColor("#9DA3AE"),
+            captionBg = Color.argb(230, 12, 13, 17),
+            captionText = Color.parseColor("#F4E8C8"),
+            floorColor = Color.parseColor("#4E483A"),
+        )
+        StickmanStyle.NLM_KAWAII -> StylePalette(
+            bgTop = Color.parseColor("#FFF0F6"),
+            bgBottom = Color.parseColor("#E8F4FF"),
+            ink = Color.parseColor("#4A3F55"),
+            accent = Color.parseColor("#FF7AA2"),
+            secondary = Color.parseColor("#8EECF5"),
+            captionBg = Color.argb(222, 74, 63, 85),
+            captionText = Color.parseColor("#FFF7FA"),
+            floorColor = Color.parseColor("#CDB4DB"),
+        )
     }
 
     fun renderFrame(
@@ -94,6 +167,7 @@ object StickmanRenderer {
         localProgress: Float, // 0f..1f within scene
         globalTimeSec: Float,
         sceneCount: Int,
+        bgBitmap: Bitmap? = null,
     ) {
         val p = localProgress.coerceIn(0f, 1f)
         val w = width.toFloat()
@@ -102,8 +176,12 @@ object StickmanRenderer {
         val isPortrait = h >= w
         val unit = min(w, h) / 720f
 
-        // 1. Background
-        drawBackground(canvas, w, h, style, pal, unit, globalTimeSec)
+        // 1. Background (hybrid image with Ken Burns OR pure-code procedural backdrop)
+        if (bgBitmap != null && !bgBitmap.isRecycled) {
+            drawBitmapBackground(canvas, w, h, bgBitmap, p, scene.cameraMove, style)
+        } else {
+            drawBackground(canvas, w, h, style, pal, unit, globalTimeSec)
+        }
 
         // Subtle camera motion
         val camScale = when (scene.cameraMove) {
@@ -291,7 +369,217 @@ object StickmanRenderer {
                 }
                 canvas.drawRect(0f, 0f, w, h, glow)
             }
+            StickmanStyle.NLM_ANIME -> {
+                // Radiant cel sky glow + dynamic radial speedlines
+                val sun = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    shader = RadialGradient(
+                        w * 0.5f,
+                        h * 0.42f,
+                        maxOf(w, h) * 0.55f,
+                        Color.argb(95, 255, 183, 3),
+                        Color.TRANSPARENT,
+                        Shader.TileMode.CLAMP,
+                    )
+                }
+                canvas.drawRect(0f, 0f, w, h, sun)
+                val linePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = Color.argb(48, 255, 255, 255)
+                    strokeWidth = 2.6f * unit
+                }
+                val rays = 20
+                for (i in 0 until rays) {
+                    val ang = (i * (360f / rays) + timeSec * 12f) * PI / 180.0
+                    val rIn = maxOf(w, h) * 0.34f
+                    val rOut = maxOf(w, h) * 0.78f
+                    canvas.drawLine(
+                        w / 2f + (cos(ang) * rIn).toFloat(),
+                        h * 0.44f + (sin(ang) * rIn).toFloat(),
+                        w / 2f + (cos(ang) * rOut).toFloat(),
+                        h * 0.44f + (sin(ang) * rOut).toFloat(),
+                        linePaint,
+                    )
+                }
+            }
+            StickmanStyle.NLM_HERITAGE -> {
+                // Aged double ornamental parchment border + corner ticks
+                val outer = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = Color.argb(120, 107, 79, 53)
+                    this.style = Paint.Style.STROKE
+                    strokeWidth = 3.2f * unit
+                }
+                val inner = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = Color.argb(80, 140, 90, 43)
+                    this.style = Paint.Style.STROKE
+                    strokeWidth = 1.4f * unit
+                }
+                val m1 = 20f * unit
+                val m2 = 30f * unit
+                canvas.drawRect(m1, m1, w - m1, h - m1, outer)
+                canvas.drawRect(m2, m2, w - m2, h - m2, inner)
+                val dot = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(140, 140, 90, 43) }
+                canvas.drawCircle(m1, m1, 7f * unit, dot)
+                canvas.drawCircle(w - m1, m1, 7f * unit, dot)
+                canvas.drawCircle(m1, h - m1, 7f * unit, dot)
+                canvas.drawCircle(w - m1, h - m1, 7f * unit, dot)
+            }
+            StickmanStyle.NLM_WATERCOLOR -> {
+                // Translucent layered watercolor washes
+                val wash1 = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    shader = RadialGradient(w * 0.25f, h * 0.30f, w * 0.6f, Color.argb(72, 69, 123, 157), Color.TRANSPARENT, Shader.TileMode.CLAMP)
+                }
+                val wash2 = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    shader = RadialGradient(w * 0.78f, h * 0.65f, w * 0.55f, Color.argb(66, 212, 163, 115), Color.TRANSPARENT, Shader.TileMode.CLAMP)
+                }
+                val wash3 = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    shader = RadialGradient(w * 0.62f, h * 0.24f, w * 0.45f, Color.argb(56, 132, 165, 157), Color.TRANSPARENT, Shader.TileMode.CLAMP)
+                }
+                canvas.drawRect(0f, 0f, w, h, wash1)
+                canvas.drawRect(0f, 0f, w, h, wash2)
+                canvas.drawRect(0f, 0f, w, h, wash3)
+            }
+            StickmanStyle.NLM_PAPERCRAFT -> {
+                // Stacked cardstock hills with soft drop shadows
+                val shadow = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(38, 43, 45, 66) }
+                val layer1 = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#E6D5C3") }
+                val layer2 = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#B8D8D0") }
+                val p1 = Path().apply {
+                    moveTo(0f, h * 0.78f)
+                    quadTo(w * 0.3f, h * 0.62f, w * 0.68f, h * 0.74f)
+                    quadTo(w * 0.88f, h * 0.80f, w, h * 0.68f)
+                    lineTo(w, h)
+                    lineTo(0f, h)
+                    close()
+                }
+                canvas.save()
+                canvas.translate(0f, -8f * unit)
+                canvas.drawPath(p1, shadow)
+                canvas.restore()
+                canvas.drawPath(p1, layer1)
+                val p2 = Path().apply {
+                    moveTo(0f, h * 0.86f)
+                    quadTo(w * 0.42f, h * 0.76f, w, h * 0.84f)
+                    lineTo(w, h)
+                    lineTo(0f, h)
+                    close()
+                }
+                canvas.save()
+                canvas.translate(0f, -6f * unit)
+                canvas.drawPath(p2, shadow)
+                canvas.restore()
+                canvas.drawPath(p2, layer2)
+            }
+            StickmanStyle.NLM_RETRO_PRINT -> {
+                // Bold mid-century diagonal ribbon + subtle halftone dot field
+                val stripe = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(55, 214, 73, 51) }
+                val ribbon = Path().apply {
+                    moveTo(0f, h * 0.14f)
+                    lineTo(w, h * 0.06f)
+                    lineTo(w, h * 0.20f)
+                    lineTo(0f, h * 0.28f)
+                    close()
+                }
+                canvas.drawPath(ribbon, stripe)
+                val dot = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(28, 29, 53, 87) }
+                val step = 36f * unit
+                var y = step
+                while (y < h) {
+                    var x = step
+                    while (x < w) {
+                        canvas.drawCircle(x, y, 2.5f * unit, dot)
+                        x += step
+                    }
+                    y += step
+                }
+            }
+            StickmanStyle.NLM_CLASSIC -> {
+                // Refined gold editorial frame + subtle top vignette
+                val goldFrame = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = Color.argb(120, 201, 162, 75)
+                    this.style = Paint.Style.STROKE
+                    strokeWidth = 1.8f * unit
+                }
+                val pad = 26f * unit
+                canvas.drawRect(pad, pad, w - pad, h - pad, goldFrame)
+                val topGlow = Paint().apply {
+                    shader = RadialGradient(w * 0.5f, h * 0.12f, w * 0.7f, Color.argb(38, 201, 162, 75), Color.TRANSPARENT, Shader.TileMode.CLAMP)
+                }
+                canvas.drawRect(0f, 0f, w, h, topGlow)
+            }
+            StickmanStyle.NLM_KAWAII -> {
+                // Pastel floating clouds + twinkles
+                val cloud = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(180, 255, 255, 255) }
+                val drift = sin(timeSec * 0.8f) * 18f * unit
+                drawCloud(canvas, w * 0.22f + drift, h * 0.24f, 44f * unit, cloud)
+                drawCloud(canvas, w * 0.78f - drift, h * 0.28f, 38f * unit, cloud)
+                val spark = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = pal.accent }
+                for (i in 0..6) {
+                    val sx = w * (0.14f + (i * 0.12f))
+                    val sy = h * (0.20f + ((i * 31) % 18) / 100f)
+                    val sr = (4f + sin(timeSec * 3f + i) * 2f) * unit
+                    canvas.drawCircle(sx, sy, sr, spark)
+                }
+            }
         }
+    }
+
+    private fun drawBitmapBackground(
+        canvas: Canvas,
+        w: Float,
+        h: Float,
+        bitmap: Bitmap,
+        localProgress: Float,
+        cameraMove: CameraMove,
+        style: StickmanStyle,
+    ) {
+        val bw = bitmap.width.toFloat().coerceAtLeast(1f)
+        val bh = bitmap.height.toFloat().coerceAtLeast(1f)
+        val scaleBase = max(w / bw, h / bh)
+        val zoom = when (cameraMove) {
+            CameraMove.ZOOM_IN -> 1.0f + localProgress * 0.08f
+            CameraMove.STATIC -> 1.03f
+            else -> 1.06f
+        }
+        val drawW = bw * scaleBase * zoom
+        val drawH = bh * scaleBase * zoom
+        val panX = when (cameraMove) {
+            CameraMove.PAN_LEFT -> (0.5f - localProgress) * (drawW - w) * 0.5f
+            CameraMove.PAN_RIGHT -> (localProgress - 0.5f) * (drawW - w) * 0.5f
+            else -> 0f
+        }
+        val left = (w - drawW) / 2f + panX
+        val top = (h - drawH) / 2f
+        val dst = RectF(left, top, left + drawW, top + drawH)
+        val src = Rect(0, 0, bitmap.width, bitmap.height)
+        val imgPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+        canvas.drawBitmap(bitmap, src, dst, imgPaint)
+
+        // Subtle readability scrim so text, captions, and stickman stay crisp over any image
+        val isLight = style in setOf(
+            StickmanStyle.B9_WHITEBOARD,
+            StickmanStyle.B1_MINIMAL,
+            StickmanStyle.NLM_HERITAGE,
+            StickmanStyle.NLM_WATERCOLOR,
+            StickmanStyle.NLM_PAPERCRAFT,
+            StickmanStyle.NLM_RETRO_PRINT,
+            StickmanStyle.NLM_KAWAII,
+        )
+        val scrimTop = if (isLight) Color.argb(150, 248, 245, 236) else Color.argb(145, 10, 12, 18)
+        val scrimMid = if (isLight) Color.argb(72, 248, 245, 236) else Color.argb(70, 10, 12, 18)
+        val scrim = Paint().apply {
+            shader = LinearGradient(
+                0f, 0f, 0f, h,
+                intArrayOf(scrimTop, scrimMid, scrimTop),
+                floatArrayOf(0f, 0.5f, 1f),
+                Shader.TileMode.CLAMP,
+            )
+        }
+        canvas.drawRect(0f, 0f, w, h, scrim)
+    }
+
+    private fun drawCloud(canvas: Canvas, cx: Float, cy: Float, r: Float, paint: Paint) {
+        canvas.drawCircle(cx, cy, r * 0.65f, paint)
+        canvas.drawCircle(cx - r * 0.55f, cy + r * 0.14f, r * 0.45f, paint)
+        canvas.drawCircle(cx + r * 0.55f, cy + r * 0.14f, r * 0.48f, paint)
     }
 
     private fun drawStickman(
@@ -392,8 +680,17 @@ object StickmanRenderer {
         // Expressive Face
         if (reveal > 0.80f) {
             val eyePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = pal.ink }
-            canvas.drawCircle(cx - 12f * scale, headCy - 6f * scale, 4.5f * scale, eyePaint)
-            canvas.drawCircle(cx + 12f * scale, headCy - 6f * scale, 4.5f * scale, eyePaint)
+            val eyeR = if (style == StickmanStyle.NLM_KAWAII) 6.0f * scale else 4.5f * scale
+            canvas.drawCircle(cx - 12f * scale, headCy - 6f * scale, eyeR, eyePaint)
+            canvas.drawCircle(cx + 12f * scale, headCy - 6f * scale, eyeR, eyePaint)
+            if (style == StickmanStyle.NLM_KAWAII) {
+                val shine = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
+                canvas.drawCircle(cx - 14f * scale, headCy - 8f * scale, 2.2f * scale, shine)
+                canvas.drawCircle(cx + 10f * scale, headCy - 8f * scale, 2.2f * scale, shine)
+                val blush = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(130, 255, 122, 162) }
+                canvas.drawOval(RectF(cx - 26f * scale, headCy + 2f * scale, cx - 14f * scale, headCy + 10f * scale), blush)
+                canvas.drawOval(RectF(cx + 14f * scale, headCy + 2f * scale, cx + 26f * scale, headCy + 10f * scale), blush)
+            }
 
             val mouthPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = pal.ink

@@ -722,6 +722,14 @@ class EnocViewModel(
         }
     }
 
+    fun deleteArtifact(artifact: GeneratedArtifact) {
+        viewModelScope.launch {
+            ArtifactGenerator.deleteArtifact(appContext, artifact.id)
+            _artifacts.value = _artifacts.value.filterNot { it.id == artifact.id }
+            showMessage("Archivo eliminado de Enoc")
+        }
+    }
+
     suspend fun planStickmanProject(
         rawInput: String,
         style: StickmanStyle,
@@ -730,6 +738,10 @@ class EnocViewModel(
         includeVoiceover: Boolean,
         includeSfx: Boolean,
         isOnline: Boolean,
+        selectedVoiceId: String = "Charon",
+        useAiBackgrounds: Boolean = false,
+        backgroundMusicPath: String = "",
+        references: List<com.example.video.StudioReferenceAttachment> = emptyList(),
     ): StickmanProject {
         return StickmanScriptPlanner.planProject(
             rawInput = rawInput,
@@ -738,6 +750,43 @@ class EnocViewModel(
             targetDurationSec = targetDurationSec,
             includeVoiceover = includeVoiceover,
             includeSfx = includeSfx,
+            isOnline = isOnline,
+            aiService = aiService,
+            selectedVoiceId = selectedVoiceId,
+            useAiBackgrounds = useAiBackgrounds,
+            backgroundMusicPath = backgroundMusicPath,
+            references = references,
+        )
+    }
+
+    suspend fun generateSceneBackground(
+        style: StickmanStyle,
+        scene: com.example.video.StickmanScene,
+        projectTitle: String,
+    ): String? = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        val styleHint = style.stylePromptEn.ifBlank { "${style.labelEs} illustration, no text" }
+        val sceneHint = scene.externalPrompt.ifBlank { "${scene.headline}: ${scene.narration.take(120)}" }
+        val prompt = "$sceneHint. Visual style: $styleHint. Concept: $projectTitle. Keep center clean for foreground animation, no text, no letters, no watermarks."
+        runCatching {
+            val res = aiService.generateImage(prompt)
+            val dir = java.io.File(appContext.filesDir, "enoc_artifacts")
+            if (!dir.exists()) dir.mkdirs()
+            val outFile = java.io.File(dir, "bg_${System.currentTimeMillis()}_${scene.index}.jpg")
+            java.io.FileOutputStream(outFile).use { fos ->
+                res.bitmap.compress(android.graphics.Bitmap.CompressFormat.JPEG, 86, fos)
+            }
+            outFile.absolutePath
+        }.getOrNull()
+    }
+
+    suspend fun planMusicFromPrompt(
+        prompt: String,
+        durationSec: Int,
+        isOnline: Boolean,
+    ): com.example.video.MusicPlan {
+        return com.example.video.EnocMusicGenerator.planMusicFromPrompt(
+            prompt = prompt,
+            durationSec = durationSec,
             isOnline = isOnline,
             aiService = aiService,
         )

@@ -21,6 +21,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.outlined.Audiotrack
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.BookmarkAdd
 import androidx.compose.material.icons.outlined.CloudUpload
@@ -397,6 +398,7 @@ fun GeneratedArtifactCard(
         ArtifactKind.ZIP -> Icons.Outlined.FolderZip
         ArtifactKind.DOCUMENT -> Icons.Outlined.Description
         ArtifactKind.VIDEO -> Icons.Outlined.Movie
+        ArtifactKind.AUDIO -> Icons.Outlined.Audiotrack
     }
 
     Surface(

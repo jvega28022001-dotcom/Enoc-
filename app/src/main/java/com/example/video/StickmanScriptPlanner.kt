@@ -2,10 +2,12 @@ package com.example.video
 
 import com.example.data.EnocAiService
 import org.json.JSONObject
+import java.io.File
 import java.util.Locale
 
 /**
- * Turns any idea, note, or pasted script into a structured Stickman storyboard.
+ * Turns any idea, note, uploaded reference document/image, or pasted script into a structured storyboard.
+ * Scales smoothly from 20 s shorts up to 7-minute (420 s) deep-dive videos.
  * Uses Enoc's rotating free Multi-AI Sphere online, and falls back instantaneously
  * to a clean deterministic local planner when offline or if quota is busy.
  */
@@ -20,54 +22,88 @@ object StickmanScriptPlanner {
         includeSfx: Boolean,
         isOnline: Boolean,
         aiService: EnocAiService,
+        selectedVoiceId: String = "Charon",
+        useAiBackgrounds: Boolean = false,
+        backgroundMusicPath: String = "",
+        references: List<StudioReferenceAttachment> = emptyList(),
     ): StickmanProject {
-        val cleanInput = rawInput.trim()
+        val safeDuration = targetDurationSec.coerceIn(15, 420)
+        val imageRefs = references.filter { it.isImage && it.localPath.isNotBlank() && File(it.localPath).exists() }
+        val docExcerpts = references
+            .filter { !it.isImage && it.extractedText.isNotBlank() }
+            .joinToString("\n\n") { ref -> "[Referencia: ${ref.fileName}]\n${ref.extractedText.take(2_400)}" }
+            .take(5_200)
+
+        val cleanInput = buildString {
+            append(rawInput.trim())
+            if (docExcerpts.isNotBlank()) {
+                append("\n\nMaterial de referencia adjunto:\n")
+                append(docExcerpts)
+            }
+        }.trim()
+
         val desiredScenes = when {
-            targetDurationSec <= 22 -> 4
-            targetDurationSec <= 38 -> 5
-            else -> 7
+            safeDuration <= 25 -> 4
+            safeDuration <= 65 -> 6
+            safeDuration <= 185 -> 10
+            safeDuration <= 305 -> 14
+            else -> 18
         }
+        val avgSceneSec = (safeDuration.toFloat() / desiredScenes).coerceIn(4f, 30f)
 
         if (isOnline) {
             val systemPrompt = """
-                Eres el Director de Guiones de Enoc Stickman Video Director.
-                Convierte el tema o texto del usuario en un storyboard JSON puro (sin markdown, sin ```).
+                Eres el Director de Guiones de Enoc Video Studio (estilo Stickman + NotebookLM).
+                Convierte el tema, guion y documentos de referencia del usuario en un storyboard JSON puro (sin markdown, sin ```).
                 Usa exactamente estas claves:
                 {
                   "title": "Título corto (máx 45 caracteres)",
                   "scenes": [
                     {
                       "headline": "TITULAR CORTO (3-5 palabras)",
-                      "narration": "Locución clara y natural en español (1-2 frases cortas)",
-                      "caption": "Subtítulo directo (máx 75 caracteres)",
-                      "durationSec": 5,
+                      "narration": "Locución clara y natural en español adecuada para ~${avgSceneSec.toInt()} segundos",
+                      "caption": "Subtítulo directo (máx 78 caracteres)",
+                      "durationSec": ${avgSceneSec.toInt()},
                       "pose": "IDLE|TALKING|POINTING|WALKING|THINKING|CELEBRATING|SHOCKED|TYPING",
                       "prop": "NONE|LIGHTBULB|CHART|LAPTOP|CLOCK|CHECKLIST|ROCKET|SHIELD|ARROW_UP|QUESTION|MONEY|BOOKS|GLOBE",
                       "cameraMove": "STATIC|ZOOM_IN|PAN_LEFT|PAN_RIGHT",
                       "sfxCue": "pop|whoosh|ding|none",
-                      "externalPrompt": "Prompt visual breve en inglés para modelos de video IA"
+                      "externalPrompt": "Visual scene prompt in English (no text), matching style ${style.labelEs}"
                     }
                   ]
                 }
-                Genera exactamente $desiredScenes escenas que sumen aproximadamente $targetDurationSec segundos.
+                Genera exactamente $desiredScenes escenas que sumen aproximadamente $safeDuration segundos.
+                Si hay material de referencia adjunto, integra sus datos clave de forma fiel.
             """.trimIndent()
+
+            val imgNote = if (imageRefs.isNotEmpty()) {
+                "\nEl usuario subió ${imageRefs.size} imagen(es) de referencia que se integrarán visualmente en las escenas."
+            } else {
+                ""
+            }
 
             val aiResult = runCatching {
                 aiService.generateQuickJsonText(
                     systemPrompt = systemPrompt,
-                    userPrompt = "Estilo: ${style.code} ${style.labelEs}. Formato: ${aspectRatio.labelEs}. Tema/guion:\n$cleanInput",
+                    userPrompt = "Estilo: ${style.code} ${style.labelEs}. Formato: ${aspectRatio.labelEs}.$imgNote\nTema/guion y referencias:\n$cleanInput",
                 )
             }.getOrNull()
 
             if (aiResult != null) {
                 val parsed = parseAiStoryboardJson(
                     rawJson = aiResult.first,
-                    fallbackTitle = cleanInput.take(42),
-                    rawScript = cleanInput,
+                    fallbackTitle = rawInput.trim().take(42).ifBlank { "Video Enoc" },
+                    rawScript = rawInput.trim(),
                     style = style,
                     aspectRatio = aspectRatio,
+                    targetDurationSec = safeDuration,
                     includeVoiceover = includeVoiceover,
                     includeSfx = includeSfx,
+                    selectedVoiceId = selectedVoiceId,
+                    useAiBackgrounds = useAiBackgrounds,
+                    backgroundMusicPath = backgroundMusicPath,
+                    references = references,
+                    imageRefs = imageRefs,
                     modelUsed = aiResult.second,
                 )
                 if (parsed != null && parsed.scenes.size >= 2) {
@@ -76,14 +112,20 @@ object StickmanScriptPlanner {
             }
         }
 
-        // 100% Offline / Zero-Failure deterministic local planner
         return buildLocalFallbackProject(
-            rawScript = cleanInput,
+            rawScript = rawInput.trim(),
+            docContext = docExcerpts,
             style = style,
             aspectRatio = aspectRatio,
-            targetDurationSec = targetDurationSec,
+            targetDurationSec = safeDuration,
+            desiredScenes = desiredScenes,
             includeVoiceover = includeVoiceover,
             includeSfx = includeSfx,
+            selectedVoiceId = selectedVoiceId,
+            useAiBackgrounds = useAiBackgrounds,
+            backgroundMusicPath = backgroundMusicPath,
+            references = references,
+            imageRefs = imageRefs,
         )
     }
 
@@ -93,8 +135,14 @@ object StickmanScriptPlanner {
         rawScript: String,
         style: StickmanStyle,
         aspectRatio: VideoAspectRatio,
+        targetDurationSec: Int,
         includeVoiceover: Boolean,
         includeSfx: Boolean,
+        selectedVoiceId: String,
+        useAiBackgrounds: Boolean,
+        backgroundMusicPath: String,
+        references: List<StudioReferenceAttachment>,
+        imageRefs: List<StudioReferenceAttachment>,
         modelUsed: String,
     ): StickmanProject? {
         val start = rawJson.indexOf('{')
@@ -102,6 +150,7 @@ object StickmanScriptPlanner {
         if (start < 0 || end <= start) return null
         val obj = runCatching { JSONObject(rawJson.substring(start, end + 1)) }.getOrNull() ?: return null
         val arr = obj.optJSONArray("scenes") ?: return null
+        val maxSceneSec = (targetDurationSec.toFloat() / arr.length().coerceAtLeast(1)).coerceIn(4f, 45f)
         val scenes = buildList {
             for (i in 0 until arr.length()) {
                 val s = arr.optJSONObject(i) ?: continue
@@ -113,10 +162,11 @@ object StickmanScriptPlanner {
                     .getOrDefault(StickmanProp.LIGHTBULB)
                 val cam = runCatching { CameraMove.valueOf(s.optString("cameraMove").uppercase(Locale.ROOT)) }
                     .getOrDefault(CameraMove.ZOOM_IN)
+                val assignedImg = if (imageRefs.isNotEmpty()) imageRefs[size % imageRefs.size].localPath else ""
                 add(
                     StickmanScene(
                         index = size,
-                        durationSec = s.optDouble("durationSec", 5.0).toFloat().coerceIn(3f, 12f),
+                        durationSec = s.optDouble("durationSec", maxSceneSec.toDouble()).toFloat().coerceIn(3f, 45f),
                         headline = s.optString("headline").trim().ifBlank { "Escena ${size + 1}" }.take(46),
                         narration = narration,
                         caption = s.optString("caption").trim().ifBlank { narration.take(78) },
@@ -125,6 +175,7 @@ object StickmanScriptPlanner {
                         cameraMove = cam,
                         sfxCue = s.optString("sfxCue", "pop").lowercase(Locale.ROOT).ifBlank { "pop" },
                         externalPrompt = s.optString("externalPrompt").trim(),
+                        backgroundImagePath = assignedImg,
                     )
                 )
             }
@@ -138,30 +189,37 @@ object StickmanScriptPlanner {
             scenes = scenes,
             includeVoiceover = includeVoiceover,
             includeSfx = includeSfx,
+            selectedVoiceId = selectedVoiceId,
+            useAiBackgrounds = useAiBackgrounds,
+            backgroundMusicPath = backgroundMusicPath,
+            references = references,
             modelUsed = modelUsed,
         )
     }
 
     private fun buildLocalFallbackProject(
         rawScript: String,
+        docContext: String,
         style: StickmanStyle,
         aspectRatio: VideoAspectRatio,
         targetDurationSec: Int,
+        desiredScenes: Int,
         includeVoiceover: Boolean,
         includeSfx: Boolean,
+        selectedVoiceId: String,
+        useAiBackgrounds: Boolean,
+        backgroundMusicPath: String,
+        references: List<StudioReferenceAttachment>,
+        imageRefs: List<StudioReferenceAttachment>,
     ): StickmanProject {
-        val sentences = rawScript
+        val combinedText = listOf(rawScript, docContext).filter { it.isNotBlank() }.joinToString(". ")
+        val sentences = combinedText
             .split(Regex("(?<=[.!?])\\s+|\\n+"))
             .map { it.trim() }
-            .filter { it.length >= 8 }
+            .filter { it.length >= 10 && !it.startsWith("[Referencia:") }
 
-        val targetCount = when {
-            sentences.size >= 4 -> sentences.size.coerceAtMost(7)
-            targetDurationSec <= 22 -> 4
-            targetDurationSec <= 38 -> 5
-            else -> 6
-        }
-        val perSceneDur = (targetDurationSec.toFloat() / targetCount).coerceIn(3.5f, 8.5f)
+        val targetCount = desiredScenes.coerceIn(4, 18)
+        val perSceneDur = (targetDurationSec.toFloat() / targetCount).coerceIn(4f, 32f)
         val poses = listOf(
             StickmanPose.SHOCKED,
             StickmanPose.TALKING,
@@ -179,20 +237,24 @@ object StickmanScriptPlanner {
             StickmanProp.LAPTOP,
             StickmanProp.ARROW_UP,
             StickmanProp.ROCKET,
+            StickmanProp.BOOKS,
+            StickmanProp.GLOBE,
         )
         val sfxList = listOf("whoosh", "pop", "pop", "ding")
 
-        val baseTopic = rawScript.replace("\n", " ").trim().take(72).ifBlank { "Tu idea explicada en minutos" }
+        val baseTopic = rawScript.replace("\n", " ").trim().take(72)
+            .ifBlank { references.firstOrNull()?.fileName ?: "Tu idea explicada" }
         val builtScenes = (0 until targetCount).map { idx ->
             val narration = when {
                 idx < sentences.size -> sentences[idx]
                 idx == 0 -> "¿Sabías que entender $baseTopic es más simple de lo que parece?"
                 idx == targetCount - 1 -> "Guarda este video y pon en práctica estas ideas hoy mismo."
-                else -> "Paso ${idx}: enfócate en lo esencial y avanza con claridad sobre $baseTopic."
+                else -> "Punto clave ${idx}: enfócate en lo esencial y avanza con claridad sobre $baseTopic."
             }
             val words = narration.split(" ").take(4).joinToString(" ").trimEnd(',', '.', ';', ':')
             val prop = props[idx % props.size]
             val pose = poses[idx % poses.size]
+            val assignedImg = if (imageRefs.isNotEmpty()) imageRefs[idx % imageRefs.size].localPath else ""
             StickmanScene(
                 index = idx,
                 durationSec = perSceneDur,
@@ -203,7 +265,8 @@ object StickmanScriptPlanner {
                 prop = prop,
                 cameraMove = if (idx % 2 == 0) CameraMove.ZOOM_IN else CameraMove.PAN_RIGHT,
                 sfxCue = sfxList[idx % sfxList.size],
-                externalPrompt = "Animated stickman (${pose.name.lowercase()}) next to a ${prop.name.lowercase()} symbol, ${style.code} ${style.labelEs} style, clean 2D animation.",
+                externalPrompt = "Scene representing $words, ${style.stylePromptEn.ifBlank { style.labelEs }}",
+                backgroundImagePath = assignedImg,
             )
         }
 
@@ -215,6 +278,10 @@ object StickmanScriptPlanner {
             scenes = builtScenes,
             includeVoiceover = includeVoiceover,
             includeSfx = includeSfx,
+            selectedVoiceId = selectedVoiceId,
+            useAiBackgrounds = useAiBackgrounds,
+            backgroundMusicPath = backgroundMusicPath,
+            references = references,
             modelUsed = "Director Local (Offline)",
         )
     }

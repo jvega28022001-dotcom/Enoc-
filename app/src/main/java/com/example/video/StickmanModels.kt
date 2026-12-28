@@ -7,31 +7,87 @@ enum class StickmanStyle(
     val labelEs: String,
     val subtitleEs: String,
     val isPureCodeFree: Boolean = true,
+    val isNotebookStyle: Boolean = false,
+    val stylePromptEn: String = "",
 ) {
     B9_WHITEBOARD(
         code = "B9",
         labelEs = "Pizarra trazo",
         subtitleEs = "Dibujo progresivo línea por línea",
+        stylePromptEn = "clean minimalist whiteboard marker sketch illustration, cream paper background, crisp dark ink lines and warm gold highlights, no text",
     ),
     B1_MINIMAL(
         code = "B1",
         labelEs = "Minimalista papel",
         subtitleEs = "Tinta expresiva sobre papel marfil",
+        stylePromptEn = "minimalist editorial ink illustration on warm ivory textured paper, subtle terracotta and gold accents, calm composition, no text",
     ),
     B3_RETRO_CRT(
         code = "B3",
         labelEs = "Retro CRT",
         subtitleEs = "Monitor fósforo verde y scanlines",
+        stylePromptEn = "retro CRT phosphor green terminal aesthetic, dark emerald glow, subtle scanlines, vintage computing illustration, no text",
     ),
     B7_PIXEL_THEATER(
         code = "B7",
         labelEs = "Pixel Theater",
         subtitleEs = "Escenario retro estilo pixel-art",
+        stylePromptEn = "charming 16-bit pixel art theater stage backdrop, deep indigo sky, pixel stars, warm amber stage lighting, no text",
     ),
     B10_SLICE_NIGHT(
         code = "B10",
         labelEs = "Nocturno 2D",
         subtitleEs = "Ambiente cian y luz cálida interior",
+        stylePromptEn = "cozy slice-of-life 2D night illustration, deep teal moonlit atmosphere with warm golden lamp light, atmospheric depth, no text",
+    ),
+    NLM_ANIME(
+        code = "ANM",
+        labelEs = "Anime",
+        subtitleEs = "Cel shading dinámico y líneas de velocidad",
+        isNotebookStyle = true,
+        stylePromptEn = "high-craft modern Japanese anime background illustration, vibrant cel shading, soft atmospheric clouds, subtle golden rim light, cinematic composition, no text",
+    ),
+    NLM_HERITAGE(
+        code = "LEG",
+        labelEs = "Legado",
+        subtitleEs = "Grabado sepia, pergamino y marco clásico",
+        isNotebookStyle = true,
+        stylePromptEn = "classic heritage archival engraving illustration on aged sepia parchment paper, ornate vintage editorial atmosphere, warm bronze and charcoal ink tones, no text",
+    ),
+    NLM_WATERCOLOR(
+        code = "ACU",
+        labelEs = "Acuarela",
+        subtitleEs = "Lavados suaves y bordes orgánicos",
+        isNotebookStyle = true,
+        stylePromptEn = "delicate hand-painted watercolor illustration on cold-press textured paper, luminous translucent washes in indigo, sage, and warm ochre, airy soft composition, no text",
+    ),
+    NLM_PAPERCRAFT(
+        code = "PAP",
+        labelEs = "Papercraft",
+        subtitleEs = "Capas recortadas con relieve y sombras",
+        isNotebookStyle = true,
+        stylePromptEn = "layered handcrafted papercraft diorama illustration, stacked matte cardstock cutouts with soft realistic drop shadows, warm studio lighting, clean minimalist shapes, no text",
+    ),
+    NLM_RETRO_PRINT(
+        code = "RET",
+        labelEs = "Retro Print",
+        subtitleEs = "Trama halftone y serigrafía editorial",
+        isNotebookStyle = true,
+        stylePromptEn = "mid-century vintage risograph print illustration, subtle halftone dots, warm mustard, burnt coral, and slate teal ink overlay on off-white paper, bold graphic shapes, no text",
+    ),
+    NLM_CLASSIC(
+        code = "CLA",
+        labelEs = "Clásico",
+        subtitleEs = "Editorial elegante y equilibrado",
+        isNotebookStyle = true,
+        stylePromptEn = "refined classic editorial magazine illustration, balanced architectural framing, muted charcoal, ivory, and antique gold palette, crisp dignified mood, no text",
+    ),
+    NLM_KAWAII(
+        code = "KAW",
+        labelEs = "Kawaii",
+        subtitleEs = "Pasteles suaves, destellos y nubes",
+        isNotebookStyle = true,
+        stylePromptEn = "adorable kawaii pastel illustration, soft cotton-candy clouds, gentle cream and lavender palette, tiny sparkles, cozy rounded shapes, cheerful calm mood, no text",
     ),
 }
 
@@ -89,6 +145,15 @@ enum class CameraMove(val labelEs: String) {
     PAN_RIGHT("Paneo der."),
 }
 
+data class StudioReferenceAttachment(
+    val id: String = UUID.randomUUID().toString(),
+    val fileName: String,
+    val mimeType: String,
+    val isImage: Boolean,
+    val localPath: String,
+    val extractedText: String = "",
+)
+
 data class StickmanScene(
     val id: String = UUID.randomUUID().toString(),
     val index: Int,
@@ -101,6 +166,7 @@ data class StickmanScene(
     val cameraMove: CameraMove = CameraMove.ZOOM_IN,
     val sfxCue: String = "pop",
     val externalPrompt: String = "",
+    val backgroundImagePath: String = "",
 )
 
 data class StickmanProject(
@@ -114,6 +180,11 @@ data class StickmanProject(
     val isPreviewApproved: Boolean = false,
     val includeVoiceover: Boolean = true,
     val includeSfx: Boolean = true,
+    val selectedVoiceId: String = "Charon",
+    val useAiBackgrounds: Boolean = false,
+    val backgroundMusicPath: String = "",
+    val backgroundMusicVolume: Float = 0.22f,
+    val references: List<StudioReferenceAttachment> = emptyList(),
     val renderedMp4Path: String = "",
     val renderedPreviewPath: String = "",
     val exportedZipPath: String = "",

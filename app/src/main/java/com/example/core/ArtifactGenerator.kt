@@ -34,6 +34,7 @@ enum class ArtifactKind {
     DOCUMENT,
     ZIP,
     VIDEO,
+    AUDIO,
 }
 
 data class GeneratedArtifact(
@@ -139,6 +140,34 @@ object ArtifactGenerator {
         )
         appendToIndex(context, artifact)
         artifact
+    }
+
+    suspend fun deleteArtifact(context: Context, artifactId: String): Boolean = withContext(Dispatchers.IO) {
+        val indexFile = File(artifactsDir(context), INDEX_FILE)
+        var deletedFile = false
+        try {
+            if (!indexFile.exists()) return@withContext false
+            val arr = JSONArray(indexFile.readText(StandardCharsets.UTF_8))
+            val kept = JSONArray()
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                if (obj.optString("id") == artifactId) {
+                    val path = obj.optString("filePath")
+                    if (path.isNotBlank()) {
+                        val f = File(path)
+                        if (f.exists()) {
+                            deletedFile = runCatching { f.delete() }.getOrDefault(false)
+                        }
+                    }
+                } else {
+                    kept.put(obj)
+                }
+            }
+            indexFile.writeText(kept.toString(), StandardCharsets.UTF_8)
+            true
+        } catch (_: Exception) {
+            deletedFile
+        }
     }
 
     suspend fun saveGeneratedImage(

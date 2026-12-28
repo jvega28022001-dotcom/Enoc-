@@ -1,11 +1,12 @@
 package com.example.ui.screens
 
+import android.graphics.Bitmap
 import android.net.Uri
 import android.widget.MediaController
 import android.widget.VideoView
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.horizontalScroll
@@ -31,13 +32,18 @@ import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.CloudUpload
+import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.FolderZip
+import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Movie
+import androidx.compose.material.icons.outlined.MusicNote
 import androidx.compose.material.icons.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.Pause
 import androidx.compose.material.icons.outlined.PlayArrow
+import androidx.compose.material.icons.outlined.RecordVoiceOver
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -79,12 +85,14 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.core.ArtifactGenerator
 import com.example.core.ArtifactKind
+import com.example.core.DocumentExtractor
 import com.example.core.GeneratedArtifact
 import com.example.core.NetworkMonitor
 import com.example.ui.components.MetallicBadge
 import com.example.ui.theme.AntiqueGold
 import com.example.ui.theme.AntiqueSilver
 import com.example.ui.theme.EmeraldVerified
+import com.example.video.EnocVoiceCatalog
 import com.example.video.StickmanPose
 import com.example.video.StickmanProject
 import com.example.video.StickmanProp
@@ -92,12 +100,30 @@ import com.example.video.StickmanRenderer
 import com.example.video.StickmanScene
 import com.example.video.StickmanStyle
 import com.example.video.StickmanVideoExporter
+import com.example.video.StudioReferenceAttachment
 import com.example.video.VideoAspectRatio
 import com.example.viewmodel.EnocViewModel
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.FileOutputStream
 import java.util.Locale
+
+private enum class StudioSubMode(val labelEs: String) {
+    VIDEO("Video"),
+    VOICES("Voces"),
+    MUSIC("Música"),
+}
+
+private val VIDEO_DURATION_OPTIONS = listOf(
+    20 to "20s",
+    60 to "1m",
+    180 to "3m",
+    300 to "5m",
+    420 to "7m",
+)
 
 @Composable
 fun StickmanStudioTab(
@@ -107,20 +133,113 @@ fun StickmanStudioTab(
     val scope = rememberCoroutineScope()
     val artifacts by viewModel.artifacts.collectAsStateWithLifecycle()
     val localPrefs by viewModel.localPreferences.collectAsStateWithLifecycle()
+
     val savedVideos = remember(artifacts) {
         artifacts.filter { it.kind == ArtifactKind.VIDEO && File(it.filePath).exists() }
     }
+    val savedAudios = remember(artifacts) {
+        artifacts.filter { it.kind == ArtifactKind.AUDIO && File(it.filePath).exists() && !it.fileName.contains("_musica_") }
+    }
+    val savedMusic = remember(artifacts) {
+        artifacts.filter { it.kind == ArtifactKind.AUDIO && File(it.filePath).exists() && it.fileName.contains("_musica_") }
+    }
+
+    var subMode by remember { mutableStateOf(StudioSubMode.VIDEO) }
+    var selectedVoiceId by remember { mutableStateOf("Charon") }
+    var selectedMusicPath by remember { mutableStateOf("") }
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        // Clean 3-mode switcher
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            StudioSubMode.entries.forEach { mode ->
+                val icon = when (mode) {
+                    StudioSubMode.VIDEO -> Icons.Outlined.Movie
+                    StudioSubMode.VOICES -> Icons.Outlined.RecordVoiceOver
+                    StudioSubMode.MUSIC -> Icons.Outlined.MusicNote
+                }
+                FilterChip(
+                    selected = subMode == mode,
+                    onClick = { subMode = mode },
+                    leadingIcon = { Icon(icon, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                    label = { Text(mode.labelEs, style = MaterialTheme.typography.labelMedium) },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = AntiqueGold.copy(alpha = 0.22f),
+                        selectedLabelColor = AntiqueGold,
+                        selectedLeadingIconColor = AntiqueGold,
+                    ),
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("studio_mode_${mode.name.lowercase(Locale.ROOT)}"),
+                )
+            }
+        }
+
+        when (subMode) {
+            StudioSubMode.VIDEO -> VideoStudioContent(
+                viewModel = viewModel,
+                artifacts = artifacts,
+                savedVideos = savedVideos,
+                savedMusic = savedMusic,
+                driveConfigured = localPrefs.driveBridgeConfig.isConfigured,
+                selectedVoiceId = selectedVoiceId,
+                onSelectVoiceId = { selectedVoiceId = it },
+                selectedMusicPath = selectedMusicPath,
+                onSelectMusicPath = { selectedMusicPath = it },
+            )
+            StudioSubMode.VOICES -> StudioVoiceSubTab(
+                viewModel = viewModel,
+                savedAudios = savedAudios,
+                driveConfigured = localPrefs.driveBridgeConfig.isConfigured,
+                selectedVoiceId = selectedVoiceId,
+                onSelectVoiceId = { selectedVoiceId = it },
+            )
+            StudioSubMode.MUSIC -> StudioMusicSubTab(
+                viewModel = viewModel,
+                savedMusic = savedMusic,
+                driveConfigured = localPrefs.driveBridgeConfig.isConfigured,
+                onUseTrackInVideo = { path ->
+                    selectedMusicPath = path
+                    subMode = StudioSubMode.VIDEO
+                    viewModel.showMessage("Música de fondo seleccionada para tu video")
+                },
+            )
+        }
+    }
+}
+
+@Composable
+private fun VideoStudioContent(
+    viewModel: EnocViewModel,
+    artifacts: List<GeneratedArtifact>,
+    savedVideos: List<GeneratedArtifact>,
+    savedMusic: List<GeneratedArtifact>,
+    driveConfigured: Boolean,
+    selectedVoiceId: String,
+    onSelectVoiceId: (String) -> Unit,
+    selectedMusicPath: String,
+    onSelectMusicPath: (String) -> Unit,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
 
     var rawScript by remember { mutableStateOf("") }
     var selectedStyle by remember { mutableStateOf(StickmanStyle.B9_WHITEBOARD) }
     var selectedRatio by remember { mutableStateOf(VideoAspectRatio.PORTRAIT_9_16) }
-    var targetDurationSec by remember { mutableStateOf(30) }
+    var targetDurationSec by remember { mutableStateOf(60) }
     var includeVoiceover by remember { mutableStateOf(true) }
     var includeSfx by remember { mutableStateOf(true) }
+    var useAiBackgrounds by remember { mutableStateOf(false) }
+    var references by remember { mutableStateOf<List<StudioReferenceAttachment>>(emptyList()) }
 
     var project by remember { mutableStateOf<StickmanProject?>(null) }
     var isPlanning by remember { mutableStateOf(false) }
     var isRendering by remember { mutableStateOf(false) }
+    var isPreviewingVoice by remember { mutableStateOf(false) }
     var progress by remember { mutableFloatStateOf(0f) }
     var statusText by remember { mutableStateOf("") }
     var errorText by remember { mutableStateOf<String?>(null) }
@@ -129,7 +248,40 @@ fun StickmanStudioTab(
     var previewTimeSec by remember { mutableFloatStateOf(0f) }
     var editingScene by remember { mutableStateOf<StickmanScene?>(null) }
     var playerFile by remember { mutableStateOf<File?>(null) }
+    var deleteCandidate by remember { mutableStateOf<GeneratedArtifact?>(null) }
     var pendingSafSource by remember { mutableStateOf<File?>(null) }
+
+    // Zero-permission Photo Picker for reference images
+    val pickImageLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri: Uri? ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            val savedRef = copyUriToStudioReference(context, uri, forceImage = true)
+            if (savedRef != null) {
+                references = references + savedRef
+                viewModel.showMessage("Imagen agregada: ${savedRef.fileName}")
+            } else {
+                viewModel.showMessage("No se pudo leer la imagen seleccionada")
+            }
+        }
+    }
+
+    // SAF Document Picker for PDF/TXT/MD/DOCX reference docs
+    val pickDocumentLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            val savedRef = copyUriToStudioReference(context, uri, forceImage = false)
+            if (savedRef != null) {
+                references = references + savedRef
+                viewModel.showMessage("Documento adjuntado: ${savedRef.fileName}")
+            } else {
+                viewModel.showMessage("No se pudo extraer texto del documento")
+            }
+        }
+    }
 
     val safSaveVideoLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("video/mp4")
@@ -138,14 +290,14 @@ fun StickmanStudioTab(
         pendingSafSource = null
         if (uri != null && src != null && src.exists()) {
             scope.launch {
-                val res = StickmanVideoExporter.copyFileToUri(context, src, uri)
-                res.onSuccess { viewModel.showMessage("Video MP4 guardado en tu teléfono") }
+                StickmanVideoExporter.copyFileToUri(context, src, uri)
+                    .onSuccess { viewModel.showMessage("Video MP4 guardado en tu teléfono") }
                     .onFailure { viewModel.showMessage(it.localizedMessage ?: "No se pudo guardar el video") }
             }
         }
     }
 
-    // Smooth real-time Canvas preview loop (~24 fps)
+    // Smooth live Canvas preview loop (~24 fps)
     LaunchedEffect(project, isPreviewPlaying) {
         val proj = project ?: return@LaunchedEffect
         if (!isPreviewPlaying) return@LaunchedEffect
@@ -158,18 +310,17 @@ fun StickmanStudioTab(
 
     fun triggerSaveToGallery(mp4File: File, title: String) {
         scope.launch {
-            val res = StickmanVideoExporter.saveVideoToGallery(context, mp4File, title)
-            res.onSuccess { uriStr ->
-                if (uriStr != null) {
-                    project = project?.copy(savedGalleryUri = uriStr)
-                    viewModel.showMessage("Video guardado en Galería → Movies/Enoc")
-                } else {
-                    pendingSafSource = mp4File
-                    safSaveVideoLauncher.launch(mp4File.name)
+            StickmanVideoExporter.saveVideoToGallery(context, mp4File, title)
+                .onSuccess { uriStr ->
+                    if (uriStr != null) {
+                        project = project?.copy(savedGalleryUri = uriStr)
+                        viewModel.showMessage("Video guardado en Galería → Movies/Enoc")
+                    } else {
+                        pendingSafSource = mp4File
+                        safSaveVideoLauncher.launch(mp4File.name)
+                    }
                 }
-            }.onFailure { err ->
-                viewModel.showMessage(err.localizedMessage ?: "Error al guardar en Galería")
-            }
+                .onFailure { viewModel.showMessage(it.localizedMessage ?: "Error al guardar en Galería") }
         }
     }
 
@@ -180,10 +331,37 @@ fun StickmanStudioTab(
             isRendering = true
             errorText = null
             progress = 0.02f
-            statusText = if (previewOnly20s) "Renderizando vista previa de 20 s…" else "Renderizando video MP4 completo…"
+
+            // If hybrid AI backgrounds enabled & online, generate missing scene backgrounds first
+            var workingProject = current.copy(
+                selectedVoiceId = selectedVoiceId,
+                useAiBackgrounds = useAiBackgrounds,
+                backgroundMusicPath = selectedMusicPath,
+                includeVoiceover = includeVoiceover,
+                includeSfx = includeSfx,
+            )
+            val isOnline = NetworkMonitor.currentStatus(context).isOnline
+            if (useAiBackgrounds && isOnline) {
+                val maxBgCount = if (previewOnly20s) 3 else minOf(workingProject.scenes.size, 8)
+                val updatedScenes = workingProject.scenes.toMutableList()
+                for (i in 0 until maxBgCount) {
+                    if (updatedScenes[i].backgroundImagePath.isBlank()) {
+                        statusText = "Generando fondo IA Nano Banana (${i + 1}/$maxBgCount)…"
+                        progress = 0.02f + (i.toFloat() / maxBgCount) * 0.14f
+                        val bgPath = viewModel.generateSceneBackground(workingProject.style, updatedScenes[i], workingProject.title)
+                        if (bgPath != null) {
+                            updatedScenes[i] = updatedScenes[i].copy(backgroundImagePath = bgPath)
+                        }
+                    }
+                }
+                workingProject = workingProject.copy(scenes = updatedScenes)
+                project = workingProject
+            }
+
+            statusText = if (previewOnly20s) "Renderizando vista previa 20 s…" else "Renderizando video MP4…"
             val res = StickmanVideoExporter.exportToMp4(
                 context = context,
-                project = current,
+                project = workingProject,
                 previewOnly20s = previewOnly20s,
                 onProgress = { p, msg ->
                     progress = p
@@ -193,20 +371,18 @@ fun StickmanStudioTab(
             res.onSuccess { mp4File ->
                 val artifact = ArtifactGenerator.registerExistingFile(
                     context = context,
-                    title = if (previewOnly20s) "${current.title} (Preview 20s)" else current.title,
+                    title = if (previewOnly20s) "${workingProject.title} (Preview 20s)" else workingProject.title,
                     file = mp4File,
                     mimeType = "video/mp4",
                     kind = ArtifactKind.VIDEO,
                 )
                 viewModel.registerExternalArtifact(artifact, syncToDriveIfEnabled = !previewOnly20s)
                 project = if (previewOnly20s) {
-                    current.copy(renderedPreviewPath = mp4File.absolutePath)
+                    workingProject.copy(renderedPreviewPath = mp4File.absolutePath)
                 } else {
-                    current.copy(renderedMp4Path = mp4File.absolutePath, isPreviewApproved = true)
+                    workingProject.copy(renderedMp4Path = mp4File.absolutePath, isPreviewApproved = true)
                 }
-                viewModel.showMessage(
-                    if (previewOnly20s) "Vista previa de 20 s lista para revisar" else "¡Video MP4 completo listo!"
-                )
+                viewModel.showMessage(if (previewOnly20s) "Vista previa lista" else "¡Video MP4 completo listo!")
             }.onFailure { err ->
                 errorText = err.localizedMessage ?: "Error exportando MP4"
             }
@@ -220,23 +396,22 @@ fun StickmanStudioTab(
         scope.launch {
             isRendering = true
             errorText = null
-            statusText = "Empaquetando storyboard.json, SRT y prompts Flujo A…"
+            statusText = "Empaquetando storyboard.json, SRT y prompts…"
             progress = 0.5f
-            val res = StickmanVideoExporter.exportHybridBundleZip(context, current)
-            res.onSuccess { zipFile ->
-                val artifact = ArtifactGenerator.registerExistingFile(
-                    context = context,
-                    title = "${current.title} (Paquete Híbrido)",
-                    file = zipFile,
-                    mimeType = "application/zip",
-                    kind = ArtifactKind.ZIP,
-                )
-                viewModel.registerExternalArtifact(artifact, syncToDriveIfEnabled = true)
-                project = current.copy(exportedZipPath = zipFile.absolutePath)
-                viewModel.showMessage("Paquete Híbrido ZIP creado y listo")
-            }.onFailure { err ->
-                errorText = err.localizedMessage ?: "No se pudo crear el paquete ZIP"
-            }
+            StickmanVideoExporter.exportHybridBundleZip(context, current)
+                .onSuccess { zipFile ->
+                    val artifact = ArtifactGenerator.registerExistingFile(
+                        context = context,
+                        title = "${current.title} (Paquete Híbrido)",
+                        file = zipFile,
+                        mimeType = "application/zip",
+                        kind = ArtifactKind.ZIP,
+                    )
+                    viewModel.registerExternalArtifact(artifact, syncToDriveIfEnabled = true)
+                    project = current.copy(exportedZipPath = zipFile.absolutePath)
+                    viewModel.showMessage("Paquete Híbrido ZIP creado")
+                }
+                .onFailure { errorText = it.localizedMessage ?: "Error creando ZIP" }
             isRendering = false
         }
     }
@@ -256,36 +431,24 @@ fun StickmanStudioTab(
                 border = BorderStroke(0.75.dp, AntiqueGold.copy(alpha = 0.5f)),
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                Column(
-                    modifier = Modifier.padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            modifier = Modifier.weight(1f),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.Movie,
-                                contentDescription = "Stickman Video Director",
-                                tint = AntiqueGold,
-                                modifier = Modifier.size(22.dp),
-                            )
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Icon(Icons.Outlined.Movie, contentDescription = null, tint = AntiqueGold, modifier = Modifier.size(22.dp))
                             Text(
                                 text = "Estudio Video Híbrido",
                                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
                                 color = AntiqueGold,
                             )
                         }
-                        MetallicBadge(text = "$0 API", accentGold = true)
+                        MetallicBadge(text = "Hasta 7m", accentGold = true)
                     }
                     Text(
-                        text = "Convierte una idea o guion en videos stickman MP4 (con vista previa de 20 s, voz TTS local y subtítulos), guárdalos en tu teléfono o exporta el paquete híbrido (storyboard.json + .srt + prompts Flujo A).",
+                        text = "Estilos Stickman + NotebookLM (código puro + fondos IA opcionales con Nano Banana), imágenes/documentos de referencia, 14 voces M/F y música de fondo.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -293,7 +456,7 @@ fun StickmanStudioTab(
             }
         }
 
-        // Step 1: Script & Style Configuration
+        // Step 1: Script, References, Styles, Durations, Voices & Music
         item(key = "studio_composer") {
             Surface(
                 shape = RoundedCornerShape(18.dp),
@@ -301,19 +464,16 @@ fun StickmanStudioTab(
                 border = BorderStroke(0.65.dp, AntiqueSilver.copy(alpha = 0.35f)),
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                Column(
-                    modifier = Modifier.padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
-                        text = "1. Idea o guion",
+                        text = "1. Idea, guion y referencias",
                         style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
                         color = MaterialTheme.colorScheme.onSurface,
                     )
                     OutlinedTextField(
                         value = rawScript,
                         onValueChange = { rawScript = it },
-                        placeholder = { Text("Ej: Cómo ahorrar tiempo organizando tus tareas con IA en 3 pasos…") },
+                        placeholder = { Text("Describe tu video o pega un guion. También puedes adjuntar imágenes o documentos…") },
                         minLines = 3,
                         maxLines = 6,
                         modifier = Modifier
@@ -321,32 +481,76 @@ fun StickmanStudioTab(
                             .testTag("stickman_script_input"),
                     )
 
-                    if (rawScript.isBlank()) {
+                    // Reference Upload Row (Zero-permission Photo Picker + SAF Document Picker)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                pickImageLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("studio_add_image_btn"),
+                        ) {
+                            Icon(Icons.Outlined.Image, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("+ Imagen", maxLines = 1)
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                pickDocumentLauncher.launch(
+                                    arrayOf(
+                                        "application/pdf",
+                                        "text/plain",
+                                        "text/markdown",
+                                        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                                    )
+                                )
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("studio_add_doc_btn"),
+                        ) {
+                            Icon(Icons.Outlined.Description, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("+ Documento", maxLines = 1)
+                        }
+                    }
+
+                    if (references.isNotEmpty()) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
-                            FilterChip(
-                                selected = false,
-                                onClick = {
-                                    rawScript = "La regla de los 2 minutos para vencer la procrastinación. Si una tarea toma menos de dos minutos, hazla ahora. Así liberas tu mente y ganas impulso inmediato."
-                                },
-                                label = { Text("Ejemplo: Hábitos", style = MaterialTheme.typography.labelSmall) },
-                            )
-                            FilterChip(
-                                selected = false,
-                                onClick = {
-                                    rawScript = "¿Por qué el cielo es azul? La luz del sol trae todos los colores. Al entrar en la atmósfera, el aire dispersa mucho más la luz azul que el resto."
-                                },
-                                label = { Text("Ejemplo: Ciencia", style = MaterialTheme.typography.labelSmall) },
-                            )
+                            references.forEach { ref ->
+                                FilterChip(
+                                    selected = true,
+                                    onClick = { references = references.filterNot { it.id == ref.id } },
+                                    leadingIcon = {
+                                        Icon(
+                                            if (ref.isImage) Icons.Outlined.Image else Icons.Outlined.Description,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(14.dp),
+                                        )
+                                    },
+                                    trailingIcon = {
+                                        Icon(Icons.Outlined.Close, contentDescription = "Quitar referencia", modifier = Modifier.size(14.dp))
+                                    },
+                                    label = {
+                                        Text(ref.fileName.take(18), style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                                    },
+                                )
+                            }
                         }
                     }
 
+                    // Styles: Stickman B-modes + 7 NotebookLM styles
                     Text(
-                        text = "Estilo visual (100% código puro)",
+                        text = "Estilos Stickman (código puro)",
                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
                         color = AntiqueSilver,
                     )
@@ -354,33 +558,41 @@ fun StickmanStudioTab(
                         modifier = Modifier
                             .fillMaxWidth()
                             .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        StickmanStyle.entries.forEach { st ->
-                            val selected = st == selectedStyle
-                            FilterChip(
-                                selected = selected,
-                                onClick = {
-                                    selectedStyle = st
-                                    project = project?.copy(style = st)
-                                },
-                                label = {
-                                    Text("${st.code} · ${st.labelEs}", style = MaterialTheme.typography.labelSmall)
-                                },
-                                colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = AntiqueGold.copy(alpha = 0.2f),
-                                    selectedLabelColor = AntiqueGold,
-                                ),
-                                modifier = Modifier.testTag("stickman_style_${st.code.lowercase()}"),
-                            )
+                        StickmanStyle.entries.filter { !it.isNotebookStyle }.forEach { st ->
+                            StyleChip(st, selectedStyle == st) {
+                                selectedStyle = st
+                                project = project?.copy(style = st)
+                            }
                         }
                     }
 
+                    Text(
+                        text = "Estilos NotebookLM (Híbrido: código + IA opcional)",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = AntiqueGold,
+                    )
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        StickmanStyle.entries.filter { it.isNotebookStyle }.forEach { st ->
+                            StyleChip(st, selectedStyle == st) {
+                                selectedStyle = st
+                                project = project?.copy(style = st)
+                            }
+                        }
+                    }
+
+                    // Aspect Ratio + Extended Duration up to 7 min
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         VideoAspectRatio.entries.forEach { ratio ->
                             FilterChip(
@@ -392,23 +604,43 @@ fun StickmanStudioTab(
                                 label = { Text(ratio.labelEs, style = MaterialTheme.typography.labelSmall) },
                             )
                         }
-                        listOf(20, 30, 60).forEach { dur ->
+                        VIDEO_DURATION_OPTIONS.forEach { (sec, label) ->
                             FilterChip(
-                                selected = targetDurationSec == dur,
-                                onClick = { targetDurationSec = dur },
-                                label = { Text("${dur}s", style = MaterialTheme.typography.labelSmall) },
+                                selected = targetDurationSec == sec,
+                                onClick = { targetDurationSec = sec },
+                                label = { Text(label, style = MaterialTheme.typography.labelSmall) },
                             )
                         }
                     }
 
+                    // Hybrid Nano Banana Backgrounds Switch
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("Voz en off (TTS nativo offline)", style = MaterialTheme.typography.bodySmall)
-                            Text("Sin clave API ni consumo de datos", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("Fondos IA con Nano Banana (Online)", style = MaterialTheme.typography.bodySmall)
+                            Text("Genera fondos por escena y los mezcla con animación", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Switch(
+                            checked = useAiBackgrounds,
+                            onCheckedChange = {
+                                useAiBackgrounds = it
+                                project = project?.copy(useAiBackgrounds = it)
+                            },
+                        )
+                    }
+
+                    // Voice Pack Selector Strip
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Voz narrativa (14 voces M/F)", style = MaterialTheme.typography.bodySmall)
+                            Text("Gemini 3.1 TTS online + respaldo local offline", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         Switch(
                             checked = includeVoiceover,
@@ -418,6 +650,57 @@ fun StickmanStudioTab(
                             },
                         )
                     }
+                    if (includeVoiceover) {
+                        VoicePackSelectorStrip(
+                            selectedVoiceId = selectedVoiceId,
+                            isPreviewing = isPreviewingVoice,
+                            onSelectVoice = { voice ->
+                                onSelectVoiceId(voice.id)
+                                project = project?.copy(selectedVoiceId = voice.id)
+                            },
+                            onPreviewVoice = { voice ->
+                                scope.launch {
+                                    isPreviewingVoice = true
+                                    EnocVoiceCatalog.previewVoice(context, voice)
+                                        .onSuccess { eng -> viewModel.showMessage("Muestra: $eng") }
+                                        .onFailure { viewModel.showMessage(it.localizedMessage ?: "Error de audio") }
+                                    isPreviewingVoice = false
+                                }
+                            },
+                        )
+                    }
+
+                    // Background Music Picker
+                    if (savedMusic.isNotEmpty()) {
+                        Text("Música de fondo (auto-ducking bajo la voz)", style = MaterialTheme.typography.labelSmall, color = AntiqueSilver)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            FilterChip(
+                                selected = selectedMusicPath.isBlank(),
+                                onClick = {
+                                    onSelectMusicPath("")
+                                    project = project?.copy(backgroundMusicPath = "")
+                                },
+                                label = { Text("Sin música", style = MaterialTheme.typography.labelSmall) },
+                            )
+                            savedMusic.forEach { track ->
+                                FilterChip(
+                                    selected = selectedMusicPath == track.filePath,
+                                    onClick = {
+                                        onSelectMusicPath(track.filePath)
+                                        project = project?.copy(backgroundMusicPath = track.filePath)
+                                    },
+                                    label = { Text(track.title.take(20), style = MaterialTheme.typography.labelSmall) },
+                                )
+                            }
+                        }
+                    }
+
+                    // SFX Switch
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -438,8 +721,8 @@ fun StickmanStudioTab(
 
                     Button(
                         onClick = {
-                            if (rawScript.isBlank()) {
-                                viewModel.showMessage("Escribe una idea o guion primero")
+                            if (rawScript.isBlank() && references.isEmpty()) {
+                                viewModel.showMessage("Escribe una idea o adjunta una referencia")
                                 return@Button
                             }
                             scope.launch {
@@ -454,6 +737,10 @@ fun StickmanStudioTab(
                                     includeVoiceover = includeVoiceover,
                                     includeSfx = includeSfx,
                                     isOnline = online,
+                                    selectedVoiceId = selectedVoiceId,
+                                    useAiBackgrounds = useAiBackgrounds,
+                                    backgroundMusicPath = selectedMusicPath,
+                                    references = references,
                                 )
                                 project = planned
                                 previewTimeSec = 0f
@@ -491,27 +778,25 @@ fun StickmanStudioTab(
                     border = BorderStroke(0.65.dp, if (errorText != null) MaterialTheme.colorScheme.error else AntiqueGold),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Column(
-                        modifier = Modifier.padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
+                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         if (isRendering) {
                             Text(statusText, style = MaterialTheme.typography.bodySmall, color = AntiqueGold)
                             LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())
                         }
-                        errorText?.let { err ->
-                            Text(err, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
-                        }
+                        errorText?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
                     }
                 }
             }
         }
 
-        // Step 2: Live 20s Preview Gate + Controls
+        // Step 2: Live Preview Gate + Export Controls
         project?.let { proj ->
             item(key = "studio_preview") {
                 val (activeScene, localProg) = remember(proj, previewTimeSec) {
                     resolveSceneAtTime(proj.scenes, previewTimeSec)
+                }
+                val previewBitmap: Bitmap? = remember(activeScene.backgroundImagePath) {
+                    StickmanVideoExporter.decodeSampledBitmap(activeScene.backgroundImagePath, 480, 480)
                 }
 
                 Surface(
@@ -520,10 +805,7 @@ fun StickmanStudioTab(
                     border = BorderStroke(0.75.dp, AntiqueGold.copy(alpha = 0.55f)),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Column(
-                        modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
+                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -555,7 +837,6 @@ fun StickmanStudioTab(
                             }
                         }
 
-                        // Real-time procedural Canvas preview
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -575,12 +856,12 @@ fun StickmanStudioTab(
                                         localProgress = localProg,
                                         globalTimeSec = previewTimeSec,
                                         sceneCount = proj.scenes.size,
+                                        bgBitmap = previewBitmap,
                                     )
                                 }
                             }
                         }
 
-                        // Scene Jump Chips
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -588,9 +869,8 @@ fun StickmanStudioTab(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
                             proj.scenes.forEachIndexed { idx, s ->
-                                val isCur = s.index == activeScene.index
                                 FilterChip(
-                                    selected = isCur,
+                                    selected = s.index == activeScene.index,
                                     onClick = {
                                         previewTimeSec = proj.scenes.take(idx).sumOf { it.durationSec.toDouble() }.toFloat()
                                     },
@@ -599,20 +879,14 @@ fun StickmanStudioTab(
                             }
                         }
 
-                        // Approve & Export Actions
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             OutlinedButton(
                                 onClick = { triggerRender(previewOnly20s = true) },
                                 enabled = !isRendering,
                                 modifier = Modifier
                                     .weight(1f)
                                     .testTag("stickman_render_preview_btn"),
-                            ) {
-                                Text("Preview MP4 20s", maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            }
+                            ) { Text("Preview 20s", maxLines = 1) }
                             Button(
                                 onClick = { triggerRender(previewOnly20s = false) },
                                 enabled = !isRendering,
@@ -625,7 +899,7 @@ fun StickmanStudioTab(
                             ) {
                                 Icon(Icons.Outlined.CheckCircle, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(4.dp))
-                                Text("Aprobar MP4", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text("Exportar MP4", maxLines = 1)
                             }
                         }
 
@@ -638,13 +912,13 @@ fun StickmanStudioTab(
                         ) {
                             Icon(Icons.Outlined.FolderZip, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text("Exportar Paquete Híbrido ZIP (JSON + SRT + Flujo A)")
+                            Text("Exportar Paquete Híbrido ZIP")
                         }
                     }
                 }
             }
 
-            // Step 3: Download / Play / Share / Drive Actions for Generated MP4
+            // Step 3: Ready Actions
             val latestMp4Path = proj.renderedMp4Path.ifBlank { proj.renderedPreviewPath }
             if (latestMp4Path.isNotBlank() && File(latestMp4Path).exists()) {
                 item(key = "studio_ready_actions") {
@@ -657,21 +931,11 @@ fun StickmanStudioTab(
                             .fillMaxWidth()
                             .testTag("stickman_video_ready_card"),
                     ) {
-                        Column(
-                            modifier = Modifier.padding(14.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
+                        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             Text(
                                 text = "3. Video listo (${"%.1f".format(Locale.US, mp4.length() / (1024f * 1024f))} MB)",
                                 style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
                                 color = EmeraldVerified,
-                            )
-                            Text(
-                                text = mp4.name,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
                             )
                             Row(
                                 modifier = Modifier
@@ -679,41 +943,32 @@ fun StickmanStudioTab(
                                     .horizontalScroll(rememberScrollState()),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
-                                Button(
-                                    onClick = { playerFile = mp4 },
-                                    modifier = Modifier.testTag("stickman_watch_btn"),
-                                ) {
+                                Button(onClick = { playerFile = mp4 }) {
                                     Icon(Icons.Outlined.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
                                     Spacer(Modifier.width(4.dp))
                                     Text("Ver aquí")
                                 }
-                                OutlinedButton(
-                                    onClick = { triggerSaveToGallery(mp4, proj.title) },
-                                    modifier = Modifier.testTag("stickman_save_gallery_btn"),
-                                ) {
+                                OutlinedButton(onClick = { triggerSaveToGallery(mp4, proj.title) }) {
                                     Icon(Icons.Outlined.Download, contentDescription = null, modifier = Modifier.size(18.dp))
                                     Spacer(Modifier.width(4.dp))
-                                    Text("Guardar en Galería")
+                                    Text("Galería")
                                 }
-                                OutlinedButton(
-                                    onClick = { StickmanVideoExporter.openVideoExternally(context, mp4) },
-                                ) {
+                                OutlinedButton(onClick = { StickmanVideoExporter.openVideoExternally(context, mp4) }) {
                                     Icon(Icons.Outlined.OpenInNew, contentDescription = null, modifier = Modifier.size(18.dp))
                                     Spacer(Modifier.width(4.dp))
                                     Text("Abrir")
                                 }
-                                OutlinedButton(
-                                    onClick = { StickmanVideoExporter.shareVideo(context, mp4) },
-                                ) {
+                                OutlinedButton(onClick = { StickmanVideoExporter.shareVideo(context, mp4) }) {
                                     Icon(Icons.Outlined.Share, contentDescription = null, modifier = Modifier.size(18.dp))
                                     Spacer(Modifier.width(4.dp))
                                     Text("Compartir")
                                 }
-                                if (localPrefs.driveBridgeConfig.isConfigured) {
+                                if (driveConfigured) {
                                     OutlinedButton(
                                         onClick = {
-                                            val art = artifacts.firstOrNull { it.filePath == mp4.absolutePath }
-                                            if (art != null) viewModel.uploadArtifactToDrive(art)
+                                            artifacts.firstOrNull { it.filePath == mp4.absolutePath }?.let {
+                                                viewModel.uploadArtifactToDrive(it)
+                                            }
                                         },
                                     ) {
                                         Icon(Icons.Outlined.CloudUpload, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -727,10 +982,10 @@ fun StickmanStudioTab(
                 }
             }
 
-            // Editable Scene Cards
+            // Scene Cards
             item(key = "scenes_header") {
                 Text(
-                    text = "Escenas del storyboard (toca el lápiz para ajustar)",
+                    text = "Escenas (${proj.scenes.size}) · toca el lápiz para editar o asignar fondo",
                     style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                     color = AntiqueSilver,
                 )
@@ -760,26 +1015,22 @@ fun StickmanStudioTab(
                                 maxLines = 3,
                                 overflow = TextOverflow.Ellipsis,
                             )
+                            val bgTag = if (scene.backgroundImagePath.isNotBlank()) " · Fondo adjunto" else ""
                             Text(
-                                text = "Pose: ${scene.pose.labelEs} · Objeto: ${scene.prop.labelEs} · SFX: ${scene.sfxCue}",
+                                text = "Pose: ${scene.pose.labelEs} · Objeto: ${scene.prop.labelEs}$bgTag",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
                         IconButton(onClick = { editingScene = scene }) {
-                            Icon(
-                                imageVector = Icons.Outlined.Edit,
-                                contentDescription = "Editar escena ${scene.index + 1}",
-                                tint = AntiqueSilver,
-                                modifier = Modifier.size(18.dp),
-                            )
+                            Icon(Icons.Outlined.Edit, contentDescription = "Editar escena ${scene.index + 1}", tint = AntiqueSilver, modifier = Modifier.size(18.dp))
                         }
                     }
                 }
             }
         }
 
-        // Saved Videos Library on Device
+        // Saved Videos Library with Delete Button
         if (savedVideos.isNotEmpty()) {
             item(key = "saved_videos_header") {
                 Spacer(Modifier.height(4.dp))
@@ -792,21 +1043,28 @@ fun StickmanStudioTab(
             items(savedVideos, key = { it.id }) { art ->
                 SavedVideoRow(
                     artifact = art,
-                    driveConfigured = localPrefs.driveBridgeConfig.isConfigured,
+                    driveConfigured = driveConfigured,
                     onWatch = { playerFile = File(art.filePath) },
                     onSaveGallery = { triggerSaveToGallery(File(art.filePath), art.title) },
                     onShare = { StickmanVideoExporter.shareVideo(context, File(art.filePath)) },
                     onUploadDrive = { viewModel.uploadArtifactToDrive(art) },
+                    onDelete = { deleteCandidate = art },
                 )
             }
         }
     }
 
-    // Scene Editor Dialog
     editingScene?.let { scene ->
+        val curProject = project
         EditSceneDialog(
             scene = scene,
+            uploadedImages = references.filter { it.isImage },
             onDismiss = { editingScene = null },
+            onGenerateAiBg = if (curProject != null) {
+                { targetScene ->
+                    viewModel.generateSceneBackground(curProject.style, targetScene, curProject.title)
+                }
+            } else null,
             onSave = { updated ->
                 project = project?.let { p ->
                     p.copy(scenes = p.scenes.map { if (it.id == updated.id) updated else it })
@@ -816,7 +1074,6 @@ fun StickmanStudioTab(
         )
     }
 
-    // In-App MP4 Video Player Dialog
     playerFile?.let { file ->
         VideoPlayerDialog(
             file = file,
@@ -825,6 +1082,77 @@ fun StickmanStudioTab(
             onOpenExternal = { StickmanVideoExporter.openVideoExternally(context, file) },
         )
     }
+
+    deleteCandidate?.let { target ->
+        ConfirmDeleteArtifactDialog(
+            title = target.title,
+            kindLabel = "video",
+            onDismiss = { deleteCandidate = null },
+            onConfirm = {
+                if (project?.renderedMp4Path == target.filePath) {
+                    project = project?.copy(renderedMp4Path = "")
+                }
+                if (project?.renderedPreviewPath == target.filePath) {
+                    project = project?.copy(renderedPreviewPath = "")
+                }
+                viewModel.deleteArtifact(target)
+                deleteCandidate = null
+            },
+        )
+    }
+}
+
+@Composable
+private fun StyleChip(
+    style: StickmanStyle,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    FilterChip(
+        selected = selected,
+        onClick = onClick,
+        label = { Text("${style.code} · ${style.labelEs}", style = MaterialTheme.typography.labelSmall) },
+        colors = FilterChipDefaults.filterChipColors(
+            selectedContainerColor = AntiqueGold.copy(alpha = 0.2f),
+            selectedLabelColor = AntiqueGold,
+        ),
+        modifier = Modifier.testTag("stickman_style_${style.code.lowercase(Locale.ROOT)}"),
+    )
+}
+
+private suspend fun copyUriToStudioReference(
+    context: android.content.Context,
+    uri: Uri,
+    forceImage: Boolean,
+): StudioReferenceAttachment? = withContext(Dispatchers.IO) {
+    runCatching {
+        val (name, _) = DocumentExtractor.readFileInfo(context, uri)
+        val mime = context.contentResolver.getType(uri).orEmpty().ifBlank {
+            if (forceImage) "image/jpeg" else "application/octet-stream"
+        }
+        val isImage = forceImage || mime.startsWith("image/")
+        val refDir = File(context.applicationContext.filesDir, "enoc_studio_refs").apply { if (!exists()) mkdirs() }
+        val safeName = name.replace(Regex("[^a-zA-Z0-9._-]"), "_").takeLast(48)
+        val destFile = File(refDir, "${System.currentTimeMillis()}_$safeName")
+
+        context.contentResolver.openInputStream(uri)?.use { input ->
+            FileOutputStream(destFile).use { output -> input.copyTo(output) }
+        } ?: return@runCatching null
+
+        val extractedText = if (!isImage) {
+            DocumentExtractor.extractChatAttachment(context, uri).getOrNull()?.extractedText.orEmpty().take(4_000)
+        } else {
+            ""
+        }
+
+        StudioReferenceAttachment(
+            fileName = name,
+            mimeType = mime,
+            isImage = isImage,
+            localPath = destFile.absolutePath,
+            extractedText = extractedText,
+        )
+    }.getOrNull()
 }
 
 private fun resolveSceneAtTime(scenes: List<StickmanScene>, timeSec: Float): Pair<StickmanScene, Float> {
@@ -859,6 +1187,7 @@ private fun SavedVideoRow(
     onSaveGallery: () -> Unit,
     onShare: () -> Unit,
     onUploadDrive: () -> Unit,
+    onDelete: () -> Unit,
 ) {
     Surface(
         shape = RoundedCornerShape(14.dp),
@@ -867,11 +1196,12 @@ private fun SavedVideoRow(
         modifier = Modifier.fillMaxWidth(),
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+            modifier = Modifier.padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
         ) {
             Icon(Icons.Outlined.Movie, contentDescription = null, tint = AntiqueGold, modifier = Modifier.size(20.dp))
+            Spacer(Modifier.width(4.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = artifact.title,
@@ -899,6 +1229,12 @@ private fun SavedVideoRow(
                     Icon(Icons.Outlined.CloudUpload, contentDescription = "Subir a Google Drive", tint = AntiqueGold, modifier = Modifier.size(19.dp))
                 }
             }
+            IconButton(
+                onClick = onDelete,
+                modifier = Modifier.testTag("studio_delete_video_${artifact.id}"),
+            ) {
+                Icon(Icons.Outlined.DeleteOutline, contentDescription = "Eliminar video", tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(19.dp))
+            }
         }
     }
 }
@@ -906,14 +1242,19 @@ private fun SavedVideoRow(
 @Composable
 private fun EditSceneDialog(
     scene: StickmanScene,
+    uploadedImages: List<StudioReferenceAttachment>,
     onDismiss: () -> Unit,
+    onGenerateAiBg: (suspend (StickmanScene) -> String?)?,
     onSave: (StickmanScene) -> Unit,
 ) {
+    val scope = rememberCoroutineScope()
     var headline by remember { mutableStateOf(scene.headline) }
     var narration by remember { mutableStateOf(scene.narration) }
     var pose by remember { mutableStateOf(scene.pose) }
     var prop by remember { mutableStateOf(scene.prop) }
-    var durationSec by remember { mutableStateOf(scene.durationSec.toInt().coerceIn(3, 12)) }
+    var durationSec by remember { mutableStateOf(scene.durationSec.toInt().coerceIn(3, 35)) }
+    var bgPath by remember { mutableStateOf(scene.backgroundImagePath) }
+    var isGenBg by remember { mutableStateOf(false) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -934,27 +1275,62 @@ private fun EditSceneDialog(
                     maxLines = 4,
                 )
                 Text("Pose", style = MaterialTheme.typography.labelSmall)
-                Row(
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
+                Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     StickmanPose.entries.forEach { p ->
                         FilterChip(selected = p == pose, onClick = { pose = p }, label = { Text(p.labelEs, style = MaterialTheme.typography.labelSmall) })
                     }
                 }
                 Text("Objeto", style = MaterialTheme.typography.labelSmall)
-                Row(
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
+                Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     StickmanProp.entries.forEach { pr ->
                         FilterChip(selected = pr == prop, onClick = { prop = pr }, label = { Text(pr.labelEs, style = MaterialTheme.typography.labelSmall) })
                     }
                 }
                 Text("Duración: ${durationSec}s", style = MaterialTheme.typography.labelSmall)
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    listOf(4, 5, 6, 8, 10).forEach { d ->
+                Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf(4, 6, 10, 15, 20, 25).forEach { d ->
                         FilterChip(selected = d == durationSec, onClick = { durationSec = d }, label = { Text("${d}s", style = MaterialTheme.typography.labelSmall) })
+                    }
+                }
+                if (uploadedImages.isNotEmpty() || onGenerateAiBg != null) {
+                    Text("Fondo de escena", style = MaterialTheme.typography.labelSmall)
+                    Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        FilterChip(
+                            selected = bgPath.isBlank(),
+                            onClick = { bgPath = "" },
+                            label = { Text("Estilo puro", style = MaterialTheme.typography.labelSmall) },
+                        )
+                        uploadedImages.forEach { img ->
+                            FilterChip(
+                                selected = bgPath == img.localPath,
+                                onClick = { bgPath = img.localPath },
+                                label = { Text(img.fileName.take(14), style = MaterialTheme.typography.labelSmall) },
+                            )
+                        }
+                    }
+                    if (onGenerateAiBg != null) {
+                        OutlinedButton(
+                            onClick = {
+                                scope.launch {
+                                    isGenBg = true
+                                    val generated = onGenerateAiBg(scene.copy(headline = headline, narration = narration))
+                                    if (generated != null) bgPath = generated
+                                    isGenBg = false
+                                }
+                            },
+                            enabled = !isGenBg,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            if (isGenBg) {
+                                CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
+                                Spacer(Modifier.width(6.dp))
+                                Text("Generando fondo IA…")
+                            } else {
+                                Icon(Icons.Outlined.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Generar fondo IA (Nano Banana)")
+                            }
+                        }
                     }
                 }
             }
@@ -970,12 +1346,11 @@ private fun EditSceneDialog(
                             pose = pose,
                             prop = prop,
                             durationSec = durationSec.toFloat(),
+                            backgroundImagePath = bgPath,
                         )
                     )
                 }
-            ) {
-                Text("Guardar")
-            }
+            ) { Text("Guardar") }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) { Text("Cancelar") }
@@ -1002,10 +1377,7 @@ private fun VideoPlayerDialog(
                 .fillMaxWidth()
                 .padding(16.dp),
         ) {
-            Column(
-                modifier = Modifier.padding(12.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
+            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -1045,19 +1417,16 @@ private fun VideoPlayerDialog(
                         modifier = Modifier.fillMaxSize(),
                     )
                 }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(onClick = onSaveGallery, modifier = Modifier.weight(1f)) {
                         Icon(Icons.Outlined.Download, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("Guardar en Galería")
+                        Text("Galería")
                     }
                     OutlinedButton(onClick = onOpenExternal, modifier = Modifier.weight(1f)) {
                         Icon(Icons.Outlined.OpenInNew, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("Reproducir fuera")
+                        Text("Abrir fuera")
                     }
                 }
             }
