@@ -75,6 +75,8 @@ data class LocalTriadQueueState(
     val sharedLibraryCount: Int = 0,
     val sharedInstructionsCount: Int = 0,
     val contextUpdatedAtMs: Long = 0L,
+    val lastConsolidationSummary: String = "",
+    val lastConsolidationAtMs: Long = 0L,
 ) {
     val pendingTasks: List<LocalTriadTask>
         get() = tasks.filter { it.status != LocalTriadTaskStatus.COMPLETED }
@@ -301,6 +303,26 @@ class LocalTriadTaskStore(private val context: Context) {
         }
     }
 
+    /**
+     * Read-only sleep-time consolidation pass (`agent-memory` pattern).
+     * Audits active memories in the shared snapshot for near-duplicates and themes
+     * without deleting any user-authored record silently.
+     */
+    fun runSleepTimeConsolidation(): MemoryConsolidationReport {
+        return synchronized(FILE_LOCK) {
+            val ctx = readContextFileLocked()
+            val report = AgentMemoryRuntime.consolidateSleepTime(ctx.memories)
+            val current = readQueueFileLocked()
+            val updated = current.copy(
+                lastConsolidationSummary = report.summaryEs,
+                lastConsolidationAtMs = report.executedAtMs,
+            )
+            writeQueueFileLocked(updated)
+            _state.value = mergeWithContextStats(updated).copy(isRunningNow = _state.value.isRunningNow)
+            report
+        }
+    }
+
     fun readPendingTasksSnapshot(): List<LocalTriadTask> =
         synchronized(FILE_LOCK) {
             readQueueFileLocked().tasks
@@ -372,6 +394,8 @@ class LocalTriadTaskStore(private val context: Context) {
                 notifyOnComplete = root.optBoolean("notifyOnComplete", true),
                 lastRoundAtMs = root.optLong("lastRoundAtMs", 0L),
                 lastRoundProcessedCount = root.optInt("lastRoundProcessedCount", 0),
+                lastConsolidationSummary = root.optString("lastConsolidationSummary"),
+                lastConsolidationAtMs = root.optLong("lastConsolidationAtMs", 0L),
             )
         } catch (e: Exception) {
             Log.w(TAG, "Failed reading local triad tasks JSON", e)
@@ -411,6 +435,8 @@ class LocalTriadTaskStore(private val context: Context) {
                 put("notifyOnComplete", queue.notifyOnComplete)
                 put("lastRoundAtMs", queue.lastRoundAtMs)
                 put("lastRoundProcessedCount", queue.lastRoundProcessedCount)
+                put("lastConsolidationSummary", queue.lastConsolidationSummary)
+                put("lastConsolidationAtMs", queue.lastConsolidationAtMs)
                 put("tasks", arr)
             }
             atomicWriteText(File(appContext.filesDir, TASKS_FILE), root.toString())
@@ -582,6 +608,21 @@ object LocalTriadTaskRunner {
             wikiArticles = wikiArticles,
         )
 
+        val progressiveIndex = AgentMemoryRuntime.buildProgressiveIndex(
+            query = combinedQuery,
+            projects = projects,
+            libraryDocs = docs,
+            memories = if (task.useInstructions) shared.memories else emptyList(),
+            wikiArticles = wikiArticles,
+            limit = 8,
+        )
+
+        val deepGraphReport = DeepGraphLoopEngine.runFiveStepLoop(
+            query = combinedQuery,
+            analysis = analysis,
+            graph = graph,
+        )
+
         val queryTokens = tokenizeForMatch(combinedQuery)
         val matchedMemories = if (task.useInstructions) {
             shared.memories.filter { mem ->
@@ -616,6 +657,16 @@ object LocalTriadTaskRunner {
             appendLine("_Ejecutada por **$executedBy** · 100% local (${analysis.latencyMs} ms · ${analysis.totalMicroNodesExecuted} micro-nodos)_")
             appendLine()
             appendLine(baseMarkdown)
+            if (progressiveIndex.isNotEmpty()) {
+                appendLine()
+                appendLine("### Índice progresivo agent-memory (L0 → L1)")
+                progressiveIndex.forEach { entry ->
+                    val outline = if (entry.outlineL1.isNotEmpty()) " · [${entry.outlineL1.joinToString(" / ")}]" else ""
+                    appendLine("- **${entry.sourceKind}** `${entry.path}`: ${entry.abstractLine}$outline")
+                }
+            }
+            appendLine()
+            appendLine(deepGraphReport.toMarkdownSection())
             if (task.useInstructions && (shared.instructionsText.isNotBlank() || matchedMemories.isNotEmpty() || matchedCommands.isNotEmpty() || harnessSnippet.isNotBlank())) {
                 appendLine()
                 appendLine("### Memoria compartida e Instrucciones aplicadas")
@@ -655,9 +706,13 @@ object LocalTriadTaskRunner {
             if (graph.crossSourceBridges > 0) "${graph.crossSourceBridges} puentes LightRAG" else ""
         }
 
-        val traceSummary = analysis.organTraces.joinToString(" | ") {
-            "${it.organName.substringBefore("—").trim()} (${it.microNodeCodes.size})"
-        }.ifBlank { "3 órganos · 9 micro-nodos" }
+        val traceSummary = buildString {
+            val base = analysis.organTraces.joinToString(" | ") {
+                "${it.organName.substringBefore("—").trim()} (${it.microNodeCodes.size})"
+            }.ifBlank { "3 órganos · 9 micro-nodos" }
+            append(base)
+            append(" · DeepGraph ${deepGraphReport.confidencePercent}%")
+        }
 
         val completed = task.copy(
             status = LocalTriadTaskStatus.COMPLETED,

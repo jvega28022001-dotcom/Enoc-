@@ -77,6 +77,7 @@ import com.example.data.LocalWikiArticle
 import com.example.data.LocalWikiSnapshot
 import com.example.data.LocalWikipediaStore
 import com.example.data.MemoryCategory
+import com.example.data.MemoryConsolidationReport
 import com.example.data.MemoryItem
 import com.example.data.OssuCurriculumStore
 import com.example.data.OssuProgressState
@@ -204,6 +205,8 @@ class EnocViewModel(
 
     val localTriadTaskStore = LocalTriadTaskStore(appContext)
     val localTriadQueueState: StateFlow<LocalTriadQueueState> = localTriadTaskStore.state
+    private val _lastMemoryConsolidation = MutableStateFlow<MemoryConsolidationReport?>(null)
+    val lastMemoryConsolidation: StateFlow<MemoryConsolidationReport?> = _lastMemoryConsolidation.asStateFlow()
 
     private val skillsStore = EnocSkillsStore(appContext)
     val skillsState: StateFlow<SkillsHubState> = skillsStore.state
@@ -340,6 +343,36 @@ class EnocViewModel(
                 showMessage("Awesome LLM sincronizado: $count agent skills (Apache-2.0 · solo texto)")
             }.onFailure { err ->
                 showMessage(err.localizedMessage ?: "No se pudo consultar awesome-llm-apps")
+            }
+        }
+    }
+
+    fun refreshDeerFlowSkillsCatalog() {
+        if (!NetworkMonitor.currentStatus(appContext).isOnline) {
+            showMessage("Sin conexión para consultar bytedance/deer-flow.")
+            return
+        }
+        viewModelScope.launch {
+            val res = skillsStore.refreshDeerFlowSkillsCatalog()
+            res.onSuccess { count ->
+                showMessage("DeerFlow sincronizado: $count skills (MIT · solo texto)")
+            }.onFailure { err ->
+                showMessage(err.localizedMessage ?: "No se pudo consultar bytedance/deer-flow")
+            }
+        }
+    }
+
+    fun refreshContentSkillsCatalog() {
+        if (!NetworkMonitor.currentStatus(appContext).isOnline) {
+            showMessage("Sin conexión para consultar blotato/contentskills.")
+            return
+        }
+        viewModelScope.launch {
+            val res = skillsStore.refreshContentSkillsCatalog()
+            res.onSuccess { count ->
+                showMessage("ContentSkills sincronizado: $count playbooks (MIT · solo texto)")
+            }.onFailure { err ->
+                showMessage(err.localizedMessage ?: "No se pudo consultar blotato/contentskills")
             }
         }
     }
@@ -846,6 +879,17 @@ class EnocViewModel(
                 val st = localTriadQueueState.value
                 showMessage("Tríada Local: ${st.pendingTasks.size} pendientes · ${st.completedTasks.size} realizadas")
             }
+        }
+    }
+
+    fun runMemoryConsolidationNow() {
+        viewModelScope.launch {
+            val report = withContext(Dispatchers.IO) {
+                pushLatestSharedContextSync()
+                localTriadTaskStore.runSleepTimeConsolidation()
+            }
+            _lastMemoryConsolidation.value = report
+            showMessage("agent-memory: ${report.summaryEs}")
         }
     }
 

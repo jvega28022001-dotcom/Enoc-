@@ -26,6 +26,11 @@ private const val ADK_RECIPES_CORE_API = "https://api.github.com/repos/google/ad
 private const val ADK_RECIPES_RAW_BASE = "https://raw.githubusercontent.com/google/adk-recipes/main/"
 private const val AWESOME_LLM_SKILLS_API = "https://api.github.com/repos/Shubhamsaboo/awesome-llm-apps/contents/agent_skills"
 private const val AWESOME_LLM_RAW_BASE = "https://raw.githubusercontent.com/Shubhamsaboo/awesome-llm-apps/main/"
+private const val DEER_FLOW_SKILLS_API = "https://api.github.com/repos/bytedance/deer-flow/contents/skills/public"
+private const val DEER_FLOW_SKILLS_FALLBACK_API = "https://api.github.com/repos/bytedance/deer-flow/contents/skills"
+private const val DEER_FLOW_RAW_BASE = "https://raw.githubusercontent.com/bytedance/deer-flow/main/"
+private const val CONTENT_SKILLS_API = "https://api.github.com/repos/blotato/contentskills/contents"
+private const val CONTENT_SKILLS_RAW_BASE = "https://raw.githubusercontent.com/blotato/contentskills/main/"
 private const val PROMPTS_CHAT_CSV_URL = "https://raw.githubusercontent.com/f/awesome-chatgpt-prompts/main/prompts.csv"
 
 /**
@@ -321,6 +326,156 @@ class EnocSkillsStore(private val context: Context) {
     }
 
     /**
+     * Fetches plain-text `SKILL.md` playbooks from `bytedance/deer-flow` (MIT).
+     * Strictly text-only: never downloads Python code or executes external scripts.
+     */
+    suspend fun refreshDeerFlowSkillsCatalog(): Result<Int> = withContext(Dispatchers.IO) {
+        _state.value = _state.value.copy(isLoadingCatalog = true, catalogError = null)
+        try {
+            val apiTargets = listOf(DEER_FLOW_SKILLS_API, DEER_FLOW_SKILLS_FALLBACK_API)
+            val collected = mutableListOf<RemoteSkillEntry>()
+            for (apiUrl in apiTargets) {
+                val raw = runCatching { fetchText(apiUrl, timeoutMs = 15_000) }.getOrNull() ?: continue
+                val arr = runCatching { JSONArray(raw) }.getOrNull() ?: continue
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val type = obj.optString("type")
+                    val name = obj.optString("name").trim()
+                    val repoPath = obj.optString("path").trim()
+                    if (name.isBlank() || name.startsWith(".") || repoPath.isBlank()) continue
+                    if (type == "dir") {
+                        val pretty = name.replace('-', ' ').replace('_', ' ')
+                            .replaceFirstChar { it.titlecase(Locale.getDefault()) }
+                        val skillPath = "$repoPath/SKILL.md"
+                        collected.add(
+                            RemoteSkillEntry(
+                                id = "deerflow_${slugify(name)}",
+                                name = pretty.take(80),
+                                category = "DeerFlow",
+                                description = "Skill textual de bytedance/deer-flow (MIT · sin scripts ejecutables).",
+                                rawUrl = DEER_FLOW_RAW_BASE + skillPath,
+                                repoPath = skillPath,
+                                sourceCollection = "bytedance/deer-flow",
+                            )
+                        )
+                    } else if (type == "file" && name.endsWith(".md", ignoreCase = true) && !name.equals("README.md", ignoreCase = true)) {
+                        val pretty = name.removeSuffix(".md").replace('-', ' ').replace('_', ' ')
+                            .replaceFirstChar { it.titlecase(Locale.getDefault()) }
+                        collected.add(
+                            RemoteSkillEntry(
+                                id = "deerflow_${slugify(name.removeSuffix(".md"))}",
+                                name = pretty.take(80),
+                                category = "DeerFlow",
+                                description = "Playbook Markdown de bytedance/deer-flow (MIT · solo texto).",
+                                rawUrl = DEER_FLOW_RAW_BASE + repoPath,
+                                repoPath = repoPath,
+                                sourceCollection = "bytedance/deer-flow",
+                            )
+                        )
+                    }
+                }
+                if (collected.isNotEmpty()) break
+            }
+            if (collected.isEmpty()) {
+                throw IllegalStateException("No se encontraron skills públicas en bytedance/deer-flow.")
+            }
+            val merged = LinkedHashMap<String, RemoteSkillEntry>()
+            collected.forEach { merged[it.id] = it }
+            _state.value.remoteCatalog.forEach { merged.putIfAbsent(it.id, it) }
+            val list = merged.values.toList()
+            val nowMs = System.currentTimeMillis()
+            val summary = "DeerFlow (${collected.size}) · Total catálogo: ${list.size}"
+            saveCatalogCacheToDisk(list, nowMs, summary)
+            _state.value = _state.value.copy(
+                remoteCatalog = list,
+                isLoadingCatalog = false,
+                catalogLastUpdatedMs = nowMs,
+                catalogSourceSummary = summary,
+                catalogError = null,
+            )
+            Result.success(collected.size)
+        } catch (e: Exception) {
+            val msg = e.localizedMessage ?: "Error al consultar bytedance/deer-flow"
+            _state.value = _state.value.copy(isLoadingCatalog = false, catalogError = msg)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Fetches plain-text content creation `SKILL.md` playbooks from `blotato/contentskills` (MIT).
+     * Strictly text-only: zero code execution or remote binaries.
+     */
+    suspend fun refreshContentSkillsCatalog(): Result<Int> = withContext(Dispatchers.IO) {
+        _state.value = _state.value.copy(isLoadingCatalog = true, catalogError = null)
+        try {
+            val raw = fetchText(CONTENT_SKILLS_API, timeoutMs = 15_000)
+            val arr = JSONArray(raw)
+            val collected = mutableListOf<RemoteSkillEntry>()
+            val ignoredNames = setOf("LICENSE", "README.md", ".gitignore", ".github", "assets", "images", "docs")
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val type = obj.optString("type")
+                val name = obj.optString("name").trim()
+                val repoPath = obj.optString("path").trim()
+                if (name.isBlank() || name.startsWith(".") || name in ignoredNames || repoPath.isBlank()) continue
+                if (type == "dir") {
+                    val pretty = name.replace('-', ' ').replace('_', ' ')
+                        .replaceFirstChar { it.titlecase(Locale.getDefault()) }
+                    val skillPath = "$repoPath/SKILL.md"
+                    collected.add(
+                        RemoteSkillEntry(
+                            id = "cskill_${slugify(name)}",
+                            name = pretty.take(80),
+                            category = "ContentSkills",
+                            description = "Playbook de contenido de blotato/contentskills (MIT · solo texto).",
+                            rawUrl = CONTENT_SKILLS_RAW_BASE + skillPath,
+                            repoPath = skillPath,
+                            sourceCollection = "blotato/contentskills",
+                        )
+                    )
+                } else if (type == "file" && name.endsWith(".md", ignoreCase = true)) {
+                    val clean = name.removeSuffix(".md")
+                    val pretty = clean.replace('-', ' ').replace('_', ' ')
+                        .replaceFirstChar { it.titlecase(Locale.getDefault()) }
+                    collected.add(
+                        RemoteSkillEntry(
+                            id = "cskill_${slugify(clean)}",
+                            name = pretty.take(80),
+                            category = "ContentSkills",
+                            description = "Playbook Markdown de blotato/contentskills (MIT · solo texto).",
+                            rawUrl = CONTENT_SKILLS_RAW_BASE + repoPath,
+                            repoPath = repoPath,
+                            sourceCollection = "blotato/contentskills",
+                        )
+                    )
+                }
+            }
+            if (collected.isEmpty()) {
+                throw IllegalStateException("No se encontraron playbooks en blotato/contentskills.")
+            }
+            val merged = LinkedHashMap<String, RemoteSkillEntry>()
+            collected.forEach { merged[it.id] = it }
+            _state.value.remoteCatalog.forEach { merged.putIfAbsent(it.id, it) }
+            val list = merged.values.toList()
+            val nowMs = System.currentTimeMillis()
+            val summary = "ContentSkills (${collected.size}) · Total catálogo: ${list.size}"
+            saveCatalogCacheToDisk(list, nowMs, summary)
+            _state.value = _state.value.copy(
+                remoteCatalog = list,
+                isLoadingCatalog = false,
+                catalogLastUpdatedMs = nowMs,
+                catalogSourceSummary = summary,
+                catalogError = null,
+            )
+            Result.success(collected.size)
+        } catch (e: Exception) {
+            val msg = e.localizedMessage ?: "Error al consultar blotato/contentskills"
+            _state.value = _state.value.copy(isLoadingCatalog = false, catalogError = msg)
+            Result.failure(e)
+        }
+    }
+
+    /**
      * Fetches curated natural conversational personas from `f/prompts.chat` (`awesome-chatgpt-prompts`, CC0).
      * Caches parsed plain-text Markdown personas locally under `filesDir/enoc_prompts_chat/` (zero executable code).
      */
@@ -493,22 +648,30 @@ class EnocSkillsStore(private val context: Context) {
             val isAnthropic = entry.sourceCollection == "anthropics/skills" || entry.id.startsWith("anthropic_")
             val isAdkRecipes = entry.sourceCollection == "google/adk-recipes" || entry.id.startsWith("adk_")
             val isAwesomeLlm = entry.sourceCollection == "Shubhamsaboo/awesome-llm-apps" || entry.id.startsWith("awllm_")
+            val isDeerFlow = entry.sourceCollection == "bytedance/deer-flow" || entry.id.startsWith("deerflow_")
+            val isContentSkills = entry.sourceCollection == "blotato/contentskills" || entry.id.startsWith("cskill_")
             val skillId = when {
                 isAnthropic -> "anthropic_${slugify(entry.id.removePrefix("anthropic_"))}"
                 isAdkRecipes -> "adk_${slugify(entry.id.removePrefix("adk_"))}"
                 isAwesomeLlm -> "awllm_${slugify(entry.id.removePrefix("awllm_"))}"
+                isDeerFlow -> "deerflow_${slugify(entry.id.removePrefix("deerflow_"))}"
+                isContentSkills -> "cskill_${slugify(entry.id.removePrefix("cskill_"))}"
                 else -> "muse_${slugify(entry.id)}"
             }
             val resolvedSource = when {
                 isAnthropic -> SkillSource.ANTHROPIC_SKILLS
                 isAdkRecipes -> SkillSource.ADK_RECIPES
                 isAwesomeLlm -> SkillSource.AWESOME_LLM_APPS
+                isDeerFlow -> SkillSource.DEER_FLOW
+                isContentSkills -> SkillSource.CONTENT_SKILLS
                 else -> SkillSource.COMMUNITY_MUSE
             }
             val resolvedAttribution = when {
                 isAnthropic -> "anthropics/skills (agentskills.io · solo texto)"
                 isAdkRecipes -> "google/adk-recipes (Apache-2.0 · solo texto)"
                 isAwesomeLlm -> "Shubhamsaboo/awesome-llm-apps (Apache-2.0 · solo texto)"
+                isDeerFlow -> "bytedance/deer-flow (MIT · solo texto)"
+                isContentSkills -> "blotato/contentskills (MIT · solo texto)"
                 else -> "awesome-muse-skills (MIT)"
             }
             val parsed = parseSkillMarkdown(

@@ -5,6 +5,8 @@ enum class SkillSource(val labelEs: String) {
     ANTHROPIC_SKILLS("Anthropic · agentskills.io"),
     ADK_RECIPES("ADK Recipes · Apache-2.0"),
     AWESOME_LLM_APPS("Awesome LLM · Apache-2.0"),
+    DEER_FLOW("DeerFlow · MIT"),
+    CONTENT_SKILLS("ContentSkills · MIT"),
     COMMUNITY_MUSE("Muse Hub · MIT"),
     BOOK_TO_SKILL("Documento → Skill"),
     CUSTOM("Propia"),
@@ -1146,5 +1148,103 @@ object BundledEnocSkills {
                 *Nota: Enoc renderiza MP4 nativo en Android en el Estudio; este código sirve si deseas render extra en PC.*
             """.trimIndent(),
         ),
+        EnocSkill(
+            id = "enoc_nano_skill",
+            trigger = "/nano",
+            name = "Nano Skill (Síntesis Ejecutiva)",
+            category = "Productividad",
+            description = "Compacta ideas, notas o documentos extensos en pasos accionables de una pantalla con prioridades claras (inspirado en nanolize).",
+            source = SkillSource.BUNDLED_ES,
+            attribution = "Enoc · Inspirado en nanolize/nano-skill (Apache-2.0)",
+            license = "Apache-2.0",
+            compatibility = "agentskills.io · solo texto",
+            markdownBody = """
+                ---
+                name: Nano Skill
+                category: Productividad
+                license: Apache-2.0
+                ---
+                # Síntesis Ejecutiva Compacta (/nano)
+                Transforma el contenido dado en una ficha de lectura rápida:
+                1. **Idea central** (máx. 20 palabras).
+                2. **3 a 5 acciones concretas** ordenadas por impacto (`[P1]`, `[P2]`, `[P3]`).
+                3. **Riesgo o dato faltante** en una sola línea.
+                4. **Siguiente paso inmediato** realizable en menos de 10 minutos.
+            """.trimIndent(),
+        ),
+        EnocSkill(
+            id = "enoc_nano_video",
+            trigger = "/nano-video",
+            name = "Nano Code2Video (Storyboard Técnico)",
+            category = "Video/Guion",
+            description = "Convierte un tema o fragmento de código en guion visual por escenas con narración, ritmo y gráficos limpios (Apache-2.0).",
+            source = SkillSource.BUNDLED_ES,
+            attribution = "Enoc · Inspirado en nanolize/nano-code2video (Apache-2.0)",
+            license = "Apache-2.0",
+            compatibility = "Solo texto · Compatible con Estudio Enoc",
+            markdownBody = """
+                ---
+                name: Nano Code2Video
+                category: Video/Guion
+                license: Apache-2.0
+                ---
+                # Storyboard Visual Nano (/nano-video)
+                Entrega un guion de video breve (30–60 s) estructurado en tabla:
+                | Escena | Segundos | Visual en pantalla | Voz en off (natural) |
+                - Abre con un **gancho de 3 segundos**.
+                - Usa **frases cortas** que respiren al narrarlas.
+                - Señala el **texto exacto** que aparecerá en pantalla y la transición.
+                - Termina con un **resumen memorable** de una frase.
+            """.trimIndent(),
+        ),
+        EnocSkill(
+            id = "enoc_deer_flow",
+            trigger = "/deer-flow",
+            name = "Super-Agente DeerFlow (Flujo Profundo)",
+            category = "Investigación",
+            description = "Planifica tareas complejas en etapas (Planificar → Investigar → Contrastar → Entregar) con citas verificadas (bytedance/deer-flow MIT).",
+            source = SkillSource.BUNDLED_ES,
+            attribution = "Enoc · Patrón bytedance/deer-flow (MIT)",
+            license = "MIT",
+            compatibility = "agentskills.io · solo texto",
+            markdownBody = """
+                ---
+                name: Super-Agente DeerFlow
+                category: Investigación
+                license: MIT
+                ---
+                # Flujo Multi-Etapa DeerFlow (/deer-flow)
+                Antes de redactar la respuesta final, ejecuta y muestra:
+                1. **Plan de investigación:** 3–5 sub-preguntas ordenadas.
+                2. **Recolección y contraste:** qué evidencia respalda cada punto y qué fuentes coinciden o discrepan.
+                3. **Autocrítica breve:** qué vacío, sesgo o supuesto queda abierto.
+                4. **Entregable limpio:** síntesis clara en español con lista final de fuentes verificadas.
+            """.trimIndent(),
+        ),
+        EnocSkill(
+            id = "enoc_reel_kit",
+            trigger = "/reel-kit",
+            name = "Reel Kit (Contenido & Guiones Virales)",
+            category = "Video/Guion",
+            description = "Genera 3 ganchos, guion de Reel/Short, subtítulos clave y llamado a la acción listo para publicar (blotato/contentskills MIT).",
+            source = SkillSource.BUNDLED_ES,
+            attribution = "Enoc · Patrón blotato/contentskills (MIT)",
+            license = "MIT",
+            compatibility = "agentskills.io · solo texto",
+            markdownBody = """
+                ---
+                name: Reel Kit
+                category: Video/Guion
+                license: MIT
+                ---
+                # Kit de Contenido Breve (/reel-kit)
+                Produce un paquete listo para grabar o publicar:
+                1. **3 ganchos alternativos** (curiosidad, dato sorprendente, error común).
+                2. **Guion hablado (35–50 s)** dividido en Gancho → Desarrollo → Giro/Valor → Cierre.
+                3. **Texto en pantalla / subtítulos** por bloque.
+                4. **Descripción breve y 5 etiquetas** relevantes sin relleno.
+            """.trimIndent(),
+        ),
     )
 }
+

@@ -294,6 +294,32 @@ fun SkillsHubTabContent(
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(
+                            onClick = { viewModel.refreshDeerFlowSkillsCatalog() },
+                            enabled = !skillsState.isLoadingCatalog && isOnline,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("sync_deerflow_button"),
+                        ) {
+                            Icon(Icons.Outlined.CloudDownload, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("DeerFlow", maxLines = 1)
+                        }
+                        OutlinedButton(
+                            onClick = { viewModel.refreshContentSkillsCatalog() },
+                            enabled = !skillsState.isLoadingCatalog && isOnline,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("sync_contentskills_button"),
+                        ) {
+                            Icon(Icons.Outlined.CloudDownload, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("ContentSkills", maxLines = 1)
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(
                             onClick = {
                                 docToSkillLauncher.launch(
                                     arrayOf(
@@ -558,7 +584,7 @@ fun SkillsHubTabContent(
                 } else {
                     item(key = "remote_cap_note") {
                         Text(
-                            text = "Mostrando ${filteredRemote.size} coincidencias (Muse Hub, Anthropic, ADK Recipes y Awesome LLM · solo lectura textual).",
+                            text = "Mostrando ${filteredRemote.size} coincidencias (Muse Hub, Anthropic, ADK Recipes, Awesome LLM, DeerFlow y ContentSkills · solo texto).",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -568,6 +594,8 @@ fun SkillsHubTabContent(
                             entry.sourceCollection == "anthropics/skills" || entry.id.startsWith("anthropic_") -> entry.id in installedIds
                             entry.sourceCollection == "google/adk-recipes" || entry.id.startsWith("adk_") -> entry.id in installedIds
                             entry.sourceCollection == "Shubhamsaboo/awesome-llm-apps" || entry.id.startsWith("awllm_") -> entry.id in installedIds
+                            entry.sourceCollection == "bytedance/deer-flow" || entry.id.startsWith("deerflow_") -> entry.id in installedIds
+                            entry.sourceCollection == "blotato/contentskills" || entry.id.startsWith("cskill_") -> entry.id in installedIds
                             else -> "muse_${entry.id}" in installedIds
                         }
                         val isInstalling = skillsState.installingSkillId == entry.id
@@ -696,6 +724,8 @@ fun SkillsHubTabContent(
                         entry.sourceCollection == "anthropics/skills" || entry.id.startsWith("anthropic_") -> "Anthropic · agentskills.io"
                         entry.sourceCollection == "google/adk-recipes" || entry.id.startsWith("adk_") -> "ADK Recipes · Apache-2.0"
                         entry.sourceCollection == "Shubhamsaboo/awesome-llm-apps" || entry.id.startsWith("awllm_") -> "Awesome LLM · Apache-2.0"
+                        entry.sourceCollection == "bytedance/deer-flow" || entry.id.startsWith("deerflow_") -> "DeerFlow · MIT"
+                        entry.sourceCollection == "blotato/contentskills" || entry.id.startsWith("cskill_") -> "ContentSkills · MIT"
                         else -> "Muse Hub · MIT"
                     }
                     val sourceText = when {
@@ -705,6 +735,10 @@ fun SkillsHubTabContent(
                             "Fuente: google/adk-recipes · ${entry.repoPath} (Apache-2.0 · solo lectura textual)."
                         entry.sourceCollection == "Shubhamsaboo/awesome-llm-apps" || entry.id.startsWith("awllm_") ->
                             "Fuente: Shubhamsaboo/awesome-llm-apps · ${entry.repoPath} (Apache-2.0 · solo lectura textual)."
+                        entry.sourceCollection == "bytedance/deer-flow" || entry.id.startsWith("deerflow_") ->
+                            "Fuente: bytedance/deer-flow · ${entry.repoPath} (MIT · solo lectura textual)."
+                        entry.sourceCollection == "blotato/contentskills" || entry.id.startsWith("cskill_") ->
+                            "Fuente: blotato/contentskills · ${entry.repoPath} (MIT · solo lectura textual)."
                         else ->
                             "Fuente: aicodedecode/awesome-muse-skills · ${entry.repoPath} (solo lectura textual)."
                     }

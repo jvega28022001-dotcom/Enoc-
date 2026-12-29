@@ -37,6 +37,7 @@ class LocalTriadWorker(
         val queue = store.reloadFromDisk()
         val pending = store.readPendingTasksSnapshot().take(MAX_TASKS_PER_ROUND)
         if (pending.isEmpty()) {
+            runCatching { store.runSleepTimeConsolidation() }
             return Result.success()
         }
 
@@ -63,6 +64,7 @@ class LocalTriadWorker(
         if (completedCount > 0) {
             store.recordRoundSummary(completedCount)
         }
+        runCatching { store.runSleepTimeConsolidation() }
 
         if (completedCount > 0 && queue.notifyOnComplete) {
             val title = if (completedCount == 1) {
