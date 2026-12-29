@@ -60,6 +60,10 @@ class LocalTriadWorker(
             }
         }
 
+        if (completedCount > 0) {
+            store.recordRoundSummary(completedCount)
+        }
+
         if (completedCount > 0 && queue.notifyOnComplete) {
             val title = if (completedCount == 1) {
                 "Tríada Local completó una tarea"

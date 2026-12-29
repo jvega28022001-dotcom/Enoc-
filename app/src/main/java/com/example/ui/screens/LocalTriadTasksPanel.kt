@@ -66,6 +66,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.LocalTriadQueueState
 import com.example.data.LocalTriadTask
@@ -98,6 +100,9 @@ fun LocalTriadTasksPanel(
     var useInstructions by remember { mutableStateOf(true) }
 
     LaunchedEffect(Unit) {
+        viewModel.refreshLocalTriadQueue()
+    }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         viewModel.refreshLocalTriadQueue()
     }
 
@@ -312,7 +317,8 @@ private fun LocalTriadHeroCard(
                         color = MaterialTheme.colorScheme.secondary,
                     )
                     val lastLabel = if (queue.lastRoundAtMs > 0L) {
-                        "Última ronda: ${fmt.format(Date(queue.lastRoundAtMs))}"
+                        val suffix = if (queue.lastRoundProcessedCount > 0) " (${queue.lastRoundProcessedCount} tarea/s)" else ""
+                        "Última ronda: ${fmt.format(Date(queue.lastRoundAtMs))}$suffix"
                     } else {
                         "Listo para rondas automáticas"
                     }

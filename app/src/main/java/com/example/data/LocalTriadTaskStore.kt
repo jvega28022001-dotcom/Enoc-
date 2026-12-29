@@ -188,48 +188,61 @@ class LocalTriadTaskStore(private val context: Context) {
     }
 
     fun updateSharedContext(
-        projects: List<ProjectPage>,
-        libraryDocs: List<LibraryDocument>,
-        memories: List<MemoryItem>,
-        settings: UserSettings,
-        commands: List<CustomCommand>,
+        projects: List<ProjectPage>? = null,
+        libraryDocs: List<LibraryDocument>? = null,
+        memories: List<MemoryItem>? = null,
+        settings: UserSettings? = null,
+        commands: List<CustomCommand>? = null,
     ) {
-        val compactProjects = projects.take(MAX_PROJECTS_IN_SNAPSHOT).map { page ->
-            page.copy(content = page.content.take(MAX_PROJECT_CONTENT_CHARS))
-        }
-        val compactDocs = libraryDocs
-            .filter { it.enabledForAi && it.content.isNotBlank() }
-            .take(MAX_LIBRARY_IN_SNAPSHOT)
-            .map { doc ->
-                doc.copy(content = doc.content.take(MAX_LIBRARY_CONTENT_CHARS))
-            }
-        val memoryLines = memories
-            .filter { it.active && (it.title.isNotBlank() || it.content.isNotBlank()) }
-            .take(40)
-            .map { "${it.title.trim()}: ${it.content.trim()}".trim(':', ' ').take(400) }
-        val commandLines = commands
-            .filter { it.active && it.trigger.isNotBlank() }
-            .take(30)
-            .map { "${it.trigger} (${it.label}): ${it.instruction.take(260)}" }
-        val instructions = buildString {
-            if (settings.aboutMe.isNotBlank()) {
-                appendLine("Perfil/Contexto: ${settings.aboutMe.trim().take(800)}")
-            }
-            if (settings.responseStyle.isNotBlank()) {
-                append("Estilo preferido: ${settings.responseStyle.trim().take(400)}")
-            }
-        }.trim()
-
-        val snapshot = LocalTriadSharedContext(
-            projects = compactProjects,
-            libraryDocs = compactDocs,
-            memories = memoryLines,
-            instructionsText = instructions,
-            customCommands = commandLines,
-            updatedAtMs = System.currentTimeMillis(),
-        )
-
         synchronized(FILE_LOCK) {
+            val prev = readContextFileLocked()
+            val nextProjects = projects?.take(MAX_PROJECTS_IN_SNAPSHOT)?.map { page ->
+                page.copy(content = page.content.take(MAX_PROJECT_CONTENT_CHARS))
+            } ?: prev.projects
+            val nextDocs = libraryDocs
+                ?.filter { it.enabledForAi && it.content.isNotBlank() }
+                ?.take(MAX_LIBRARY_IN_SNAPSHOT)
+                ?.map { doc ->
+                    doc.copy(content = doc.content.take(MAX_LIBRARY_CONTENT_CHARS))
+                } ?: prev.libraryDocs
+            val nextMemories = memories
+                ?.filter { it.active && (it.title.isNotBlank() || it.content.isNotBlank()) }
+                ?.take(40)
+                ?.map { "${it.title.trim()}: ${it.content.trim()}".trim(':', ' ').take(400) }
+                ?: prev.memories
+            val nextCommands = commands
+                ?.filter { it.active && it.trigger.isNotBlank() }
+                ?.take(30)
+                ?.map { "${it.trigger} (${it.label}): ${it.instruction.take(260)}" }
+                ?: prev.customCommands
+            val nextInstructions = if (settings != null && (settings.aboutMe.isNotBlank() || settings.responseStyle.isNotBlank())) {
+                buildString {
+                    if (settings.aboutMe.isNotBlank()) {
+                        appendLine("Perfil/Contexto: ${settings.aboutMe.trim().take(800)}")
+                    }
+                    if (settings.responseStyle.isNotBlank()) {
+                        append("Estilo preferido: ${settings.responseStyle.trim().take(400)}")
+                    }
+                }.trim()
+            } else {
+                prev.instructionsText
+            }
+
+            // Skip writing if nothing is loaded yet and we already had nothing saved
+            if (projects == null && libraryDocs == null && memories == null && commands == null &&
+                nextInstructions == prev.instructionsText && prev.updatedAtMs > 0L
+            ) {
+                return
+            }
+
+            val snapshot = LocalTriadSharedContext(
+                projects = nextProjects,
+                libraryDocs = nextDocs,
+                memories = nextMemories,
+                instructionsText = nextInstructions,
+                customCommands = nextCommands,
+                updatedAtMs = System.currentTimeMillis(),
+            )
             writeContextFileLocked(snapshot)
             val current = readQueueFileLocked()
             _state.value = current.copy(
@@ -269,6 +282,19 @@ class LocalTriadTaskStore(private val context: Context) {
                 tasks = current.tasks.map { if (it.id == completed.id) completed else it },
                 lastRoundAtMs = now,
                 lastRoundProcessedCount = processedCountDelta,
+            )
+            writeQueueFileLocked(updated)
+            _state.value = mergeWithContextStats(updated).copy(isRunningNow = false)
+        }
+    }
+
+    fun recordRoundSummary(processedCount: Int) {
+        if (processedCount <= 0) return
+        synchronized(FILE_LOCK) {
+            val current = readQueueFileLocked()
+            val updated = current.copy(
+                lastRoundAtMs = System.currentTimeMillis(),
+                lastRoundProcessedCount = processedCount,
             )
             writeQueueFileLocked(updated)
             _state.value = mergeWithContextStats(updated).copy(isRunningNow = false)
@@ -580,16 +606,24 @@ object LocalTriadTaskRunner {
             language = language,
         )
 
+        val harnessSnippet = if (task.useInstructions) {
+            runCatching { HarnessMemoryStore(context.applicationContext).lessonsPromptSnippet(combinedQuery) }
+                .getOrDefault("")
+        } else ""
+
         val enrichedMarkdown = buildString {
             appendLine("# ${task.title}")
             appendLine("_Ejecutada por **$executedBy** · 100% local (${analysis.latencyMs} ms · ${analysis.totalMicroNodesExecuted} micro-nodos)_")
             appendLine()
             appendLine(baseMarkdown)
-            if (task.useInstructions && (shared.instructionsText.isNotBlank() || matchedMemories.isNotEmpty() || matchedCommands.isNotEmpty())) {
+            if (task.useInstructions && (shared.instructionsText.isNotBlank() || matchedMemories.isNotEmpty() || matchedCommands.isNotEmpty() || harnessSnippet.isNotBlank())) {
                 appendLine()
                 appendLine("### Memoria compartida e Instrucciones aplicadas")
                 if (shared.instructionsText.isNotBlank()) {
                     appendLine("- ${shared.instructionsText.replace("\n", " · ").take(360)}")
+                }
+                if (harnessSnippet.isNotBlank()) {
+                    appendLine("- **Harness2:** ${harnessSnippet.take(320)}")
                 }
                 matchedMemories.forEach { mem ->
                     appendLine("- **Memoria:** ${mem.take(260)}")

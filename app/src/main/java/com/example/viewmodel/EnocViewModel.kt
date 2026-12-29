@@ -804,10 +804,10 @@ class EnocViewModel(
                 userSettings,
                 commandsState,
             ) { projectsUi, libUi, memUi, settingsVal, cmdsUi ->
-                val projects = (projectsUi as? UiState.Success)?.data.orEmpty()
-                val docs = (libUi as? UiState.Success)?.data.orEmpty()
-                val mems = (memUi as? UiState.Success)?.data.orEmpty()
-                val cmds = (cmdsUi as? UiState.Success)?.data.orEmpty()
+                val projects = (projectsUi as? UiState.Success)?.data
+                val docs = (libUi as? UiState.Success)?.data
+                val mems = (memUi as? UiState.Success)?.data
+                val cmds = (cmdsUi as? UiState.Success)?.data
                 Triple(projects to docs, mems to cmds, settingsVal)
             }
                 .debounce(1_000L)
@@ -828,10 +828,10 @@ class EnocViewModel(
     // ---- 100% Local Triad 24/7 Task Queue (WorkManager offline) ----
 
     private fun pushLatestSharedContextSync() {
-        val projects = (projectPagesState.value as? UiState.Success)?.data.orEmpty()
-        val docs = (libraryState.value as? UiState.Success)?.data.orEmpty()
-        val mems = (memoriesState.value as? UiState.Success)?.data.orEmpty()
-        val cmds = (commandsState.value as? UiState.Success)?.data.orEmpty()
+        val projects = (projectPagesState.value as? UiState.Success)?.data
+        val docs = (libraryState.value as? UiState.Success)?.data
+        val mems = (memoriesState.value as? UiState.Success)?.data
+        val cmds = (commandsState.value as? UiState.Success)?.data
         val settingsVal = userSettings.value
         localTriadTaskStore.updateSharedContext(projects, docs, mems, settingsVal, cmds)
     }
@@ -937,6 +937,7 @@ class EnocViewModel(
                 )
                 count++
             }
+            localTriadTaskStore.recordRoundSummary(count)
             showMessage("Tríada Local completó $count tarea(s)")
         }
     }
