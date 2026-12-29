@@ -11,6 +11,7 @@ import com.example.core.ChatAttachment
 import com.example.core.DocumentExtractor
 import com.example.core.GeneratedArtifact
 import com.example.core.LocalPreferences
+import com.example.core.LocalTriadScheduler
 import com.example.core.NetworkMonitor
 import com.example.core.NetworkStatus
 import com.example.core.NotificationHelper
@@ -68,6 +69,10 @@ import com.example.data.SkillsHubState
 import com.example.data.SphereExecutionSnapshot
 import com.example.data.VoicePlaybackState
 import com.example.data.LibraryDocument
+import com.example.data.LocalTriadQueueState
+import com.example.data.LocalTriadTask
+import com.example.data.LocalTriadTaskRunner
+import com.example.data.LocalTriadTaskStore
 import com.example.data.LocalWikiArticle
 import com.example.data.LocalWikiSnapshot
 import com.example.data.LocalWikipediaStore
@@ -90,7 +95,9 @@ import com.example.data.UserSettings
 import com.example.i18n.AppLanguage
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -99,11 +106,13 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.nio.charset.StandardCharsets
 import java.util.Calendar
@@ -192,6 +201,9 @@ class EnocViewModel(
 
     val localWikiStore = LocalWikipediaStore(appContext)
     val localWikiState: StateFlow<LocalWikiSnapshot> = localWikiStore.state
+
+    val localTriadTaskStore = LocalTriadTaskStore(appContext)
+    val localTriadQueueState: StateFlow<LocalTriadQueueState> = localTriadTaskStore.state
 
     private val skillsStore = EnocSkillsStore(appContext)
     val skillsState: StateFlow<SkillsHubState> = skillsStore.state
@@ -776,6 +788,212 @@ class EnocViewModel(
                 aiService.configureCustomSearxngUrl(prefs.customSearxngUrl)
             }
         }
+        viewModelScope.launch {
+            val loaded = localTriadTaskStore.reloadFromDisk()
+            LocalTriadScheduler.syncPeriodicSchedule(appContext, loaded.autoRunEnabled)
+            if (loaded.pendingTasks.isNotEmpty() && loaded.autoRunEnabled) {
+                LocalTriadScheduler.enqueueImmediateRun(appContext)
+            }
+        }
+        @OptIn(FlowPreview::class)
+        viewModelScope.launch {
+            combine(
+                projectPagesState,
+                libraryState,
+                memoriesState,
+                userSettings,
+                commandsState,
+            ) { projectsUi, libUi, memUi, settingsVal, cmdsUi ->
+                val projects = (projectsUi as? UiState.Success)?.data.orEmpty()
+                val docs = (libUi as? UiState.Success)?.data.orEmpty()
+                val mems = (memUi as? UiState.Success)?.data.orEmpty()
+                val cmds = (cmdsUi as? UiState.Success)?.data.orEmpty()
+                Triple(projects to docs, mems to cmds, settingsVal)
+            }
+                .debounce(1_000L)
+                .collect { (projLib, memCmd, settingsVal) ->
+                    withContext(Dispatchers.IO) {
+                        localTriadTaskStore.updateSharedContext(
+                            projects = projLib.first,
+                            libraryDocs = projLib.second,
+                            memories = memCmd.first,
+                            settings = settingsVal,
+                            commands = memCmd.second,
+                        )
+                    }
+                }
+        }
+    }
+
+    // ---- 100% Local Triad 24/7 Task Queue (WorkManager offline) ----
+
+    private fun pushLatestSharedContextSync() {
+        val projects = (projectPagesState.value as? UiState.Success)?.data.orEmpty()
+        val docs = (libraryState.value as? UiState.Success)?.data.orEmpty()
+        val mems = (memoriesState.value as? UiState.Success)?.data.orEmpty()
+        val cmds = (commandsState.value as? UiState.Success)?.data.orEmpty()
+        val settingsVal = userSettings.value
+        localTriadTaskStore.updateSharedContext(projects, docs, mems, settingsVal, cmds)
+    }
+
+    fun refreshLocalTriadQueue(showToast: Boolean = false) {
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                pushLatestSharedContextSync()
+                localTriadTaskStore.reloadFromDisk()
+            }
+            if (showToast) {
+                val st = localTriadQueueState.value
+                showMessage("Tríada Local: ${st.pendingTasks.size} pendientes · ${st.completedTasks.size} realizadas")
+            }
+        }
+    }
+
+    fun toggleLocalTriadAutoRun(enabled: Boolean) {
+        localTriadTaskStore.setAutoRunEnabled(enabled)
+        LocalTriadScheduler.syncPeriodicSchedule(appContext, enabled)
+        showMessage(
+            if (enabled) "Rondas offline activas cada 15 min (WorkManager)"
+            else "Rondas automáticas pausadas"
+        )
+    }
+
+    fun toggleLocalTriadNotify(enabled: Boolean) {
+        localTriadTaskStore.setNotifyOnComplete(enabled)
+        showMessage(
+            if (enabled) "Notificaciones de Tríada Local activadas"
+            else "Notificaciones silenciadas"
+        )
+    }
+
+    fun addLocalTriadTask(
+        title: String,
+        instruction: String,
+        useProjects: Boolean,
+        useLibrary: Boolean,
+        useWikipedia: Boolean,
+        useInstructions: Boolean,
+        runImmediatelyInApp: Boolean,
+        language: AppLanguage,
+    ) {
+        viewModelScope.launch {
+            val task = withContext(Dispatchers.IO) {
+                pushLatestSharedContextSync()
+                localTriadTaskStore.addTask(
+                    title = title,
+                    instruction = instruction,
+                    useProjects = useProjects,
+                    useLibrary = useLibrary,
+                    useWikipedia = useWikipedia,
+                    useInstructions = useInstructions,
+                )
+            }
+            if (runImmediatelyInApp) {
+                runLocalTriadTaskNow(task, language)
+            } else {
+                LocalTriadScheduler.enqueueImmediateRun(appContext)
+                if (localTriadQueueState.value.autoRunEnabled) {
+                    LocalTriadScheduler.syncPeriodicSchedule(appContext, true)
+                }
+                showMessage("Tarea encolada para la Tríada Local 24/7")
+            }
+        }
+    }
+
+    fun runLocalTriadTaskNow(task: LocalTriadTask, language: AppLanguage) {
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                pushLatestSharedContextSync()
+            }
+            val done = LocalTriadTaskRunner.executeTask(
+                context = appContext,
+                store = localTriadTaskStore,
+                task = task,
+                executedBy = "Ejecución local inmediata",
+                language = language,
+            )
+            showMessage("Realizada: ${done.title} (${done.totalHits} citas · ${done.latencyMs}ms)")
+        }
+    }
+
+    fun runAllPendingLocalTriadTasks(language: AppLanguage) {
+        viewModelScope.launch {
+            val pending = withContext(Dispatchers.IO) {
+                pushLatestSharedContextSync()
+                localTriadTaskStore.readPendingTasksSnapshot()
+            }
+            if (pending.isEmpty()) {
+                showMessage("No hay tareas pendientes en la cola local")
+                return@launch
+            }
+            var count = 0
+            for (t in pending) {
+                LocalTriadTaskRunner.executeTask(
+                    context = appContext,
+                    store = localTriadTaskStore,
+                    task = t,
+                    executedBy = "Ronda local manual",
+                    language = language,
+                )
+                count++
+            }
+            showMessage("Tríada Local completó $count tarea(s)")
+        }
+    }
+
+    fun rerunLocalTriadTask(taskId: String, language: AppLanguage) {
+        val reset = localTriadTaskStore.resetTaskToPending(taskId) ?: return
+        runLocalTriadTaskNow(reset, language)
+    }
+
+    fun deleteLocalTriadTask(taskId: String) {
+        localTriadTaskStore.deleteTask(taskId)
+        showMessage("Tarea local eliminada")
+    }
+
+    fun exportLocalTriadResultAsPdf(task: LocalTriadTask) {
+        viewModelScope.launch {
+            runCatching {
+                val artifact = ArtifactGenerator.createPdf(
+                    context = appContext,
+                    conversationId = "local_triad",
+                    title = task.title.take(72),
+                    bodyText = task.resultMarkdown,
+                    sources = task.citations,
+                )
+                registerArtifact(artifact)
+                artifact
+            }.onSuccess {
+                showMessage("PDF creado: ${it.fileName}")
+            }.onFailure { err ->
+                showMessage(err.localizedMessage ?: "No se pudo exportar PDF")
+            }
+        }
+    }
+
+    fun exportLocalTriadResultAsDocx(task: LocalTriadTask) {
+        exportTextToDocx(
+            title = task.title.take(72),
+            body = task.resultMarkdown,
+            sources = task.citations,
+        )
+    }
+
+    fun saveLocalTriadResultToMemory(task: LocalTriadTask) {
+        addMemory(
+            title = "Tríada: ${task.title.take(56)}",
+            content = task.resultMarkdown.take(1_400),
+            category = MemoryCategory.PROJECT,
+        )
+    }
+
+    fun saveLocalTriadResultToProject(task: LocalTriadTask) {
+        createProjectPageDirect(
+            title = "Tríada · ${task.title.take(64)}",
+            iconType = ProjectIconType.LIGHTBULB,
+            content = task.resultMarkdown,
+            tags = listOf("triada-local", "offline"),
+        )
     }
 
     fun clearSnackbar() {

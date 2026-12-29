@@ -111,6 +111,7 @@ fun TasksScreen(
     val localPrefs by viewModel.localPreferences.collectAsStateWithLifecycle()
     val artifacts by viewModel.artifacts.collectAsStateWithLifecycle()
     val apiCatalogState by viewModel.apiCatalogState.collectAsStateWithLifecycle()
+    val localTriadState by viewModel.localTriadQueueState.collectAsStateWithLifecycle()
 
     val tasks = (tasksUi as? UiState.Success)?.data.orEmpty()
     val connectors = (connectorsUi as? UiState.Success)?.data.orEmpty()
@@ -161,7 +162,7 @@ fun TasksScreen(
                             Spacer(Modifier.width(4.dp))
                             Text(strings.newTask)
                         }
-                    } else if (selectedTab == 1) {
+                    } else if (selectedTab == 2) {
                         Button(
                             onClick = { showNewConnectorDialog = true },
                             shape = RoundedCornerShape(12.dp),
@@ -171,7 +172,7 @@ fun TasksScreen(
                             Spacer(Modifier.width(4.dp))
                             Text(strings.newConnector)
                         }
-                    } else if (selectedTab == 3) {
+                    } else if (selectedTab == 4) {
                         Button(
                             onClick = { showDriveConfigDialog = true },
                             shape = RoundedCornerShape(12.dp),
@@ -196,16 +197,26 @@ fun TasksScreen(
                     Tab(
                         selected = selectedTab == 1,
                         onClick = { selectedTab = 1 },
-                        text = { Text("${strings.tabConnectors} (${connectors.size})", maxLines = 1) },
+                        text = {
+                            val pendingCount = localTriadState.pendingTasks.size
+                            val doneCount = localTriadState.completedTasks.size
+                            Text("Tríada ($pendingCount/$doneCount)", maxLines = 1)
+                        },
+                        modifier = Modifier.testTag("tab_local_triad_tasks"),
                     )
                     Tab(
                         selected = selectedTab == 2,
                         onClick = { selectedTab = 2 },
-                        text = { Text("${strings.tabAudit} (${logs.size})", maxLines = 1) },
+                        text = { Text("${strings.tabConnectors} (${connectors.size})", maxLines = 1) },
                     )
                     Tab(
                         selected = selectedTab == 3,
                         onClick = { selectedTab = 3 },
+                        text = { Text("${strings.tabAudit} (${logs.size})", maxLines = 1) },
+                    )
+                    Tab(
+                        selected = selectedTab == 4,
+                        onClick = { selectedTab = 4 },
                         text = {
                             val badge = if (driveState.files.isNotEmpty()) " (${driveState.files.size})" else ""
                             Text("Drive$badge", maxLines = 1)
@@ -213,8 +224,8 @@ fun TasksScreen(
                         modifier = Modifier.testTag("tab_google_drive"),
                     )
                     Tab(
-                        selected = selectedTab == 4,
-                        onClick = { selectedTab = 4 },
+                        selected = selectedTab == 5,
+                        onClick = { selectedTab = 5 },
                         text = { Text("Estudio", maxLines = 1) },
                         modifier = Modifier.testTag("tab_stickman_studio"),
                     )
@@ -270,6 +281,13 @@ fun TasksScreen(
                 }
 
                 1 -> {
+                    LocalTriadTasksPanel(
+                        viewModel = viewModel,
+                        currentLanguage = currentLanguage,
+                    )
+                }
+
+                2 -> {
                     LazyColumn(
                         contentPadding = PaddingValues(16.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -321,7 +339,7 @@ fun TasksScreen(
                     }
                 }
 
-                2 -> {
+                3 -> {
                     if (logs.isEmpty()) {
                         EnocEmptyState(
                             icon = Icons.Outlined.Shield,
@@ -340,7 +358,7 @@ fun TasksScreen(
                     }
                 }
 
-                3 -> {
+                4 -> {
                     DriveWorkspaceTabContent(
                         viewModel = viewModel,
                         driveState = driveState,
