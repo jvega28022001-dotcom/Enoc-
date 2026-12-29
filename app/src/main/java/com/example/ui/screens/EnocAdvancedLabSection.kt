@@ -664,6 +664,12 @@ fun LightRagAndScoresCard(viewModel: EnocViewModel) {
     val graph by viewModel.lightRagSnapshot.collectAsStateWithLifecycle()
     val harness by viewModel.harnessState.collectAsStateWithLifecycle()
 
+    LaunchedEffect(Unit) {
+        if (graph.topNodes.isEmpty()) {
+            viewModel.refreshLightRagGraph(silent = true)
+        }
+    }
+
     Surface(
         shape = RoundedCornerShape(16.dp),
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -676,9 +682,9 @@ fun LightRagAndScoresCard(viewModel: EnocViewModel) {
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                Column(
+                    modifier = Modifier.weight(1f).padding(end = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(3.dp),
                 ) {
                     MetallicBadge(
                         text = "LightRAG Local",
@@ -689,18 +695,27 @@ fun LightRagAndScoresCard(viewModel: EnocViewModel) {
                         text = "${graph.topNodes.size} nodos · ${graph.crossSourceBridges} puentes",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
-                IconButton(
-                    onClick = { viewModel.refreshLightRagGraph() },
+                OutlinedButton(
+                    onClick = { viewModel.refreshLightRagGraph(silent = false) },
+                    shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.testTag("refresh_lightrag_btn"),
                 ) {
-                    Icon(Icons.Outlined.Refresh, contentDescription = "Actualizar grafo LightRAG")
+                    Icon(
+                        imageVector = Icons.Outlined.Refresh,
+                        contentDescription = "Actualizar grafo LightRAG",
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Text("Actualizar", maxLines = 1)
                 }
             }
 
             if (graph.topNodes.isNotEmpty()) {
-                val preview = graph.topNodes.take(5).joinToString(" · ") { it.concept }
+                val preview = graph.topNodes.take(6).joinToString(" · ") { it.concept }
                 Text(
                     text = "Ejes: $preview",
                     style = MaterialTheme.typography.bodySmall,
@@ -710,7 +725,7 @@ fun LightRagAndScoresCard(viewModel: EnocViewModel) {
                 )
             } else {
                 Text(
-                    text = "Pulsa actualizar para enlazar conceptos entre Proyectos, Biblioteca y Wikipedia Local.",
+                    text = "Sin documentos locales aún. Guarda contenido en Proyectos, Biblioteca o Wikipedia Local y pulsa Actualizar.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

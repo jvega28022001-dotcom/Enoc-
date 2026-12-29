@@ -449,6 +449,43 @@ class FreeWebSearchClient {
             }
         }
 
+        // Round 2 (Vane / dzhng/deep-research iterative gap-fill): detect topic keywords missing from Round 1 titles/snippets
+        val corpusSoFar = mergedHits.values.joinToString(" ") { "${it.title} ${it.snippet}" }.lowercase()
+        val missingTerms = coreKeywords
+            .split(Regex("\\s+"))
+            .filter { it.length >= 4 && !corpusSoFar.contains(it.lowercase()) }
+            .take(3)
+        val executedQueries = subQueries.toMutableList()
+        if (missingTerms.isNotEmpty() || mergedHits.size < 6) {
+            val gapQuery = if (missingTerms.isNotEmpty()) {
+                "$shortTopic ${missingTerms.joinToString(" ")}".trim()
+            } else {
+                "$shortTopic $currentYear ${if (language == AppLanguage.ES) "datos verificados fuentes" else "verified data sources"}"
+            }
+            if (gapQuery !in executedQueries) {
+                executedQueries.add(gapQuery)
+                onProgress("Ronda 2 Deep Research: cubriendo vacíos sobre «${missingTerms.joinToString(", ").ifBlank { shortTopic }}»...")
+                runCatching {
+                    withTimeoutOrNull(8_500L) {
+                        searchUnified(
+                            rawQuery = gapQuery,
+                            language = language,
+                            attachmentHints = emptyList(),
+                            maxResults = 6,
+                        )
+                    }
+                }.getOrNull()?.let { outcome ->
+                    outcome.enginesUsed.forEach { enginesUsed.add(it) }
+                    outcome.hits.forEach { hit ->
+                        val normUrl = hit.url.trim().trimEnd('/').lowercase()
+                        if (normUrl.startsWith("http") && !mergedHits.containsKey(normUrl)) {
+                            mergedHits[normUrl] = hit
+                        }
+                    }
+                }
+            }
+        }
+
         // Also run a direct Wikipedia intro search in English if Spanish hits were sparse
         if (mergedHits.size < 4 && language != AppLanguage.EN) {
             runCatching { searchWikipedia(shortTopic, AppLanguage.EN, 4) }.getOrNull()?.forEach { hit ->
@@ -460,8 +497,8 @@ class FreeWebSearchClient {
             }
         }
 
-        val allHits = mergedHits.values.take(16)
-        onProgress("Analizando ${allHits.size} fuentes encontradas y leyendo extractos en vivo...")
+        val allHits = mergedHits.values.take(18)
+        onProgress("Analizando ${allHits.size} fuentes (${executedQueries.size} consultas) y leyendo extractos en vivo...")
 
         // Pick top 4 readable URLs (skip raw news RSS redirects or PDFs)
         val candidatesToRead = allHits.filter { hit ->
@@ -569,14 +606,36 @@ class FreeWebSearchClient {
                 total += r
             }
             val rawHtml = String(buffer, 0, total, StandardCharsets.UTF_8)
-            val stripped = rawHtml
-                .replace(Regex("<script[^>]*>.*?</script>", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)), " ")
-                .replace(Regex("<style[^>]*>.*?</style>", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)), " ")
-                .replace(Regex("<noscript[^>]*>.*?</noscript>", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)), " ")
-                .replace(Regex("<(nav|header|footer|aside)[^>]*>.*?</\\1>", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)), " ")
-            val plain = DocumentExtractor.sanitizeText(cleanHtmlText(stripped)).take(1_250)
-            if (plain.length < 120) null else DeepResearchRead(hit.title, hit.url, hit.engine, plain)
+            val markdown = convertHtmlToMarkdownLite(rawHtml).take(1_600)
+            if (markdown.length < 120) null else DeepResearchRead(hit.title, hit.url, "${hit.engine}+MD", markdown)
         }
+    }
+
+    /**
+     * Pure-Kotlin Crawl4AI-lite HTML -> structured Markdown extractor fallback
+     * when Jina Reader (`r.jina.ai`) is rate-limited or unreachable.
+     */
+    private fun convertHtmlToMarkdownLite(rawHtml: String): String {
+        val cleaned = rawHtml
+            .replace(Regex("<script[^>]*>.*?</script>", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)), " ")
+            .replace(Regex("<style[^>]*>.*?</style>", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)), " ")
+            .replace(Regex("<noscript[^>]*>.*?</noscript>", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)), " ")
+            .replace(Regex("<(nav|header|footer|aside|form|svg)[^>]*>.*?</\\1>", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)), " ")
+            .replace(Regex("<h1[^>]*>", RegexOption.IGNORE_CASE), "\n# ")
+            .replace(Regex("<h2[^>]*>", RegexOption.IGNORE_CASE), "\n## ")
+            .replace(Regex("<h3[^>]*>", RegexOption.IGNORE_CASE), "\n### ")
+            .replace(Regex("</h[1-6]>", RegexOption.IGNORE_CASE), "\n")
+            .replace(Regex("<li[^>]*>", RegexOption.IGNORE_CASE), "\n- ")
+            .replace(Regex("<(br|p|div|tr)[^>]*>", RegexOption.IGNORE_CASE), "\n")
+            .replace(Regex("</(td|th)>", RegexOption.IGNORE_CASE), " | ")
+            .replace(Regex("<[^>]+>"), " ")
+        val unescaped = unescapeHtml(cleaned)
+        return DocumentExtractor.sanitizeText(
+            unescaped.lines()
+                .map { it.replace(Regex("[ \\t]+"), " ").trim() }
+                .filter { it.length >= 3 }
+                .joinToString("\n"),
+        )
     }
 
     private fun fetchViaJinaReader(targetUrl: String): String? {

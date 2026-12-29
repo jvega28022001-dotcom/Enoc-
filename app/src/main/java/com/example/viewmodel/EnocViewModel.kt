@@ -115,6 +115,7 @@ enum class ChatCreationMode {
     IMAGE,
     PDF,
     DOCUMENT,
+    PPTX,
     ZIP,
     DEEP_RESEARCH,
 }
@@ -327,6 +328,21 @@ class EnocViewModel(
                 showMessage("Awesome LLM sincronizado: $count agent skills (Apache-2.0 · solo texto)")
             }.onFailure { err ->
                 showMessage(err.localizedMessage ?: "No se pudo consultar awesome-llm-apps")
+            }
+        }
+    }
+
+    fun refreshPromptsChatPersonas() {
+        if (!NetworkMonitor.currentStatus(appContext).isOnline) {
+            showMessage("Sin conexión para sincronizar prompts.chat (CC0).")
+            return
+        }
+        viewModelScope.launch {
+            val res = skillsStore.refreshPromptsChatPersonas()
+            res.onSuccess { count ->
+                showMessage("Personas CC0 actualizadas: $count estilos listos offline")
+            }.onFailure { err ->
+                showMessage(err.localizedMessage ?: "No se pudo sincronizar f/prompts.chat")
             }
         }
     }
@@ -1101,6 +1117,7 @@ class EnocViewModel(
                         ChatCreationMode.IMAGE -> "[Crear Imagen] "
                         ChatCreationMode.PDF -> "[Elaborar PDF] "
                         ChatCreationMode.DOCUMENT -> "[Elaborar Documento] "
+                        ChatCreationMode.PPTX -> "[Elaborar PPTX] "
                         ChatCreationMode.ZIP -> "[Elaborar ZIP] "
                         ChatCreationMode.DEEP_RESEARCH -> "[Deep Research] "
                         ChatCreationMode.CHAT -> ""
@@ -1177,6 +1194,15 @@ class EnocViewModel(
                                 sources = cited,
                             )
                             registerArtifact(docArtifact)
+                        } else if (effectiveMode == ChatCreationMode.PPTX) {
+                            val slides = parseMarkdownToSlides(offlineReply, cleanedPrompt.take(64))
+                            val pptxArtifact = ArtifactGenerator.createPptx(
+                                context = appContext,
+                                conversationId = convId,
+                                deckTitle = cleanedPrompt.take(72),
+                                slides = slides,
+                            )
+                            registerArtifact(pptxArtifact)
                         }
 
                         repository.addMessage(
@@ -1366,6 +1392,8 @@ class EnocViewModel(
                                 "Redacta un documento editorial completo, claro y bien estructurado (con título, secciones, puntos clave y conclusiones) listo para compilar en PDF sobre: ${piiRes.sanitizedText}"
                             ChatCreationMode.DOCUMENT ->
                                 "Elabora un documento profesional completo en formato Markdown limpio y estructurado sobre: ${piiRes.sanitizedText}"
+                            ChatCreationMode.PPTX ->
+                                "Diseña una presentación ejecutiva lista para exportar a PowerPoint (.pptx). Usa encabezados `## Título de la diapositiva` (entre 5 y 8 diapositivas) y de 3 a 5 viñetas cortas `- ` por diapositiva, sobre: ${piiRes.sanitizedText}"
                             else -> piiRes.sanitizedText
                         }
                         val contextPrefix = listOf(harnessNote, graphNote).filter { it.isNotBlank() }.joinToString("\n")
@@ -1431,6 +1459,17 @@ class EnocViewModel(
                             registerArtifact(docArtifact)
                             extraCitations.add("Documento generado: ${docArtifact.fileName}")
                             showMessage("Documento creado y listo para guardar o compartir")
+                        } else if (effectiveMode == ChatCreationMode.PPTX) {
+                            val slides = parseMarkdownToSlides(reply.text, cleanedPrompt.take(64))
+                            val pptxArtifact = ArtifactGenerator.createPptx(
+                                context = appContext,
+                                conversationId = convId,
+                                deckTitle = cleanedPrompt.take(72),
+                                slides = slides,
+                            )
+                            registerArtifact(pptxArtifact)
+                            extraCitations.add("Presentación PPTX generada: ${pptxArtifact.fileName}")
+                            showMessage("Presentación PPTX creada (${slides.size} diapositivas)")
                         }
 
                         repository.addMessage(
@@ -1570,6 +1609,8 @@ class EnocViewModel(
                 ChatCreationMode.IMAGE to raw.substringAfter(" ").trim()
             lower.startsWith("/pdf ") ->
                 ChatCreationMode.PDF to raw.substringAfter(" ").trim()
+            lower.startsWith("/pptx ") || lower.startsWith("/slides ") || lower.startsWith("/presentacion ") ->
+                ChatCreationMode.PPTX to raw.substringAfter(" ").trim()
             lower.startsWith("/doc ") || lower.startsWith("/documento ") ->
                 ChatCreationMode.DOCUMENT to raw.substringAfter(" ").trim()
             lower.startsWith("/zip ") ->
@@ -1581,6 +1622,8 @@ class EnocViewModel(
                 ChatCreationMode.ZIP to raw
             wantsImage ->
                 ChatCreationMode.IMAGE to raw
+            Regex("\\b(crea|créame|creame|genera|generame|genérame|elabora|hazme|arma|ármame|exporta|redacta|diseña|disena|create|generate|build)\\b.{0,30}\\b(presentaci[oó]n|diapositivas|powerpoint|pptx|slides)\\b").containsMatchIn(lower) ->
+                ChatCreationMode.PPTX to raw
             Regex("\\b(crea|créame|creame|genera|generame|genérame|elabora|hazme|exporta|redacta|create|generate)\\b.{0,30}\\b(pdf|informe pdf|documento pdf|informe|reporte)\\b").containsMatchIn(lower) ->
                 ChatCreationMode.PDF to raw
             Regex("\\b(crea|créame|creame|genera|generame|genérame|elabora|hazme|redacta|create|generate)\\b.{0,30}\\b(documento|archivo de texto|markdown|archivo md|archivo)\\b").containsMatchIn(lower) ->
@@ -1661,6 +1704,113 @@ class EnocViewModel(
             } catch (e: Exception) {
                 showMessage(e.localizedMessage ?: "No se pudo crear el ZIP")
             }
+        }
+    }
+
+    fun exportMessageAsDocx(message: ChatMessage) {
+        val title = message.content.lines()
+            .firstOrNull { it.isNotBlank() }
+            ?.trimStart('#', '*', ' ')
+            ?.take(64)
+            ?: "Documento Enoc"
+        exportTextToDocx(title = title, body = message.content, sources = message.citedSources)
+    }
+
+    fun exportMessageAsPptx(message: ChatMessage) {
+        val convId = _chatUiState.value.activeConversationId ?: "general"
+        viewModelScope.launch {
+            try {
+                val title = message.content.lines()
+                    .firstOrNull { it.isNotBlank() }
+                    ?.trimStart('#', '*', ' ')
+                    ?.take(64)
+                    ?: "Presentación Enoc"
+                val slides = parseMarkdownToSlides(message.content, title)
+                val artifact = ArtifactGenerator.createPptx(
+                    context = appContext,
+                    conversationId = convId,
+                    deckTitle = title,
+                    slides = slides,
+                )
+                registerArtifact(artifact)
+                showMessage("Presentación PPTX creada (${slides.size} diapositivas)")
+            } catch (e: Exception) {
+                showMessage(e.localizedMessage ?: "No se pudo crear el archivo PPTX")
+            }
+        }
+    }
+
+    private fun parseMarkdownToSlides(markdown: String, fallbackTitle: String): List<SlideDeckItem> {
+        val lines = markdown.lines()
+        val slides = mutableListOf<SlideDeckItem>()
+        var currentTitle: String? = null
+        val currentBullets = mutableListOf<String>()
+
+        fun flush() {
+            val t = currentTitle?.trim().orEmpty()
+            if (t.isNotEmpty() || currentBullets.isNotEmpty()) {
+                val cleanedBullets = currentBullets
+                    .map { it.trim().trimStart('-', '*', '•', ' ').replace("**", "") }
+                    .filter { it.isNotBlank() }
+                    .take(6)
+                slides.add(
+                    SlideDeckItem(
+                        title = t.ifBlank { "Diapositiva ${slides.size + 1}" }.replace("**", "").take(90),
+                        bullets = cleanedBullets.ifEmpty { listOf("Resumen generado por Enoc") },
+                        speakerNote = "Enoc · Presentación local",
+                    )
+                )
+            }
+            currentTitle = null
+            currentBullets.clear()
+        }
+
+        for (rawLine in lines) {
+            val trimmed = rawLine.trim()
+            if (trimmed.isEmpty()) continue
+            if (trimmed.startsWith("## ") || trimmed.startsWith("### ") || (trimmed.startsWith("# ") && slides.isNotEmpty())) {
+                flush()
+                currentTitle = trimmed.trimStart('#', ' ')
+            } else if (trimmed.startsWith("# ") && currentTitle == null) {
+                currentTitle = trimmed.trimStart('#', ' ')
+            } else if (trimmed.startsWith("- ") || trimmed.startsWith("* ") || trimmed.startsWith("• ") || Regex("^\\d+\\.\\s+").containsMatchIn(trimmed)) {
+                currentBullets.add(trimmed.replaceFirst(Regex("^\\d+\\.\\s+"), ""))
+            } else if (currentBullets.size < 6) {
+                currentBullets.add(trimmed.take(220))
+            }
+        }
+        flush()
+
+        if (slides.size <= 1) {
+            val paragraphs = markdown.split(Regex("\\n\\s*\\n"))
+                .map { it.replace(Regex("[#*`]+"), "").trim() }
+                .filter { it.isNotBlank() }
+            if (paragraphs.size >= 2) {
+                return paragraphs.take(10).mapIndexed { idx, para ->
+                    val parts = para.lines().filter { it.isNotBlank() }
+                    val heading = if (parts.size > 1 && parts[0].length <= 80) parts[0] else "$fallbackTitle (${idx + 1})"
+                    val bullets = parts.drop(if (parts.size > 1 && parts[0].length <= 80) 1 else 0)
+                        .flatMap { it.split(Regex("(?<=\\.)\\s+")) }
+                        .map { it.trim().trimStart('-', '*', '•', ' ') }
+                        .filter { it.isNotBlank() }
+                        .take(5)
+                    SlideDeckItem(
+                        title = heading.take(90),
+                        bullets = bullets.ifEmpty { listOf(para.take(220)) },
+                        speakerNote = "Enoc · Presentación local",
+                    )
+                }
+            }
+        }
+
+        return slides.take(14).ifEmpty {
+            listOf(
+                SlideDeckItem(
+                    title = fallbackTitle.take(90),
+                    bullets = listOf(markdown.replace(Regex("[#*`]+"), "").take(240).ifBlank { "Generado con Enoc" }),
+                    speakerNote = "Enoc · Presentación local",
+                )
+            )
         }
     }
 
@@ -1798,7 +1948,7 @@ class EnocViewModel(
         }
     }
 
-    fun refreshLightRagGraph() {
+    fun refreshLightRagGraph(silent: Boolean = false) {
         viewModelScope.launch {
             val projects = (projectPagesState.value as? UiState.Success)?.data.orEmpty()
             val libraryDocs = (libraryState.value as? UiState.Success)?.data.orEmpty()
@@ -1807,7 +1957,9 @@ class EnocViewModel(
             } else emptyList()
             val snap = LightRagGraphEngine.buildGraph(projects, libraryDocs, wiki)
             _lightRagSnapshot.value = snap
-            showMessage("Grafo LightRAG actualizado: ${snap.topNodes.size} conceptos, ${snap.crossSourceBridges} puentes")
+            if (!silent) {
+                showMessage("Grafo LightRAG actualizado: ${snap.topNodes.size} conceptos, ${snap.crossSourceBridges} puentes")
+            }
         }
     }
 

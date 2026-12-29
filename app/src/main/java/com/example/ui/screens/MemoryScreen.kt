@@ -126,14 +126,14 @@ fun MemoryScreen(
                     Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
                         Text(
                             text = strings.memoryTitle,
-                            style = MaterialTheme.typography.titleLarge,
+                            style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.onSurface,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                         )
                         Text(
-                            text = "Preferencias persistentes · Comandos /",
+                            text = "Preferencias · Comandos / · LightRAG",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
@@ -144,20 +144,22 @@ fun MemoryScreen(
                         0 -> Button(
                             onClick = { showAddMemoryDialog = true },
                             shape = RoundedCornerShape(12.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                             modifier = Modifier.testTag("add_memory_button"),
                         ) {
                             Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(4.dp))
-                            Text(strings.addMemory)
+                            Text("Añadir", maxLines = 1)
                         }
                         1 -> Button(
                             onClick = { showAddCommandDialog = true },
                             shape = RoundedCornerShape(12.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                             modifier = Modifier.testTag("add_command_button"),
                         ) {
                             Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(4.dp))
-                            Text(strings.addCommand)
+                            Text("Nuevo", maxLines = 1)
                         }
                         3 -> Button(
                             onClick = {

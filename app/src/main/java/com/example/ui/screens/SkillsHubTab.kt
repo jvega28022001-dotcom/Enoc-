@@ -313,17 +313,29 @@ fun SkillsHubTabContent(
                             Spacer(Modifier.width(6.dp))
                             Text("Doc → Skill", maxLines = 1)
                         }
-                        Button(
-                            onClick = onOpenImportDialog,
+                        OutlinedButton(
+                            onClick = { viewModel.refreshPromptsChatPersonas() },
+                            enabled = !skillsState.isLoadingCatalog && isOnline,
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier
                                 .weight(1f)
-                                .testTag("import_skill_md_button"),
+                                .testTag("sync_prompts_chat_button"),
                         ) {
-                            Icon(Icons.Outlined.FileUpload, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Icon(Icons.Outlined.CloudDownload, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text("Importar .md", maxLines = 1)
+                            Text("Personas CC0", maxLines = 1)
                         }
+                    }
+                    Button(
+                        onClick = onOpenImportDialog,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("import_skill_md_button"),
+                    ) {
+                        Icon(Icons.Outlined.FileUpload, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Importar SKILL.md", maxLines = 1)
                     }
                     if (skillsState.isLoadingCatalog) {
                         LinearProgressIndicator(

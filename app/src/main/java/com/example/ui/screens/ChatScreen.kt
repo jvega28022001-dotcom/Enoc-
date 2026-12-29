@@ -34,6 +34,7 @@ import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.PushPin
+import androidx.compose.material.icons.outlined.Article
 import androidx.compose.material.icons.outlined.AttachFile
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.BookmarkAdd
@@ -47,6 +48,7 @@ import androidx.compose.material.icons.outlined.MenuBook
 import androidx.compose.material.icons.outlined.PictureAsPdf
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Slideshow
 import androidx.compose.material.icons.outlined.Stop
 import androidx.compose.material.icons.outlined.Terminal
 import androidx.compose.material.icons.outlined.VolumeUp
@@ -445,6 +447,8 @@ fun ChatScreen(
                             },
                             onExportPdf = { viewModel.exportMessageAsPdf(msg) },
                             onExportDoc = { viewModel.exportMessageAsDocument(msg, "md") },
+                            onExportDocx = { viewModel.exportMessageAsDocx(msg) },
+                            onExportPptx = { viewModel.exportMessageAsPptx(msg) },
                             onExportZip = { viewModel.exportMessageAsZip(msg) },
                         )
                     }
@@ -616,6 +620,7 @@ fun ChatScreen(
                 ChatCreationMode.IMAGE -> Icons.Outlined.AutoAwesome to "Modo Crear / Editar Imagen IA"
                 ChatCreationMode.PDF -> Icons.Outlined.PictureAsPdf to "Modo Elaborar PDF Editorial"
                 ChatCreationMode.DOCUMENT -> Icons.Outlined.Description to "Modo Elaborar Documento (.md)"
+                ChatCreationMode.PPTX -> Icons.Outlined.Slideshow to "Modo Elaborar Presentación (.pptx)"
                 ChatCreationMode.ZIP -> Icons.Outlined.FolderZip to "Modo Elaborar Paquete ZIP"
                 ChatCreationMode.CHAT -> Icons.Outlined.AutoAwesome to ""
             }
@@ -762,6 +767,7 @@ fun ChatScreen(
             ChatCreationMode.IMAGE -> "Describe la imagen a crear o editar…"
             ChatCreationMode.PDF -> "Describe el informe PDF a elaborar…"
             ChatCreationMode.DOCUMENT -> "Describe el documento a redactar…"
+            ChatCreationMode.PPTX -> "Describe la presentación (.pptx) a crear…"
             ChatCreationMode.ZIP -> "Describe el paquete ZIP a construir…"
             ChatCreationMode.CHAT -> strings.chatPlaceholder
         }
@@ -1268,6 +1274,8 @@ private fun CopilotMessageItem(
     onRemember: () -> Unit,
     onExportPdf: () -> Unit,
     onExportDoc: () -> Unit,
+    onExportDocx: () -> Unit,
+    onExportPptx: () -> Unit,
     onExportZip: () -> Unit,
 ) {
     val strings = LocalAppStrings.current
@@ -1392,6 +1400,16 @@ private fun CopilotMessageItem(
                     icon = Icons.Outlined.Description,
                     label = "Doc",
                     onClick = onExportDoc,
+                )
+                CopilotInlineAction(
+                    icon = Icons.Outlined.Article,
+                    label = "DOCX",
+                    onClick = onExportDocx,
+                )
+                CopilotInlineAction(
+                    icon = Icons.Outlined.Slideshow,
+                    label = "PPTX",
+                    onClick = onExportPptx,
                 )
                 CopilotInlineAction(
                     icon = Icons.Outlined.FolderZip,

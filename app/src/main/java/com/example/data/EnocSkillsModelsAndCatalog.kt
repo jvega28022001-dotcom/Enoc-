@@ -1052,5 +1052,99 @@ object BundledEnocSkills {
                 3. Entrega una **lista depurada y compacta** (máx. 12 ítems de alto valor) lista para actualizar en memoria.
             """.trimIndent(),
         ),
+        EnocSkill(
+            id = "enoc_conciso",
+            trigger = "/conciso",
+            name = "Modo Conciso (Ahorro de Tokens)",
+            category = "Productividad",
+            description = "Respuestas directas, densas y sin relleno para ahorrar cuota gratuita y leer en segundos (inspirado en JuliusBrussee/caveman).",
+            source = SkillSource.BUNDLED_ES,
+            attribution = "Enoc · Inspirado en patrones de compresión de verbosidad (MIT)",
+            license = "MIT",
+            compatibility = "agentskills.io · solo texto",
+            markdownBody = """
+                ---
+                name: Modo Conciso
+                category: Productividad
+                license: MIT
+                ---
+                # Respuesta Concisa de Alta Densidad
+                - Ve directo al punto en la primera línea.
+                - Elimina saludos, rodeos y repeticiones.
+                - Usa viñetas breves (máx. 1–2 líneas cada una) y negritas solo en lo esencial.
+                - Conserva exactitud técnica, cifras y fuentes.
+            """.trimIndent(),
+        ),
+        EnocSkill(
+            id = "enoc_pptx_deck",
+            trigger = "/pptx",
+            name = "Generador de Presentaciones PPTX",
+            category = "Redacción",
+            description = "Estructura cualquier tema en diapositivas claras y Enoc lo exporta automáticamente a archivo PowerPoint (.pptx) editable.",
+            source = SkillSource.BUNDLED_ES,
+            attribution = "Enoc Core OOXML (Offline)",
+            license = "MIT",
+            compatibility = "Exportación real .pptx",
+            markdownBody = """
+                ---
+                name: Generador de Presentaciones PPTX
+                category: Redacción
+                license: MIT
+                ---
+                # Estructura de Diapositivas (.pptx)
+                Redacta entre 6 y 10 diapositivas siguiendo este formato exacto:
+                ## Título de la diapositiva
+                - Punto clave concreto (máx. 16 palabras)
+                - Dato, ejemplo o implicación
+                - Acción o conclusión breve
+                Mantén una sola idea principal por diapositiva y lenguaje natural.
+            """.trimIndent(),
+        ),
+        EnocSkill(
+            id = "enoc_manim_script",
+            trigger = "/manim-script",
+            name = "Guion de Animación Manim (Python)",
+            category = "Video/Guion",
+            description = "Genera código Python listo para Manim Community Edition (MIT) con escenas matemáticas, gráficas y ecuaciones explicativas.",
+            source = SkillSource.BUNDLED_ES,
+            attribution = "Enoc · Compatible con ManimCE (MIT)",
+            license = "MIT",
+            compatibility = "Exportación texto/código para PC",
+            markdownBody = """
+                ---
+                name: Guion Manim Community Edition
+                category: Video/Guion
+                license: MIT
+                ---
+                # Manim Script Builder (Solo texto)
+                Entrega:
+                1. **Guion de escenas** (duración en segundos, fórmula o gráfico visual, voz en off).
+                2. **Código Python completo** usando `from manim import *` (`Scene`, `MathTex`, `Create`, `Transform`, `FadeOut`).
+                3. **Comando de render** (`manim -pql escena.py NombreEscena`).
+            """.trimIndent(),
+        ),
+        EnocSkill(
+            id = "enoc_remotion_plan",
+            trigger = "/remotion-plan",
+            name = "Plan y Código Remotion / Motion Canvas",
+            category = "Video/Guion",
+            description = "Convierte una idea en composición React/TS (Remotion) o vectorial (Motion Canvas MIT) lista para renderizar en escritorio.",
+            source = SkillSource.BUNDLED_ES,
+            attribution = "Enoc · Compatible con Motion Canvas (MIT) / Remotion",
+            license = "MIT",
+            compatibility = "Exportación texto/código para PC",
+            markdownBody = """
+                ---
+                name: Plan Remotion / Motion Canvas
+                category: Video/Guion
+                license: MIT
+                ---
+                # Compositor Programático de Video
+                1. **Tabla de frames/escenas** (`Escena | Inicio–Fin | Elemento | Easing/Spring`).
+                2. **Snippet limpio TypeScript** (con `interpolate`/`spring` o nodos vectoriales de Motion Canvas).
+                3. **Paleta y tipografía** coherente con el estilo visual pedido.
+                *Nota: Enoc renderiza MP4 nativo en Android en el Estudio; este código sirve si deseas render extra en PC.*
+            """.trimIndent(),
+        ),
     )
 }

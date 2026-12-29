@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.util.Base64
 import android.util.Log
+import com.example.core.SecretKeyResolver
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
@@ -43,6 +44,45 @@ class FreeImageGeneratorClient {
         val startMs = System.currentTimeMillis()
         val cleanPrompt = promptText.trim().take(500)
         val errors = mutableListOf<String>()
+
+        // 0a. Try Cloudflare Workers AI FLUX.1 [schnell] (~200 free images/day on 10,000 Neurons tier)
+        val cfToken = SecretKeyResolver.cloudflareApiToken
+        val cfAccount = SecretKeyResolver.cloudflareAccountId
+        if (!cfToken.isNullOrBlank() && !cfAccount.isNullOrBlank()) {
+            currentCoroutineContext().ensureActive()
+            val cfBmp = runCatching { generateViaCloudflareFlux(cleanPrompt, cfAccount, cfToken) }.onFailure { err ->
+                Log.w(TAG, "Cloudflare FLUX failed: ${err.localizedMessage}")
+                errors += "Cloudflare FLUX: ${err.localizedMessage ?: "sin respuesta"}"
+            }.getOrNull()
+            if (cfBmp != null) {
+                val elapsed = (System.currentTimeMillis() - startMs).coerceAtLeast(1L)
+                return@withContext GeneratedImageResult(
+                    bitmap = cfBmp,
+                    caption = "Imagen generada por Enoc (Cloudflare · FLUX.1-schnell)",
+                    modelUsed = "Cloudflare · FLUX.1",
+                    latencyMs = elapsed,
+                )
+            }
+        }
+
+        // 0b. Try Hugging Face Inference Serverless (free token tier for FLUX.1-schnell)
+        val hfToken = SecretKeyResolver.hfApiToken
+        if (!hfToken.isNullOrBlank()) {
+            currentCoroutineContext().ensureActive()
+            val hfBmp = runCatching { generateViaHuggingFaceFlux(cleanPrompt, hfToken) }.onFailure { err ->
+                Log.w(TAG, "Hugging Face FLUX failed: ${err.localizedMessage}")
+                errors += "HF FLUX: ${err.localizedMessage ?: "sin respuesta"}"
+            }.getOrNull()
+            if (hfBmp != null) {
+                val elapsed = (System.currentTimeMillis() - startMs).coerceAtLeast(1L)
+                return@withContext GeneratedImageResult(
+                    bitmap = hfBmp,
+                    caption = "Imagen generada por Enoc (Hugging Face · FLUX.1-schnell)",
+                    modelUsed = "HF · FLUX.1",
+                    latencyMs = elapsed,
+                )
+            }
+        }
 
         // 1. Try Pollinations Image (Flux -> Turbo)
         val pollinationsAttempts = listOf(
@@ -85,6 +125,62 @@ class FreeImageGeneratorClient {
         throw IllegalStateException(
             "Los motores gratuitos de generación de imágenes estuvieron saturados temporalmente (${errors.joinToString(" | ").take(220)}). Intenta nuevamente en unos segundos."
         )
+    }
+
+    private fun generateViaCloudflareFlux(prompt: String, accountId: String, token: String): Bitmap {
+        val url = "https://api.cloudflare.com/client/v4/accounts/$accountId/ai/run/@cf/black-forest-labs/flux-1-schnell"
+        val body = JSONObject()
+            .put("prompt", prompt)
+            .put("steps", 4)
+            .toString()
+            .toRequestBody(JSON_TYPE)
+        val req = Request.Builder()
+            .url(url)
+            .header("Authorization", "Bearer $token")
+            .header("Content-Type", "application/json")
+            .post(body)
+            .build()
+        client.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) {
+                throw IllegalStateException("HTTP ${resp.code}")
+            }
+            val ct = resp.header("Content-Type").orEmpty().lowercase()
+            return if (ct.contains("json")) {
+                val json = JSONObject(resp.body?.string().orEmpty())
+                val b64 = json.optJSONObject("result")?.optString("image").orEmpty()
+                if (b64.isBlank()) throw IllegalStateException("Respuesta JSON sin imagen")
+                val bytes = Base64.decode(b64, Base64.DEFAULT)
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                    ?: throw IllegalStateException("No se pudo decodificar imagen de Cloudflare")
+            } else {
+                val bytes = resp.body?.bytes() ?: throw IllegalStateException("Imagen vacía")
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                    ?: throw IllegalStateException("No se pudo decodificar imagen binaria")
+            }
+        }
+    }
+
+    private fun generateViaHuggingFaceFlux(prompt: String, token: String): Bitmap {
+        val url = "https://router.huggingface.co/hf-inference/models/black-forest-labs/FLUX.1-schnell"
+        val body = JSONObject()
+            .put("inputs", prompt)
+            .toString()
+            .toRequestBody(JSON_TYPE)
+        val req = Request.Builder()
+            .url(url)
+            .header("Authorization", "Bearer $token")
+            .header("Accept", "image/png,image/jpeg")
+            .post(body)
+            .build()
+        client.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) {
+                throw IllegalStateException("HTTP ${resp.code}")
+            }
+            val bytes = resp.body?.bytes() ?: throw IllegalStateException("Imagen vacía")
+            if (bytes.size < 2_500) throw IllegalStateException("Respuesta insuficiente")
+            return BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                ?: throw IllegalStateException("No se pudo decodificar imagen de Hugging Face")
+        }
     }
 
     private fun buildPollinationsUrl(prompt: String, model: String, width: Int, height: Int): String {

@@ -48,6 +48,11 @@ object SecretKeyResolver {
 
     val groqApiKey: String? get() = resolve(BuildConfig.GROQ_API_KEY)
     val openRouterApiKey: String? get() = resolve(BuildConfig.OPENROUTER_API_KEY)
+    val cerebrasApiKey: String? get() = resolve(BuildConfig.CEREBRAS_API_KEY)
+    val cloudflareApiToken: String? get() = resolve(BuildConfig.CLOUDFLARE_API_TOKEN)
+    val cloudflareAccountId: String? get() = resolve(BuildConfig.CLOUDFLARE_ACCOUNT_ID)
+    val hfApiToken: String? get() = resolve(BuildConfig.HF_API_TOKEN)
+    val cohereApiKey: String? get() = resolve(BuildConfig.COHERE_API_KEY)
     val githubModelsToken: String? get() = resolve(BuildConfig.GITHUB_MODELS_TOKEN)
     val deepSeekApiKey: String? get() = resolve(BuildConfig.DEEPSEEK_API_KEY)
     val openAiApiKey: String? get() = resolve(BuildConfig.OPENAI_API_KEY)

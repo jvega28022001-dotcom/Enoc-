@@ -26,6 +26,7 @@ private const val ADK_RECIPES_CORE_API = "https://api.github.com/repos/google/ad
 private const val ADK_RECIPES_RAW_BASE = "https://raw.githubusercontent.com/google/adk-recipes/main/"
 private const val AWESOME_LLM_SKILLS_API = "https://api.github.com/repos/Shubhamsaboo/awesome-llm-apps/contents/agent_skills"
 private const val AWESOME_LLM_RAW_BASE = "https://raw.githubusercontent.com/Shubhamsaboo/awesome-llm-apps/main/"
+private const val PROMPTS_CHAT_CSV_URL = "https://raw.githubusercontent.com/f/awesome-chatgpt-prompts/main/prompts.csv"
 
 /**
  * Hybrid local store + zero-key GitHub catalog client for Enoc Skills Hub.
@@ -319,9 +320,120 @@ class EnocSkillsStore(private val context: Context) {
         }
     }
 
+    /**
+     * Fetches curated natural conversational personas from `f/prompts.chat` (`awesome-chatgpt-prompts`, CC0).
+     * Caches parsed plain-text Markdown personas locally under `filesDir/enoc_prompts_chat/` (zero executable code).
+     */
+    suspend fun refreshPromptsChatPersonas(maxItems: Int = 80): Result<Int> = withContext(Dispatchers.IO) {
+        _state.value = _state.value.copy(isLoadingCatalog = true, catalogError = null)
+        try {
+            val csv = fetchText(PROMPTS_CHAT_CSV_URL, timeoutMs = 15_000)
+            val rows = parseSimpleCsv(csv)
+            val dir = File(context.filesDir, "enoc_prompts_chat").apply { if (!exists()) mkdirs() }
+            val entries = mutableListOf<RemoteSkillEntry>()
+            for ((idx, row) in rows.withIndex()) {
+                if (idx == 0 && row.getOrNull(0)?.lowercase(Locale.ROOT)?.contains("act") == true) continue
+                val act = row.getOrNull(0)?.trim().orEmpty()
+                val prompt = row.getOrNull(1)?.trim().orEmpty()
+                if (act.length < 3 || prompt.length < 20) continue
+                val slug = slugify(act).take(40).ifBlank { "persona_$idx" }
+                val file = File(dir, "$slug.md")
+                val md = buildString {
+                    appendLine("---")
+                    appendLine("name: $act")
+                    appendLine("category: Personas")
+                    appendLine("license: CC0-1.0")
+                    appendLine("---")
+                    appendLine("# $act")
+                    appendLine()
+                    appendLine(prompt)
+                }
+                file.writeText(md)
+                entries.add(
+                    RemoteSkillEntry(
+                        id = "pchat_$slug",
+                        name = act.take(72),
+                        category = "Personas",
+                        description = prompt.replace("\n", " ").take(140),
+                        rawUrl = "local://enoc_prompts_chat/$slug.md",
+                        repoPath = "prompts.csv#$slug",
+                        sourceCollection = "f/prompts.chat (CC0)",
+                    ),
+                )
+                if (entries.size >= maxItems) break
+            }
+            if (entries.isEmpty()) {
+                throw IllegalStateException("No se pudieron leer personas de f/prompts.chat.")
+            }
+            val merged = LinkedHashMap<String, RemoteSkillEntry>()
+            entries.forEach { merged[it.id] = it }
+            _state.value.remoteCatalog.forEach { merged.putIfAbsent(it.id, it) }
+            val list = merged.values.toList()
+            val nowMs = System.currentTimeMillis()
+            val summary = "Personas f/prompts.chat (${entries.size}) · Total catálogo: ${list.size}"
+            saveCatalogCacheToDisk(list, nowMs, summary)
+            _state.value = _state.value.copy(
+                remoteCatalog = list,
+                isLoadingCatalog = false,
+                catalogLastUpdatedMs = nowMs,
+                catalogSourceSummary = summary,
+                catalogError = null,
+            )
+            Result.success(entries.size)
+        } catch (e: Exception) {
+            val msg = e.localizedMessage ?: "Error al sincronizar f/prompts.chat"
+            _state.value = _state.value.copy(isLoadingCatalog = false, catalogError = msg)
+            Result.failure(e)
+        }
+    }
+
+    private fun parseSimpleCsv(csv: String): List<List<String>> {
+        val rows = mutableListOf<List<String>>()
+        val currentRow = mutableListOf<String>()
+        val field = StringBuilder()
+        var inQuotes = false
+        var i = 0
+        while (i < csv.length) {
+            val c = csv[i]
+            when {
+                c == '"' && inQuotes && i + 1 < csv.length && csv[i + 1] == '"' -> {
+                    field.append('"')
+                    i++
+                }
+                c == '"' -> inQuotes = !inQuotes
+                c == ',' && !inQuotes -> {
+                    currentRow.add(field.toString())
+                    field.clear()
+                }
+                (c == '\n' || c == '\r') && !inQuotes -> {
+                    if (c == '\r' && i + 1 < csv.length && csv[i + 1] == '\n') i++
+                    currentRow.add(field.toString())
+                    field.clear()
+                    if (currentRow.any { it.isNotBlank() }) rows.add(currentRow.toList())
+                    currentRow.clear()
+                }
+                else -> field.append(c)
+            }
+            i++
+        }
+        if (field.isNotEmpty() || currentRow.isNotEmpty()) {
+            currentRow.add(field.toString())
+            if (currentRow.any { it.isNotBlank() }) rows.add(currentRow.toList())
+        }
+        return rows
+    }
+
     suspend fun fetchRemoteSkillMarkdown(entry: RemoteSkillEntry): Result<String> =
         withContext(Dispatchers.IO) {
             try {
+                if (entry.rawUrl.startsWith("local://")) {
+                    val rel = entry.rawUrl.removePrefix("local://").replace("..", "")
+                    val localFile = File(context.filesDir, rel)
+                    if (!localFile.exists()) {
+                        throw IllegalStateException("Archivo local de persona no encontrado. Vuelve a sincronizar.")
+                    }
+                    return@withContext Result.success(localFile.readText().take(MAX_SKILL_MARKDOWN_CHARS))
+                }
                 val baseDir = entry.rawUrl.substringBeforeLast('/')
                 val candidates = listOf(
                     entry.rawUrl,

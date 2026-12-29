@@ -180,31 +180,52 @@ class ExternalAiProviderClient(
             }
         }
 
-        // 3. GitHub Models (Official free developer inference for ChatGPT gpt-4o-mini / Copilot ecosystem / DeepSeek)
-        SecretKeyResolver.githubModelsToken?.let { token ->
+        // 3. Cerebras (ultra-fast free tier when CEREBRAS_API_KEY is configured in Secrets)
+        SecretKeyResolver.cerebrasApiKey?.let { key ->
+            val model = if (effortLevel == EffortLevel.FAST) "llama3.1-8b" else "llama-3.3-70b"
             raw += ExternalAiTarget(
-                providerId = "github_gpt4o_mini",
-                displayLabel = "GitHub/Copilot · gpt-4o-mini",
-                endpointUrl = "https://models.inference.ai.azure.com/chat/completions",
-                modelId = "gpt-4o-mini",
-                apiKey = token,
-                supportsVision = true,
-                timeoutMs = 26_000L,
-                maxTotalChars = 24_000,
-            )
-            raw += ExternalAiTarget(
-                providerId = "github_deepseek",
-                displayLabel = "GitHub/Copilot · DeepSeek-V3",
-                endpointUrl = "https://models.inference.ai.azure.com/chat/completions",
-                modelId = "DeepSeek-V3-0324",
-                apiKey = token,
+                providerId = "cerebras",
+                displayLabel = "Cerebras · $model",
+                endpointUrl = "https://api.cerebras.ai/v1/chat/completions",
+                modelId = model,
+                apiKey = key,
                 supportsVision = false,
-                timeoutMs = 28_000L,
+                timeoutMs = 20_000L,
+                maxTotalChars = 22_000,
+            )
+        }
+
+        // 4. Cloudflare Workers AI (10,000 free Neurons/day when CLOUDFLARE_API_TOKEN + ACCOUNT_ID are set)
+        val cfToken = SecretKeyResolver.cloudflareApiToken
+        val cfAccount = SecretKeyResolver.cloudflareAccountId
+        if (!cfToken.isNullOrBlank() && !cfAccount.isNullOrBlank()) {
+            raw += ExternalAiTarget(
+                providerId = "cloudflare_llama",
+                displayLabel = "Cloudflare AI · Llama-3.3-70B",
+                endpointUrl = "https://api.cloudflare.com/client/v4/accounts/$cfAccount/ai/v1/chat/completions",
+                modelId = "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+                apiKey = cfToken,
+                supportsVision = false,
+                timeoutMs = 26_000L,
+                maxTotalChars = 20_000,
+            )
+        }
+
+        // 5. Cohere Compatibility API (optional evaluation trial when COHERE_API_KEY is configured)
+        SecretKeyResolver.cohereApiKey?.let { key ->
+            raw += ExternalAiTarget(
+                providerId = "cohere",
+                displayLabel = "Cohere · command-r-plus",
+                endpointUrl = "https://api.cohere.com/compatibility/v1/chat/completions",
+                modelId = "command-r-plus-08-2024",
+                apiKey = key,
+                supportsVision = false,
+                timeoutMs = 26_000L,
                 maxTotalChars = 24_000,
             )
         }
 
-        // 4. DeepSeek Direct API (when DEEPSEEK_API_KEY is configured)
+        // 6. DeepSeek Direct API (when DEEPSEEK_API_KEY is configured)
         SecretKeyResolver.deepSeekApiKey?.let { key ->
             raw += ExternalAiTarget(
                 providerId = "deepseek",
@@ -218,7 +239,7 @@ class ExternalAiProviderClient(
             )
         }
 
-        // 5. OpenAI ChatGPT API (when OPENAI_API_KEY is configured)
+        // 7. OpenAI ChatGPT API (when OPENAI_API_KEY is configured)
         SecretKeyResolver.openAiApiKey?.let { key ->
             raw += ExternalAiTarget(
                 providerId = "openai",

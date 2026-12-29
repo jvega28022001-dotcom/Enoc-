@@ -333,13 +333,14 @@ private fun EnocAuthenticatedShell(
                                             text = labelFor(tab),
                                             color = tint,
                                             style = MaterialTheme.typography.labelSmall.copy(
-                                                fontSize = 9.sp,
-                                                letterSpacing = (-0.25).sp,
+                                                fontSize = 8.5.sp,
+                                                letterSpacing = (-0.3).sp,
                                                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
                                             ),
                                             maxLines = 1,
                                             softWrap = false,
-                                            overflow = TextOverflow.Clip,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.padding(horizontal = 2.dp),
                                         )
                                     }
                                 }
