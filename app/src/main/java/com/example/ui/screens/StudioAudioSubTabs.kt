@@ -69,6 +69,8 @@ import com.example.core.ArtifactGenerator
 import com.example.core.ArtifactKind
 import com.example.core.GeneratedArtifact
 import com.example.core.NetworkMonitor
+import com.example.data.HfAudioSpacesClient
+import com.example.data.SeparatedStemResult
 import com.example.ui.components.MetallicBadge
 import com.example.ui.theme.AntiqueGold
 import com.example.ui.theme.AntiqueSilver
@@ -170,6 +172,10 @@ fun StudioVoiceSubTab(
     var progress by remember { mutableFloatStateOf(0f) }
     var statusText by remember { mutableStateOf("") }
     var errorText by remember { mutableStateOf<String?>(null) }
+    var voxStylePrompt by remember { mutableStateOf("") }
+    var isRunningVoxCpm by remember { mutableStateOf(false) }
+    var voxStatusText by remember { mutableStateOf("") }
+    var voxProgress by remember { mutableFloatStateOf(0f) }
 
     var playingPath by remember { mutableStateOf<String?>(null) }
     var mediaPlayer by remember { mutableStateOf<MediaPlayer?>(null) }
@@ -398,6 +404,144 @@ fun StudioVoiceSubTab(
             }
         }
 
+        // VoxCPM2 (Apache-2.0 · 48 kHz · 30 idiomas) free Hugging Face Space card
+        item(key = "voxcpm2_card") {
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = MaterialTheme.colorScheme.surfaceContainer,
+                border = BorderStroke(0.75.dp, AntiqueGold.copy(alpha = 0.45f)),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Icon(Icons.Outlined.AutoAwesome, contentDescription = null, tint = AntiqueGold, modifier = Modifier.size(18.dp))
+                            Text(
+                                text = "VoxCPM2 · Voz 48 kHz",
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = AntiqueGold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        MetallicBadge(text = "Apache-2.0 · HF", accentGold = true)
+                    }
+                    Text(
+                        text = "Usa el Space público gratis de OpenBMB/VoxCPM2 (30 idiomas incluido español) con diseño de voz por texto. Si la cola HF está saturada o sin red, Enoc hace respaldo automático a tu voz local.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    OutlinedTextField(
+                        value = voxStylePrompt,
+                        onValueChange = { voxStylePrompt = it.take(220) },
+                        label = { Text("Estilo de voz (opcional)") },
+                        placeholder = { Text("Ej: voz masculina cálida, pausada, tono documental") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("studio_voxcpm2_style_input"),
+                    )
+                    Button(
+                        onClick = {
+                            if (scriptText.isBlank()) {
+                                viewModel.showMessage("Escribe primero el texto a narrar arriba")
+                                return@Button
+                            }
+                            scope.launch {
+                                isRunningVoxCpm = true
+                                voxProgress = 0.08f
+                                voxStatusText = "Conectando con VoxCPM2…"
+                                val label = title.trim().ifBlank { scriptText.trim().take(32) }
+                                val online = NetworkMonitor.currentStatus(context).isOnline
+                                val voxRes = if (online) {
+                                    HfAudioSpacesClient.generateVoxCpm2Speech(
+                                        context = context,
+                                        text = scriptText,
+                                        styleInstruction = voxStylePrompt,
+                                        onProgress = { p, msg ->
+                                            voxProgress = p
+                                            voxStatusText = msg
+                                        },
+                                    )
+                                } else {
+                                    Result.failure(IllegalStateException("Sin conexión a internet"))
+                                }
+                                voxRes.onSuccess { res ->
+                                    val mime = if (res.file.extension.equals("mp3", true)) "audio/mpeg" else "audio/wav"
+                                    val art = ArtifactGenerator.registerExistingFile(
+                                        context = context,
+                                        title = "$label (VoxCPM2 48kHz)",
+                                        file = res.file,
+                                        mimeType = mime,
+                                        kind = ArtifactKind.AUDIO,
+                                    )
+                                    viewModel.registerExternalArtifact(art, syncToDriveIfEnabled = false)
+                                    viewModel.showMessage("Audio VoxCPM2 listo (${res.latencyMs / 1000}s)")
+                                }.onFailure { err ->
+                                    voxStatusText = "Respaldo local activo (${err.localizedMessage?.take(60)})"
+                                    val fallbackVoice = EnocVoiceCatalog.findById(selectedVoiceId)
+                                    val fbRes = EnocVoiceCatalog.exportStandaloneVoiceM4a(
+                                        context = context,
+                                        title = label,
+                                        script = scriptText,
+                                        voice = fallbackVoice,
+                                        maxDurationSec = maxDurationSec,
+                                        onProgress = { p, msg ->
+                                            voxProgress = p
+                                            voxStatusText = "Fallback local: $msg"
+                                        },
+                                    )
+                                    fbRes.onSuccess { (fbFile, eng) ->
+                                        val art = ArtifactGenerator.registerExistingFile(
+                                            context = context,
+                                            title = "$label (${fallbackVoice.displayName})",
+                                            file = fbFile,
+                                            mimeType = "audio/mp4",
+                                            kind = ArtifactKind.AUDIO,
+                                        )
+                                        viewModel.registerExternalArtifact(art, syncToDriveIfEnabled = false)
+                                        viewModel.showMessage("VoxCPM2 ocupado · generado con $eng")
+                                    }.onFailure { fbErr ->
+                                        errorText = fbErr.localizedMessage ?: "No se pudo generar audio"
+                                    }
+                                }
+                                isRunningVoxCpm = false
+                            }
+                        },
+                        enabled = !isRunningVoxCpm && !isGenerating,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("studio_voxcpm2_generate_btn"),
+                    ) {
+                        if (isRunningVoxCpm) {
+                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
+                            Spacer(Modifier.width(8.dp))
+                            Text("Sintetizando en VoxCPM2…")
+                        } else {
+                            Icon(Icons.Outlined.GraphicEq, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Generar con VoxCPM2 (HF Gratis)")
+                        }
+                    }
+                    if (isRunningVoxCpm || voxStatusText.startsWith("Respaldo local")) {
+                        Text(voxStatusText, style = MaterialTheme.typography.labelSmall, color = AntiqueGold)
+                        if (isRunningVoxCpm) {
+                            LinearProgressIndicator(progress = { voxProgress }, modifier = Modifier.fillMaxWidth())
+                        }
+                    }
+                }
+            }
+        }
+
         if (savedAudios.isNotEmpty()) {
             item(key = "voices_saved_header") {
                 Spacer(Modifier.height(4.dp))
@@ -466,6 +610,12 @@ fun StudioMusicSubTab(
     var mediaPlayer by remember { mutableStateOf<MediaPlayer?>(null) }
     var deleteCandidate by remember { mutableStateOf<GeneratedArtifact?>(null) }
     var pendingSafSource by remember { mutableStateOf<File?>(null) }
+    var stemModelVariant by remember { mutableStateOf("v1-Small") }
+    var isSeparatingStems by remember { mutableStateOf(false) }
+    var stemProgress by remember { mutableFloatStateOf(0f) }
+    var stemStatusText by remember { mutableStateOf("") }
+    var stemErrorText by remember { mutableStateOf<String?>(null) }
+    var separatedStems by remember { mutableStateOf<List<SeparatedStemResult>>(emptyList()) }
 
     DisposableEffect(Unit) {
         onDispose {
@@ -485,6 +635,48 @@ fun StudioMusicSubTab(
                     .onSuccess { viewModel.showMessage("Pista musical guardada en tu teléfono") }
                     .onFailure { viewModel.showMessage(it.localizedMessage ?: "Error al guardar pista") }
             }
+        }
+    }
+
+    val pickAudioForStemsLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        if (!NetworkMonitor.currentStatus(context).isOnline) {
+            stemErrorText = "Sin conexión para usar el Space público de Stem Fission."
+            return@rememberLauncherForActivityResult
+        }
+        scope.launch {
+            isSeparatingStems = true
+            stemErrorText = null
+            stemProgress = 0.05f
+            stemStatusText = "Preparando audio…"
+            val res = HfAudioSpacesClient.separateStemsWithStemFission(
+                context = context,
+                sourceUri = uri,
+                modelVariant = stemModelVariant,
+                onProgress = { p, msg ->
+                    stemProgress = p
+                    stemStatusText = msg
+                },
+            )
+            res.onSuccess { stems ->
+                separatedStems = stems
+                stems.forEach { stem ->
+                    val art = ArtifactGenerator.registerExistingFile(
+                        context = context,
+                        title = "Stem · ${stem.labelEs}",
+                        file = stem.file,
+                        mimeType = stem.mimeType,
+                        kind = ArtifactKind.AUDIO,
+                    )
+                    viewModel.registerExternalArtifact(art, syncToDriveIfEnabled = false)
+                }
+                viewModel.showMessage("Stem Fission separó ${stems.size} pistas")
+            }.onFailure { err ->
+                stemErrorText = err.localizedMessage ?: "No se pudo separar pistas"
+            }
+            isSeparatingStems = false
         }
     }
 
@@ -757,6 +949,120 @@ fun StudioMusicSubTab(
             }
         }
 
+        // Stem Fission (Meta · MIT) free Hugging Face Space separator
+        item(key = "stem_fission_card") {
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = MaterialTheme.colorScheme.surfaceContainer,
+                border = BorderStroke(0.75.dp, AntiqueGold.copy(alpha = 0.45f)),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Icon(Icons.Outlined.GraphicEq, contentDescription = null, tint = AntiqueGold, modifier = Modifier.size(18.dp))
+                            Text(
+                                text = "Separador Stem Fission",
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = AntiqueGold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        MetallicBadge(text = "Meta · MIT", accentGold = true)
+                    }
+                    Text(
+                        text = "Separa una canción en voz, batería, bajo y otros instrumentos vía Space público gratis de Hugging Face (máx. 20 MB, sin permisos amplios).",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf("v1-Small" to "Rápido (v1-Small)", "v1-Large" to "Alta calidad (v1-Large)").forEach { (id, label) ->
+                            FilterChip(
+                                selected = stemModelVariant == id,
+                                onClick = { stemModelVariant = id },
+                                label = { Text(label, style = MaterialTheme.typography.labelSmall) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = AntiqueGold.copy(alpha = 0.22f),
+                                    selectedLabelColor = AntiqueGold,
+                                ),
+                            )
+                        }
+                    }
+                    Button(
+                        onClick = { pickAudioForStemsLauncher.launch(arrayOf("audio/*")) },
+                        enabled = !isSeparatingStems,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("studio_stem_fission_pick_btn"),
+                    ) {
+                        if (isSeparatingStems) {
+                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
+                            Spacer(Modifier.width(8.dp))
+                            Text("Separando pistas…")
+                        } else {
+                            Icon(Icons.Outlined.Audiotrack, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Elegir audio y separar (HF Gratis)")
+                        }
+                    }
+                    Text(
+                        text = "Aviso: los Spaces comunitarios comparten GPU gratuita; pueden tardar o tener límite diario.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.secondary,
+                    )
+                    if (isSeparatingStems) {
+                        Text(stemStatusText, style = MaterialTheme.typography.labelSmall, color = AntiqueGold)
+                        LinearProgressIndicator(progress = { stemProgress }, modifier = Modifier.fillMaxWidth())
+                    }
+                    stemErrorText?.let {
+                        Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                    }
+                    if (separatedStems.isNotEmpty()) {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(
+                                text = "Pistas separadas listas (${separatedStems.size})",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = AntiqueGold,
+                            )
+                            separatedStems.forEach { stem ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        text = "${stem.labelEs} · ${"%.2f".format(Locale.US, stem.sizeBytes / (1024f * 1024f))} MB",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    IconButton(onClick = { togglePlayback(stem.file) }) {
+                                        Icon(
+                                            imageVector = if (playingPath == stem.file.absolutePath) Icons.Outlined.Stop else Icons.Outlined.PlayArrow,
+                                            contentDescription = "Reproducir ${stem.labelEs}",
+                                            tint = AntiqueGold,
+                                        )
+                                    }
+                                    IconButton(onClick = { EnocVoiceCatalog.shareAudio(context, stem.file) }) {
+                                        Icon(Icons.Outlined.Share, contentDescription = "Compartir ${stem.labelEs}", tint = AntiqueSilver)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         if (savedMusic.isNotEmpty()) {
             item(key = "music_saved_header") {
                 Spacer(Modifier.height(4.dp))
@@ -838,8 +1144,11 @@ private fun AudioArtifactRow(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+                val extBadge = remember(artifact.filePath) {
+                    File(artifact.filePath).extension.uppercase(Locale.ROOT).ifBlank { "AUDIO" }
+                }
                 Text(
-                    text = "${"%.2f".format(Locale.US, artifact.sizeBytes / (1024f * 1024f))} MB · M4A",
+                    text = "${"%.2f".format(Locale.US, artifact.sizeBytes / (1024f * 1024f))} MB · $extBadge",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

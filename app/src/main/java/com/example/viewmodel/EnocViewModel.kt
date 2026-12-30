@@ -910,6 +910,9 @@ class EnocViewModel(
         )
     }
 
+    private fun trustedLocalCreatorOrigin(): String =
+        "user:${authUserId.ifBlank { "local" }}"
+
     fun addLocalTriadTask(
         title: String,
         instruction: String,
@@ -919,8 +922,11 @@ class EnocViewModel(
         useInstructions: Boolean,
         runImmediatelyInApp: Boolean,
         language: AppLanguage,
+        importedExternally: Boolean = false,
     ) {
         viewModelScope.launch {
+            val origin = trustedLocalCreatorOrigin()
+            val zoneId = java.util.TimeZone.getDefault().id.ifBlank { "UTC" }
             val task = withContext(Dispatchers.IO) {
                 pushLatestSharedContextSync()
                 localTriadTaskStore.addTask(
@@ -930,9 +936,14 @@ class EnocViewModel(
                     useLibrary = useLibrary,
                     useWikipedia = useWikipedia,
                     useInstructions = useInstructions,
+                    creatorOrigin = if (importedExternally) "external:import" else origin,
+                    scheduleZoneId = if (importedExternally) "UTC" else zoneId,
+                    importedExternally = importedExternally,
                 )
             }
-            if (runImmediatelyInApp) {
+            if (importedExternally || task.isPaused) {
+                showMessage("Tarea guardada en PAUSA (UTC) para revisión manual")
+            } else if (runImmediatelyInApp) {
                 runLocalTriadTaskNow(task, language)
             } else {
                 LocalTriadScheduler.enqueueImmediateRun(appContext)
@@ -941,6 +952,23 @@ class EnocViewModel(
                 }
                 showMessage("Tarea encolada para la Tríada Local 24/7")
             }
+        }
+    }
+
+    fun pauseLocalTriadTask(taskId: String, reason: String = "Pausada manualmente desde Enoc") {
+        localTriadTaskStore.pauseTask(taskId, reason)
+        showMessage("Tarea pausada (no correrá en segundo plano)")
+    }
+
+    fun resumeLocalTriadTask(taskId: String) {
+        val ok = localTriadTaskStore.resumeTask(taskId, trustedLocalCreatorOrigin())
+        if (ok) {
+            if (localTriadQueueState.value.autoRunEnabled) {
+                LocalTriadScheduler.enqueueImmediateRun(appContext)
+            }
+            showMessage("Tarea reanudada y vinculada a tu sesión")
+        } else {
+            showMessage("No se pudo reanudar: origen no confiable")
         }
     }
 
@@ -955,6 +983,7 @@ class EnocViewModel(
                 task = task,
                 executedBy = "Ejecución local inmediata",
                 language = language,
+                approvedByOperator = true,
             )
             showMessage("Realizada: ${done.title} (${done.totalHits} citas · ${done.latencyMs}ms)")
         }
@@ -967,7 +996,7 @@ class EnocViewModel(
                 localTriadTaskStore.readPendingTasksSnapshot()
             }
             if (pending.isEmpty()) {
-                showMessage("No hay tareas pendientes en la cola local")
+                showMessage("No hay tareas activas pendientes (revisa si hay pausadas)")
                 return@launch
             }
             var count = 0
@@ -978,6 +1007,7 @@ class EnocViewModel(
                     task = t,
                     executedBy = "Ronda local manual",
                     language = language,
+                    approvedByOperator = true,
                 )
                 count++
             }

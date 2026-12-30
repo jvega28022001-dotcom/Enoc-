@@ -26,6 +26,7 @@ private const val MAX_LIBRARY_IN_SNAPSHOT = 60
 enum class LocalTriadTaskStatus(val labelEs: String) {
     PENDING("Pendiente"),
     RUNNING("Procesando"),
+    PAUSED("Pausada (revisión)"),
     COMPLETED("Realizada");
 
     companion object {
@@ -53,7 +54,22 @@ data class LocalTriadTask(
     val latencyMs: Long = 0L,
     val verifiedCitationRatio: Float = 1f,
     val executedBy: String = "",
-)
+    // Reformed-agent inspired operator-oversight fields (MIT)
+    val creatorOrigin: String = "user:local",
+    val isPaused: Boolean = false,
+    val pausedReason: String = "",
+    val scheduleZoneId: String = java.util.TimeZone.getDefault().id.ifBlank { "UTC" },
+    val importedExternally: Boolean = false,
+) {
+    val hasTrustedCreator: Boolean
+        get() = creatorOrigin.startsWith("user:") && creatorOrigin.length > 5
+
+    val canRunAutonomously: Boolean
+        get() = !isPaused &&
+            status != LocalTriadTaskStatus.PAUSED &&
+            status != LocalTriadTaskStatus.COMPLETED &&
+            hasTrustedCreator
+}
 
 data class LocalTriadSharedContext(
     val projects: List<ProjectPage> = emptyList(),
@@ -78,9 +94,18 @@ data class LocalTriadQueueState(
     val lastConsolidationSummary: String = "",
     val lastConsolidationAtMs: Long = 0L,
 ) {
+    val pausedTasks: List<LocalTriadTask>
+        get() = tasks.filter {
+            it.status == LocalTriadTaskStatus.PAUSED || (it.isPaused && it.status != LocalTriadTaskStatus.COMPLETED)
+        }.sortedByDescending { it.createdAtMs }
+
     val pendingTasks: List<LocalTriadTask>
         get() = tasks.filter { it.status != LocalTriadTaskStatus.COMPLETED }
             .sortedByDescending { it.createdAtMs }
+
+    val runnableTasks: List<LocalTriadTask>
+        get() = tasks.filter { it.canRunAutonomously }
+            .sortedBy { it.createdAtMs }
 
     val completedTasks: List<LocalTriadTask>
         get() = tasks.filter { it.status == LocalTriadTaskStatus.COMPLETED }
@@ -111,9 +136,22 @@ class LocalTriadTaskStore(private val context: Context) {
         useLibrary: Boolean,
         useWikipedia: Boolean,
         useInstructions: Boolean,
+        creatorOrigin: String = "user:local",
+        scheduleZoneId: String = java.util.TimeZone.getDefault().id.ifBlank { "UTC" },
+        importedExternally: Boolean = false,
     ): LocalTriadTask {
         val safeTitle = title.trim().ifBlank { instruction.trim().take(54) }.take(120)
         val safeInstr = instruction.trim().ifBlank { safeTitle }.take(1_200)
+        val normalizedOrigin = creatorOrigin.trim()
+        val hasTrusted = normalizedOrigin.startsWith("user:") && normalizedOrigin.length > 5
+        // Reformed-agent safety rule: imported or unbound routines always start paused in UTC for manual review.
+        val mustPause = importedExternally || !hasTrusted
+        val effectiveZone = if (mustPause) "UTC" else scheduleZoneId.ifBlank { "UTC" }
+        val pauseNote = when {
+            importedExternally -> "Importada externamente: revisa y reanuda manualmente (UTC)."
+            !hasTrusted -> "Sin creador confiable vinculado: bloqueada hasta revisión manual."
+            else -> ""
+        }
         val newTask = LocalTriadTask(
             id = UUID.randomUUID().toString(),
             title = safeTitle,
@@ -122,8 +160,13 @@ class LocalTriadTaskStore(private val context: Context) {
             useLibrary = useLibrary,
             useWikipedia = useWikipedia,
             useInstructions = useInstructions,
-            status = LocalTriadTaskStatus.PENDING,
+            status = if (mustPause) LocalTriadTaskStatus.PAUSED else LocalTriadTaskStatus.PENDING,
             createdAtMs = System.currentTimeMillis(),
+            creatorOrigin = if (hasTrusted) normalizedOrigin else "unbound",
+            isPaused = mustPause,
+            pausedReason = pauseNote,
+            scheduleZoneId = effectiveZone,
+            importedExternally = importedExternally,
         )
         synchronized(FILE_LOCK) {
             val current = readQueueFileLocked()
@@ -132,6 +175,54 @@ class LocalTriadTaskStore(private val context: Context) {
             _state.value = mergeWithContextStats(updated)
         }
         return newTask
+    }
+
+    fun pauseTask(taskId: String, reason: String = "Pausada manualmente por el usuario") {
+        synchronized(FILE_LOCK) {
+            val current = readQueueFileLocked()
+            val updated = current.copy(
+                tasks = current.tasks.map { task ->
+                    if (task.id == taskId && task.status != LocalTriadTaskStatus.COMPLETED) {
+                        task.copy(
+                            status = LocalTriadTaskStatus.PAUSED,
+                            isPaused = true,
+                            pausedReason = reason.take(160),
+                        )
+                    } else task
+                }
+            )
+            writeQueueFileLocked(updated)
+            _state.value = mergeWithContextStats(updated)
+        }
+    }
+
+    fun resumeTask(taskId: String, trustedCreatorOrigin: String): Boolean {
+        val origin = trustedCreatorOrigin.trim()
+        if (!origin.startsWith("user:") || origin.length <= 5) {
+            Log.w(TAG, "Refused to resume task $taskId without trusted user origin")
+            return false
+        }
+        var resumed = false
+        synchronized(FILE_LOCK) {
+            val current = readQueueFileLocked()
+            val updated = current.copy(
+                tasks = current.tasks.map { task ->
+                    if (task.id == taskId && task.status != LocalTriadTaskStatus.COMPLETED) {
+                        resumed = true
+                        task.copy(
+                            status = LocalTriadTaskStatus.PENDING,
+                            isPaused = false,
+                            pausedReason = "",
+                            creatorOrigin = origin,
+                            scheduleZoneId = java.util.TimeZone.getDefault().id.ifBlank { "UTC" },
+                        )
+                    } else task
+                }
+            )
+            writeQueueFileLocked(updated)
+            _state.value = mergeWithContextStats(updated)
+        }
+        return resumed
     }
 
     fun deleteTask(taskId: String) {
@@ -150,7 +241,11 @@ class LocalTriadTaskStore(private val context: Context) {
             val nextTasks = current.tasks.map { task ->
                 if (task.id == taskId) {
                     val copy = task.copy(
-                        status = LocalTriadTaskStatus.PENDING,
+                        status = if (task.isPaused || !task.hasTrustedCreator) {
+                            LocalTriadTaskStatus.PAUSED
+                        } else {
+                            LocalTriadTaskStatus.PENDING
+                        },
                         completedAtMs = 0L,
                         executedBy = "",
                     )
@@ -326,7 +421,7 @@ class LocalTriadTaskStore(private val context: Context) {
     fun readPendingTasksSnapshot(): List<LocalTriadTask> =
         synchronized(FILE_LOCK) {
             readQueueFileLocked().tasks
-                .filter { it.status != LocalTriadTaskStatus.COMPLETED }
+                .filter { it.canRunAutonomously }
                 .sortedBy { it.createdAtMs }
         }
 
@@ -384,6 +479,11 @@ class LocalTriadTaskStore(private val context: Context) {
                             latencyMs = o.optLong("latencyMs", 0L),
                             verifiedCitationRatio = o.optDouble("verifiedCitationRatio", 1.0).toFloat(),
                             executedBy = o.optString("executedBy"),
+                            creatorOrigin = o.optString("creatorOrigin").ifBlank { "user:local" },
+                            isPaused = o.optBoolean("isPaused", false),
+                            pausedReason = o.optString("pausedReason"),
+                            scheduleZoneId = o.optString("scheduleZoneId").ifBlank { "UTC" },
+                            importedExternally = o.optBoolean("importedExternally", false),
                         )
                     )
                 }
@@ -427,6 +527,11 @@ class LocalTriadTaskStore(private val context: Context) {
                         put("latencyMs", t.latencyMs)
                         put("verifiedCitationRatio", t.verifiedCitationRatio.toDouble())
                         put("executedBy", t.executedBy)
+                        put("creatorOrigin", t.creatorOrigin)
+                        put("isPaused", t.isPaused)
+                        put("pausedReason", t.pausedReason)
+                        put("scheduleZoneId", t.scheduleZoneId)
+                        put("importedExternally", t.importedExternally)
                     }
                 )
             }
@@ -579,7 +684,13 @@ object LocalTriadTaskRunner {
         task: LocalTriadTask,
         executedBy: String,
         language: AppLanguage = AppLanguage.ES,
+        approvedByOperator: Boolean = false,
     ): LocalTriadTask = withContext(Dispatchers.IO) {
+        // Reformed-agent oversight guard: refuse autonomous execution for paused or unbound tasks.
+        if (!approvedByOperator && !task.canRunAutonomously) {
+            Log.w(TAG, "Blocked autonomous execution of paused/unbound task ${task.id} (${task.creatorOrigin})")
+            return@withContext task
+        }
         store.markTaskRunning(task.id)
         val shared = store.readSharedContextSnapshot()
         val wikiStore = LocalWikipediaStore(context.applicationContext)
@@ -655,6 +766,7 @@ object LocalTriadTaskRunner {
         val enrichedMarkdown = buildString {
             appendLine("# ${task.title}")
             appendLine("_Ejecutada por **$executedBy** · 100% local (${analysis.latencyMs} ms · ${analysis.totalMicroNodesExecuted} micro-nodos)_")
+            appendLine("_Auditoría: origen `${task.creatorOrigin}` · zona `${task.scheduleZoneId}`_")
             appendLine()
             appendLine(baseMarkdown)
             if (progressiveIndex.isNotEmpty()) {

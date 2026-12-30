@@ -219,6 +219,13 @@ fun LocalTriadTasksPanel(
                 LocalTriadPendingCard(
                     task = task,
                     onRunNow = { viewModel.runLocalTriadTaskNow(task, currentLanguage) },
+                    onTogglePause = {
+                        if (task.isPaused || task.status == LocalTriadTaskStatus.PAUSED) {
+                            viewModel.resumeLocalTriadTask(task.id)
+                        } else {
+                            viewModel.pauseLocalTriadTask(task.id)
+                        }
+                    },
                     onDelete = { viewModel.deleteLocalTriadTask(task.id) },
                 )
             }
@@ -615,13 +622,19 @@ private fun LocalTriadTaskComposerCard(
 private fun LocalTriadPendingCard(
     task: LocalTriadTask,
     onRunNow: () -> Unit,
+    onTogglePause: () -> Unit,
     onDelete: () -> Unit,
 ) {
     val fmt = remember { SimpleDateFormat("dd/MM HH:mm", Locale.getDefault()) }
+    val isPausedState = task.isPaused || task.status == LocalTriadTaskStatus.PAUSED
     Surface(
         shape = RoundedCornerShape(14.dp),
         color = MaterialTheme.colorScheme.surfaceContainer,
-        border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant),
+        border = BorderStroke(
+            if (isPausedState) 1.dp else 0.75.dp,
+            if (isPausedState) MaterialTheme.colorScheme.primary.copy(alpha = 0.75f)
+            else MaterialTheme.colorScheme.outlineVariant,
+        ),
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column(
@@ -635,7 +648,7 @@ private fun LocalTriadPendingCard(
                 Icon(
                     imageVector = Icons.Outlined.CheckBoxOutlineBlank,
                     contentDescription = "Tarea pendiente",
-                    tint = MaterialTheme.colorScheme.secondary,
+                    tint = if (isPausedState) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondary,
                     modifier = Modifier.size(18.dp),
                 )
                 Text(
@@ -647,8 +660,12 @@ private fun LocalTriadPendingCard(
                     modifier = Modifier.weight(1f),
                 )
                 MetallicBadge(
-                    text = if (task.status == LocalTriadTaskStatus.RUNNING) "Procesando" else "En cola",
-                    accentGold = task.status == LocalTriadTaskStatus.RUNNING,
+                    text = when {
+                        isPausedState -> "Pausada"
+                        task.status == LocalTriadTaskStatus.RUNNING -> "Procesando"
+                        else -> "En cola"
+                    },
+                    accentGold = isPausedState || task.status == LocalTriadTaskStatus.RUNNING,
                 )
             }
             if (task.instruction != task.title) {
@@ -660,7 +677,21 @@ private fun LocalTriadPendingCard(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
+            if (isPausedState && task.pausedReason.isNotBlank()) {
+                Text(
+                    text = task.pausedReason,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            }
             SourceBadgesRow(task)
+            Text(
+                text = "Origen: ${task.creatorOrigin} · Zona: ${task.scheduleZoneId}",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.secondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -671,14 +702,21 @@ private fun LocalTriadPendingCard(
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(
+                        onClick = onTogglePause,
+                        enabled = task.status != LocalTriadTaskStatus.RUNNING,
+                        modifier = Modifier.testTag("triad_pause_resume_${task.id}"),
+                    ) {
+                        Text(if (isPausedState) "Reanudar" else "Pausar", maxLines = 1)
+                    }
                     TextButton(
                         onClick = onRunNow,
                         enabled = task.status != LocalTriadTaskStatus.RUNNING,
                     ) {
                         Icon(Icons.Outlined.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("Ejecutar")
+                        Spacer(Modifier.width(2.dp))
+                        Text("Ejecutar", maxLines = 1)
                     }
                     IconButton(onClick = onDelete) {
                         Icon(

@@ -118,7 +118,10 @@ fun TodayInboxPanel(
             task.status == TaskStatus.COMPLETED.name && (ts >= startOfTodayMs || ts == 0L)
         }
     }
-    val workingLocal = queue.pendingTasks
+    val pausedLocal = queue.pausedTasks
+    val workingLocal = remember(queue.pendingTasks) {
+        queue.pendingTasks.filter { !it.isPaused && it.status != com.example.data.LocalTriadTaskStatus.PAUSED }
+    }
     val completedLocalToday = remember(queue.completedTasks, startOfTodayMs) {
         queue.completedTasks.filter {
             val doneAt = if (it.completedAtMs > 0L) it.completedAtMs else it.createdAtMs
@@ -126,6 +129,7 @@ fun TodayInboxPanel(
         }
     }
 
+    val totalNeedsYou = awaitingApproval.size + pausedLocal.size
     val totalWorking = workingCloud.size + workingLocal.size
     val totalDoneToday = completedCloudToday.size + completedLocalToday.size
 
@@ -193,8 +197,8 @@ fun TodayInboxPanel(
                     ) {
                         TodayMetricPill(
                             label = "Por aprobar",
-                            count = awaitingApproval.size,
-                            highlighted = awaitingApproval.isNotEmpty(),
+                            count = totalNeedsYou,
+                            highlighted = totalNeedsYou > 0,
                             modifier = Modifier.weight(1f),
                         )
                         TodayMetricPill(
@@ -228,15 +232,15 @@ fun TodayInboxPanel(
             )
         }
 
-        // Section 1: Needs You (One-tap Sentinel approval)
+        // Section 1: Needs You (One-tap Sentinel approval + Paused local routines)
         item(key = "section_needs_you_header") {
             TodaySectionHeader(
                 title = "Requiere tu aprobación",
-                count = awaitingApproval.size,
-                accentGold = awaitingApproval.isNotEmpty(),
+                count = totalNeedsYou,
+                accentGold = totalNeedsYou > 0,
             )
         }
-        if (awaitingApproval.isEmpty()) {
+        if (totalNeedsYou == 0) {
             item(key = "needs_you_empty") {
                 Surface(
                     shape = RoundedCornerShape(14.dp),
@@ -256,7 +260,7 @@ fun TodayInboxPanel(
                             modifier = Modifier.size(18.dp),
                         )
                         Text(
-                            text = "Todo al día: no hay aprobaciones Sentinel pendientes.",
+                            text = "Todo al día: no hay aprobaciones Sentinel ni tareas pausadas.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -273,6 +277,13 @@ fun TodayInboxPanel(
                         viewModel.approveSentinelTask(context, task, currentLanguage, notificationsEnabled)
                     },
                     onDeny = { viewModel.denySentinelTask(task) },
+                )
+            }
+            items(pausedLocal, key = { "paused_local_${it.id}" }) { paused ->
+                TodayPausedLocalCard(
+                    task = paused,
+                    onResume = { viewModel.resumeLocalTriadTask(paused.id) },
+                    onDelete = { viewModel.deleteLocalTriadTask(paused.id) },
                 )
             }
         }
@@ -611,6 +622,75 @@ private fun TodayApprovalCard(
                     Icon(Icons.Outlined.Close, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(6.dp))
                     Text("Rechazar", maxLines = 1)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TodayPausedLocalCard(
+    task: LocalTriadTask,
+    onResume: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.85f)),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                MetallicBadge(text = "Pausada · Revisión", accentGold = true)
+                MetallicBadge(text = task.scheduleZoneId, accentGold = false)
+            }
+            Text(
+                text = task.title,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            if (task.pausedReason.isNotBlank()) {
+                Text(
+                    text = task.pausedReason,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            }
+            Text(
+                text = "Origen: ${task.creatorOrigin}",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(
+                    onClick = onResume,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("today_resume_local_${task.id}"),
+                ) {
+                    Icon(Icons.Outlined.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Reanudar", maxLines = 1)
+                }
+                OutlinedButton(
+                    onClick = onDelete,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("today_delete_paused_${task.id}"),
+                ) {
+                    Icon(Icons.Outlined.Close, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Descartar", maxLines = 1)
                 }
             }
         }
