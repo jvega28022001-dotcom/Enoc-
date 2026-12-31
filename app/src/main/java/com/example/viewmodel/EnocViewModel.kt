@@ -79,6 +79,10 @@ import com.example.data.LocalWikipediaStore
 import com.example.data.MemoryCategory
 import com.example.data.MemoryConsolidationReport
 import com.example.data.MemoryItem
+import com.example.data.NotionClient
+import com.example.data.NotionItemSummary
+import com.example.data.NotionPermissionLevel
+import com.example.data.NotionUiState
 import com.example.data.OssuCurriculumStore
 import com.example.data.OssuProgressState
 import com.example.data.PersistentTask
@@ -239,6 +243,17 @@ class EnocViewModel(
     private val _driveState = MutableStateFlow(DriveWorkspaceUiState())
     val driveState: StateFlow<DriveWorkspaceUiState> = _driveState.asStateFlow()
 
+    private val notionClient = NotionClient(appContext)
+    private val _notionState = MutableStateFlow(
+        NotionUiState(
+            isConfigured = runCatching { notionClient.getToken() != null }.getOrDefault(false),
+            permissionLevel = notionClient.getPermissionLevel(),
+            workspaceName = notionClient.getSavedWorkspaceName(),
+            botName = notionClient.getSavedBotName(),
+        )
+    )
+    val notionState: StateFlow<NotionUiState> = _notionState.asStateFlow()
+
     private val voiceSynthesizer = EnocVoiceSynthesizer(appContext)
     val voiceState: StateFlow<VoicePlaybackState> = voiceSynthesizer.state
 
@@ -389,6 +404,200 @@ class EnocViewModel(
             }.onFailure { err ->
                 showMessage(err.localizedMessage ?: "No se pudo consultar kaomei/explainer-video")
             }
+        }
+    }
+
+    fun refreshAudiovisualSkillsCatalog() {
+        if (!NetworkMonitor.currentStatus(appContext).isOnline) {
+            showMessage("Sin conexión para consultar Comfy · Vídeo · Canva · HyperFrames.")
+            return
+        }
+        viewModelScope.launch {
+            val res = skillsStore.refreshAudiovisualSkillsCatalog()
+            res.onSuccess { count ->
+                showMessage("Skills de Producción sincronizadas: $count guías (solo texto)")
+            }.onFailure { err ->
+                showMessage(err.localizedMessage ?: "No se pudo sincronizar el catálogo audiovisual")
+            }
+        }
+    }
+
+    // ---- Notion Direct Connector (Android Keystore AES-GCM + granular permissions) ----
+
+    fun connectNotion(rawToken: String) {
+        if (!NetworkMonitor.currentStatus(appContext).isOnline) {
+            _notionState.value = _notionState.value.copy(statusMessage = "Sin conexión para verificar el token de Notion.")
+            return
+        }
+        viewModelScope.launch {
+            _notionState.value = _notionState.value.copy(isBusy = true, statusMessage = "Verificando token en api.notion.com…")
+            notionClient.saveToken(rawToken)
+            val testRes = notionClient.testConnection()
+            testRes.onSuccess { (bot, workspace) ->
+                val searchRes = notionClient.searchWorkspace("")
+                _notionState.value = _notionState.value.copy(
+                    isConfigured = true,
+                    botName = bot,
+                    workspaceName = workspace,
+                    permissionLevel = notionClient.getPermissionLevel(),
+                    items = searchRes.getOrDefault(emptyList()),
+                    isBusy = false,
+                    statusMessage = "Conectado a $workspace (${searchRes.getOrDefault(emptyList()).size} elementos visibles)",
+                )
+                showMessage("Notion conectado: $workspace")
+            }.onFailure { err ->
+                notionClient.clearConnection()
+                _notionState.value = NotionUiState(
+                    isConfigured = false,
+                    permissionLevel = NotionPermissionLevel.READ_ONLY,
+                    isBusy = false,
+                    statusMessage = err.localizedMessage ?: "Token inválido o sin conexión",
+                )
+                showMessage("No se pudo conectar Notion")
+            }
+        }
+    }
+
+    fun disconnectNotion() {
+        notionClient.clearConnection()
+        _notionState.value = NotionUiState(
+            isConfigured = false,
+            permissionLevel = NotionPermissionLevel.READ_ONLY,
+            statusMessage = "Notion desconectado y token eliminado del dispositivo.",
+        )
+        showMessage("Notion desconectado")
+    }
+
+    fun setNotionPermission(level: NotionPermissionLevel) {
+        notionClient.setPermissionLevel(level)
+        _notionState.value = _notionState.value.copy(
+            permissionLevel = level,
+            statusMessage = "Permisos de Enoc en Notion: ${level.labelEs}",
+        )
+        showMessage("Notion: ${level.labelEs}")
+    }
+
+    fun searchNotion(query: String) {
+        if (!NetworkMonitor.currentStatus(appContext).isOnline) {
+            _notionState.value = _notionState.value.copy(statusMessage = "Sin conexión para buscar en Notion.")
+            return
+        }
+        viewModelScope.launch {
+            _notionState.value = _notionState.value.copy(isBusy = true, statusMessage = null)
+            notionClient.searchWorkspace(query)
+                .onSuccess { results ->
+                    _notionState.value = _notionState.value.copy(
+                        items = results,
+                        isBusy = false,
+                        statusMessage = if (results.isEmpty()) {
+                            "Sin resultados. Comparte las páginas con tu integración en Notion."
+                        } else {
+                            "${results.size} elementos encontrados."
+                        },
+                    )
+                }
+                .onFailure { err ->
+                    _notionState.value = _notionState.value.copy(
+                        isBusy = false,
+                        statusMessage = err.localizedMessage ?: "Error buscando en Notion",
+                    )
+                }
+        }
+    }
+
+    fun readNotionPage(item: NotionItemSummary) {
+        if (!NetworkMonitor.currentStatus(appContext).isOnline) {
+            _notionState.value = _notionState.value.copy(statusMessage = "Sin conexión para leer la página.")
+            return
+        }
+        viewModelScope.launch {
+            _notionState.value = _notionState.value.copy(isBusy = true, statusMessage = null)
+            notionClient.readPageText(item.id)
+                .onSuccess { text ->
+                    _notionState.value = _notionState.value.copy(
+                        selectedPageId = item.id,
+                        selectedPageTitle = item.title,
+                        selectedPageText = text,
+                        isBusy = false,
+                    )
+                }
+                .onFailure { err ->
+                    _notionState.value = _notionState.value.copy(
+                        isBusy = false,
+                        statusMessage = err.localizedMessage ?: "Error leyendo página",
+                    )
+                }
+        }
+    }
+
+    fun createNotionPage(parent: NotionItemSummary, title: String, lines: List<String>, asTodos: Boolean) {
+        viewModelScope.launch {
+            _notionState.value = _notionState.value.copy(isBusy = true, statusMessage = null)
+            notionClient.createPage(
+                parentId = parent.id,
+                parentIsDatabase = parent.objectType == "database",
+                title = title,
+                contentLines = lines,
+                asTodos = asTodos,
+            ).onSuccess { created ->
+                val updated = listOf(created) + _notionState.value.items.filterNot { it.id == created.id }
+                _notionState.value = _notionState.value.copy(
+                    items = updated,
+                    isBusy = false,
+                    statusMessage = "Página creada: ${created.title}",
+                )
+                showMessage("Creada en Notion: ${created.title}")
+            }.onFailure { err ->
+                _notionState.value = _notionState.value.copy(
+                    isBusy = false,
+                    statusMessage = err.localizedMessage ?: "No se pudo crear la página",
+                )
+            }
+        }
+    }
+
+    fun appendNotionBlocks(page: NotionItemSummary, lines: List<String>, asTodos: Boolean) {
+        viewModelScope.launch {
+            _notionState.value = _notionState.value.copy(isBusy = true, statusMessage = null)
+            notionClient.appendBlocks(page.id, lines, asTodos)
+                .onSuccess {
+                    _notionState.value = _notionState.value.copy(
+                        isBusy = false,
+                        statusMessage = "Bloques añadidos a ${page.title}",
+                    )
+                    showMessage("Texto guardado en Notion")
+                    readNotionPage(page)
+                }.onFailure { err ->
+                    _notionState.value = _notionState.value.copy(
+                        isBusy = false,
+                        statusMessage = err.localizedMessage ?: "No se pudo editar la página",
+                    )
+                }
+        }
+    }
+
+    fun archiveNotionPage(item: NotionItemSummary) {
+        viewModelScope.launch {
+            _notionState.value = _notionState.value.copy(isBusy = true, statusMessage = null)
+            notionClient.archivePage(item.id)
+                .onSuccess {
+                    val remaining = _notionState.value.items.filterNot { it.id == item.id }
+                    val clearPreview = _notionState.value.selectedPageId == item.id
+                    _notionState.value = _notionState.value.copy(
+                        items = remaining,
+                        selectedPageId = if (clearPreview) "" else _notionState.value.selectedPageId,
+                        selectedPageTitle = if (clearPreview) "" else _notionState.value.selectedPageTitle,
+                        selectedPageText = if (clearPreview) "" else _notionState.value.selectedPageText,
+                        isBusy = false,
+                        statusMessage = "Página archivada: ${item.title}",
+                    )
+                    showMessage("Archivada en Notion: ${item.title}")
+                }.onFailure { err ->
+                    _notionState.value = _notionState.value.copy(
+                        isBusy = false,
+                        statusMessage = err.localizedMessage ?: "No se pudo archivar la página",
+                    )
+                }
         }
     }
 

@@ -86,6 +86,7 @@ import com.example.ui.components.EnocEmptyState
 import com.example.ui.components.FormattedAiText
 import com.example.ui.components.GoldSilverDivider
 import com.example.ui.components.MetallicBadge
+import com.example.ui.components.NotionIntegrationCard
 import com.example.ui.theme.EnocMotionTokens
 import com.example.viewmodel.EnocViewModel
 import java.text.SimpleDateFormat
@@ -112,6 +113,7 @@ fun TasksScreen(
     val artifacts by viewModel.artifacts.collectAsStateWithLifecycle()
     val apiCatalogState by viewModel.apiCatalogState.collectAsStateWithLifecycle()
     val localTriadState by viewModel.localTriadQueueState.collectAsStateWithLifecycle()
+    val notionState by viewModel.notionState.collectAsStateWithLifecycle()
 
     val tasks = (tasksUi as? UiState.Success)?.data.orEmpty()
     val connectors = (connectorsUi as? UiState.Success)?.data.orEmpty()
@@ -313,6 +315,23 @@ fun TasksScreen(
                         contentPadding = PaddingValues(16.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
+                        item(key = "notion_integration_card") {
+                            NotionIntegrationCard(
+                                state = notionState,
+                                onSaveAndConnect = { viewModel.connectNotion(it) },
+                                onDisconnect = { viewModel.disconnectNotion() },
+                                onChangePermission = { viewModel.setNotionPermission(it) },
+                                onSearch = { viewModel.searchNotion(it) },
+                                onReadPage = { viewModel.readNotionPage(it) },
+                                onCreatePage = { parent, title, lines, asTodos ->
+                                    viewModel.createNotionPage(parent, title, lines, asTodos)
+                                },
+                                onAppendBlocks = { page, lines, asTodos ->
+                                    viewModel.appendNotionBlocks(page, lines, asTodos)
+                                },
+                                onArchivePage = { viewModel.archiveNotionPage(it) },
+                            )
+                        }
                         item(key = "agentic_api_catalog_toggle") {
                             OutlinedButton(
                                 onClick = { showApiCatalog = !showApiCatalog },

@@ -330,6 +330,18 @@ fun SkillsHubTabContent(
                         Spacer(Modifier.width(6.dp))
                         Text("Explainer Video · 100+ estilos (MIT)", maxLines = 1)
                     }
+                    OutlinedButton(
+                        onClick = { viewModel.refreshAudiovisualSkillsCatalog() },
+                        enabled = !skillsState.isLoadingCatalog && isOnline,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("sync_audiovisual_skills_button"),
+                    ) {
+                        Icon(Icons.Outlined.CloudDownload, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Comfy · Vídeo · Canva · HyperFrames", maxLines = 1)
+                    }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(
                             onClick = {
@@ -609,6 +621,10 @@ fun SkillsHubTabContent(
                             entry.sourceCollection == "bytedance/deer-flow" || entry.id.startsWith("deerflow_") -> entry.id in installedIds
                             entry.sourceCollection == "blotato/contentskills" || entry.id.startsWith("cskill_") -> entry.id in installedIds
                             entry.sourceCollection == "kaomei/explainer-video" || entry.id.startsWith("explv_") -> entry.id in installedIds
+                            entry.sourceCollection == "Comfy-Org/comfy-skills" || entry.id.startsWith("comfy_") -> entry.id in installedIds
+                            entry.sourceCollection == "iamaanahmad/agents-video-editing-skills" || entry.id.startsWith("vedit_") -> entry.id in installedIds
+                            entry.sourceCollection == "canva-sdks/canva-skills" || entry.id.startsWith("canva_") -> entry.id in installedIds
+                            entry.sourceCollection == "heygen-com/hyperframes" || entry.id.startsWith("hframe_") -> entry.id in installedIds
                             else -> "muse_${entry.id}" in installedIds
                         }
                         val isInstalling = skillsState.installingSkillId == entry.id
@@ -740,6 +756,10 @@ fun SkillsHubTabContent(
                         entry.sourceCollection == "bytedance/deer-flow" || entry.id.startsWith("deerflow_") -> "DeerFlow · MIT"
                         entry.sourceCollection == "blotato/contentskills" || entry.id.startsWith("cskill_") -> "ContentSkills · MIT"
                         entry.sourceCollection == "kaomei/explainer-video" || entry.id.startsWith("explv_") -> "Explainer · MIT"
+                        entry.sourceCollection == "Comfy-Org/comfy-skills" || entry.id.startsWith("comfy_") -> "Comfy · MIT"
+                        entry.sourceCollection == "iamaanahmad/agents-video-editing-skills" || entry.id.startsWith("vedit_") -> "Video Editing"
+                        entry.sourceCollection == "canva-sdks/canva-skills" || entry.id.startsWith("canva_") -> "Canva Skills"
+                        entry.sourceCollection == "heygen-com/hyperframes" || entry.id.startsWith("hframe_") -> "HyperFrames · Apache-2.0"
                         else -> "Muse Hub · MIT"
                     }
                     val sourceText = when {
@@ -755,6 +775,14 @@ fun SkillsHubTabContent(
                             "Fuente: blotato/contentskills · ${entry.repoPath} (MIT · solo lectura textual)."
                         entry.sourceCollection == "kaomei/explainer-video" || entry.id.startsWith("explv_") ->
                             "Fuente: kaomei/explainer-video · ${entry.repoPath} (MIT · solo lectura textual)."
+                        entry.sourceCollection == "Comfy-Org/comfy-skills" || entry.id.startsWith("comfy_") ->
+                            "Fuente: Comfy-Org/comfy-skills · ${entry.repoPath} (MIT · solo lectura textual)."
+                        entry.sourceCollection == "iamaanahmad/agents-video-editing-skills" || entry.id.startsWith("vedit_") ->
+                            "Fuente: iamaanahmad/agents-video-editing-skills · ${entry.repoPath} (solo lectura textual)."
+                        entry.sourceCollection == "canva-sdks/canva-skills" || entry.id.startsWith("canva_") ->
+                            "Fuente: canva-sdks/canva-skills · ${entry.repoPath} (solo lectura textual)."
+                        entry.sourceCollection == "heygen-com/hyperframes" || entry.id.startsWith("hframe_") ->
+                            "Fuente: heygen-com/hyperframes · ${entry.repoPath} (Apache-2.0 · solo lectura textual)."
                         else ->
                             "Fuente: aicodedecode/awesome-muse-skills · ${entry.repoPath} (solo lectura textual)."
                     }

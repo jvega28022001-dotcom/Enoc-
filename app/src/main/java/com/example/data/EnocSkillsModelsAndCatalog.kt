@@ -8,6 +8,10 @@ enum class SkillSource(val labelEs: String) {
     DEER_FLOW("DeerFlow · MIT"),
     CONTENT_SKILLS("ContentSkills · MIT"),
     EXPLAINER_VIDEO("Explainer Video · MIT"),
+    COMFY_SKILLS("Comfy Skills · MIT"),
+    VIDEO_EDITING_SKILLS("Video Editing · Skills"),
+    CANVA_SKILLS("Canva Skills"),
+    HYPERFRAMES_SKILLS("HyperFrames · Apache-2.0"),
     COMMUNITY_MUSE("Muse Hub · MIT"),
     BOOK_TO_SKILL("Documento → Skill"),
     CUSTOM("Propia"),
@@ -1284,6 +1288,124 @@ object BundledEnocSkills {
                 3. **Guion por escenas** en tabla: `Escena | Duración (s) | Titular | Visual / Prop | Voz en off natural | Subtítulo corto`.
                 4. **Nota de ritmo:** abre con un gancho de ≤ 3 s, alterna plano/zoom y cierra con una idea memorable.
                 *Compatible directo con Estudio → Vídeo (MP4 nativo offline) y exportación HTML5/Canvas interactiva.*
+            """.trimIndent(),
+        ),
+        EnocSkill(
+            id = "enoc_video_edit_agents",
+            trigger = "/video-edit",
+            name = "Montaje Audiovisual Multi-Agente",
+            category = "Video/Guion",
+            description = "Orquesta edición reproducible con FFmpeg, HyperFrames, Remotion, MoviePy, subtítulos, voiceover y exportación vertical/horizontal.",
+            source = SkillSource.BUNDLED_ES,
+            attribution = "Enoc · Patrón iamaanahmad/agents-video-editing-skills",
+            license = "Open",
+            compatibility = "Estudio Nativo + Receta PC (FFmpeg/OTIO)",
+            markdownBody = """
+                ---
+                name: Montaje Audiovisual Multi-Agente
+                category: Video/Guion
+                ---
+                # Pipeline de Edición Audiovisual (/video-edit)
+                Organiza cualquier producción en 5 etapas reproducibles:
+                1. **Guion y tiempos:** tabla `Escena | Inicio–Fin | Plano | Voz en off | Subtítulo (≤ 2 líneas)`.
+                2. **Audio y mezcla:** voz normalizada, música de fondo atenuada bajo narración (ducking), pausas naturales.
+                3. **Montaje dual:** entrega parámetros para `9:16` (Shorts/Reels) y `16:9` (YouTube).
+                4. **Exportación:** archivo `.otio` (Kdenlive/OpenShot), subtítulos `.srt` y receta FFmpeg verificable.
+                5. **Control de calidad:** verifica sincronía, ortografía de nombres propios, licencias y aprobación humana final.
+            """.trimIndent(),
+        ),
+        EnocSkill(
+            id = "enoc_comfy_plan",
+            trigger = "/comfy-plan",
+            name = "Arquitecto ComfyUI (Workflows)",
+            category = "Video/Guion",
+            description = "Planifica flujos nodales reproducibles de imagen, consistencia de personajes, escalado y vídeo sin improvisar prompts (Comfy-Org MIT).",
+            source = SkillSource.BUNDLED_ES,
+            attribution = "Enoc · Patrón Comfy-Org/comfy-skills (MIT)",
+            license = "MIT",
+            compatibility = "Solo texto · Compatible con ComfyUI en PC",
+            markdownBody = """
+                ---
+                name: Arquitecto ComfyUI
+                category: Video/Guion
+                license: MIT
+                ---
+                # Planificador ComfyUI (/comfy-plan)
+                Entrega un plan limpio listo para montar en ComfyUI o en el Estudio de Enoc:
+                1. **Objetivo visual y relación de aspecto** (con etiqueta de procedencia si es recreación IA).
+                2. **Modelo recomendado según licencia y hardware** (priorizar `FLUX.1 schnell` Apache-2.0 sobre `dev` no comercial; no sugerir modelos >24 GB sin GPU dedicada).
+                3. **Cadena de nodos lógica:** `Prompt + Estilo → Sampler/Seed fija → Referencia/Control → Recorte (BiRefNet) o Escalado (Real-ESRGAN) → Export`.
+                4. **Ficha de consistencia:** paleta, vestuario, iluminación y seed sugerida para mantener identidad entre escenas.
+            """.trimIndent(),
+        ),
+        EnocSkill(
+            id = "enoc_canva_design",
+            trigger = "/canva-design",
+            name = "Director Visual (Miniaturas & Carruseles)",
+            category = "Diseño",
+            description = "Estructura miniaturas, carruseles, flyers y vídeos breves con jerarquía clara y control de calidad visual (canva-sdks/canva-skills).",
+            source = SkillSource.BUNDLED_ES,
+            attribution = "Enoc · Patrón canva-sdks/canva-skills",
+            license = "Open",
+            compatibility = "Solo texto · Aplicable a Canva o Estudio Enoc",
+            markdownBody = """
+                ---
+                name: Director Visual Canva Skills
+                category: Diseño
+                ---
+                # Guía de Diseño Editorial (/canva-design)
+                Para cada pieza (miniatura 16:9, carrusel 4:5, flyer o portada):
+                1. **Jerarquía en 3 niveles:** titular de impacto (máx. 5 palabras), subtítulo de apoyo y sello discreto.
+                2. **Paleta y contraste:** 1 fondo dominante, 1 color neutro legible y 1 acento único (dorado/coral/cian).
+                3. **Composición segura:** márgenes amplios (10%), foco visual único, cero saturación de texto.
+                4. **Revisión de calidad:** legibilidad en pantalla de móvil pequeña, coherencia con la marca y licencia de imágenes.
+            """.trimIndent(),
+        ),
+        EnocSkill(
+            id = "enoc_hyperframes",
+            trigger = "/hyperframes",
+            name = "Compositor HyperFrames (HTML → MP4)",
+            category = "Video/Guion",
+            description = "Diseña escenas deterministas HTML/CSS/JS con títulos, transiciones, subtítulos, mapas y gráficos (heygen-com/hyperframes Apache-2.0).",
+            source = SkillSource.BUNDLED_ES,
+            attribution = "Enoc · Patrón heygen-com/hyperframes (Apache-2.0)",
+            license = "Apache-2.0",
+            compatibility = "Estudio HTML5/Canvas + HyperFrames en PC",
+            markdownBody = """
+                ---
+                name: Compositor HyperFrames
+                category: Video/Guion
+                license: Apache-2.0
+                ---
+                # Bloques HyperFrames (/hyperframes)
+                Separa la composición determinista (HTML/CSS/JS) de la generación de medios:
+                1. **Estructura de capas:** fondo → gráfico/mapa/tarjeta → titular → subtítulo → barra de progreso.
+                2. **Timeline exacta en segundos:** cada bloque declara `startSec`, `durationSec`, curva de entrada/salida y transición.
+                3. **Identidad constante:** reutiliza variables CSS de color, tipografía y márgenes seguros.
+                4. **Exportación:** usa **Estudio → Exportar HTML5/Canvas** o el `hyperframes_manifest.json` incluido en el paquete ZIP híbrido.
+            """.trimIndent(),
+        ),
+        EnocSkill(
+            id = "enoc_higgsfield_flow",
+            trigger = "/higgsfield-flow",
+            name = "Flujo Cinematográfico Repetible",
+            category = "Video/Guion",
+            description = "Convierte ideas audiovisuales en secuencias de planos, cámara, luz y prompts repetibles con control humano (higgsfield-ai/skills).",
+            source = SkillSource.BUNDLED_ES,
+            attribution = "Enoc · Patrón higgsfield-ai/skills",
+            license = "Open",
+            compatibility = "Solo texto · Sin APIs de pago requeridas",
+            markdownBody = """
+                ---
+                name: Flujo Cinematográfico Repetible
+                category: Video/Guion
+                ---
+                # Dirección Cinematográfica (/higgsfield-flow)
+                Para cada toma clave define:
+                1. **Encuadre y óptica:** plano (general, medio, detalle) y movimiento suave (`zoom in`, `paneo lento`, `estático`).
+                2. **Atmósfera y luz:** fuente de luz, temperatura de color y hora del día.
+                3. **Continuidad narrativa:** qué elemento visual enlaza la toma actual con la siguiente.
+                4. **Etiqueta de rigor:** indica si el plano es archivo histórico real, ilustración artística o recreación generada por IA.
             """.trimIndent(),
         ),
     )

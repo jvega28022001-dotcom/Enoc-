@@ -34,6 +34,13 @@ private const val CONTENT_SKILLS_RAW_BASE = "https://raw.githubusercontent.com/b
 private const val EXPLAINER_VIDEO_SKILLS_API = "https://api.github.com/repos/kaomei/explainer-video/contents/skills/explainer-video"
 private const val EXPLAINER_VIDEO_STYLES_API = "https://api.github.com/repos/kaomei/explainer-video/contents/styles"
 private const val EXPLAINER_VIDEO_RAW_BASE = "https://raw.githubusercontent.com/kaomei/explainer-video/main/"
+private const val COMFY_SKILLS_API = "https://api.github.com/repos/Comfy-Org/comfy-skills/contents"
+private const val COMFY_SKILLS_RAW_BASE = "https://raw.githubusercontent.com/Comfy-Org/comfy-skills/main/"
+private const val VIDEO_EDIT_SKILLS_API = "https://api.github.com/repos/iamaanahmad/agents-video-editing-skills/contents"
+private const val VIDEO_EDIT_SKILLS_RAW_BASE = "https://raw.githubusercontent.com/iamaanahmad/agents-video-editing-skills/main/"
+private const val CANVA_SKILLS_API = "https://api.github.com/repos/canva-sdks/canva-skills/contents"
+private const val CANVA_SKILLS_RAW_BASE = "https://raw.githubusercontent.com/canva-sdks/canva-skills/main/"
+private const val HYPERFRAMES_RAW_BASE = "https://raw.githubusercontent.com/heygen-com/hyperframes/main/"
 private const val PROMPTS_CHAT_CSV_URL = "https://raw.githubusercontent.com/f/awesome-chatgpt-prompts/main/prompts.csv"
 
 /**
@@ -504,6 +511,114 @@ class EnocSkillsStore(private val context: Context) {
     }
 
     /**
+     * Fetches plain-text `SKILL.md` / Markdown playbooks from the verified audiovisual repos:
+     * `Comfy-Org/comfy-skills` (MIT), `iamaanahmad/agents-video-editing-skills`,
+     * `canva-sdks/canva-skills`, and `heygen-com/hyperframes` (Apache-2.0).
+     * Strictly text-only: zero script execution or binary downloads.
+     */
+    suspend fun refreshAudiovisualSkillsCatalog(): Result<Int> = withContext(Dispatchers.IO) {
+        _state.value = _state.value.copy(isLoadingCatalog = true, catalogError = null)
+        try {
+            val collected = mutableListOf<RemoteSkillEntry>()
+
+            fun scanRepoDir(
+                apiUrl: String,
+                rawBase: String,
+                prefix: String,
+                category: String,
+                sourceRepo: String,
+                descSuffix: String,
+                limit: Int = 25,
+            ) {
+                val raw = runCatching { fetchText(apiUrl, timeoutMs = 12_000) }.getOrNull() ?: return
+                val arr = runCatching { JSONArray(raw) }.getOrNull() ?: return
+                var count = 0
+                for (i in 0 until arr.length()) {
+                    if (count >= limit) break
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val type = obj.optString("type")
+                    val name = obj.optString("name").trim()
+                    val repoPath = obj.optString("path").trim()
+                    if (name.isBlank() || name.startsWith(".") || repoPath.isBlank()) continue
+                    if (type == "dir" && name !in setOf("docs", "assets", "scripts", "tests", ".github", "node_modules")) {
+                        val pretty = name.replace('-', ' ').replace('_', ' ')
+                            .replaceFirstChar { it.titlecase(Locale.getDefault()) }
+                        val skillPath = "$repoPath/SKILL.md"
+                        collected.add(
+                            RemoteSkillEntry(
+                                id = "${prefix}_${slugify(name)}",
+                                name = pretty.take(72),
+                                category = category,
+                                description = "Skill textual de $sourceRepo ($descSuffix).",
+                                rawUrl = rawBase + skillPath,
+                                repoPath = skillPath,
+                                sourceCollection = sourceRepo,
+                            )
+                        )
+                        count++
+                    } else if (type == "file" && name.endsWith(".md", ignoreCase = true) && !name.equals("README.md", true)) {
+                        val pretty = name.removeSuffix(".md").replace('-', ' ').replace('_', ' ')
+                            .replaceFirstChar { it.titlecase(Locale.getDefault()) }
+                        collected.add(
+                            RemoteSkillEntry(
+                                id = "${prefix}_${slugify(name.removeSuffix(".md"))}",
+                                name = pretty.take(72),
+                                category = category,
+                                description = "Playbook Markdown de $sourceRepo ($descSuffix).",
+                                rawUrl = rawBase + repoPath,
+                                repoPath = repoPath,
+                                sourceCollection = sourceRepo,
+                            )
+                        )
+                        count++
+                    }
+                }
+            }
+
+            scanRepoDir(COMFY_SKILLS_API, COMFY_SKILLS_RAW_BASE, "comfy", "Comfy Skills", "Comfy-Org/comfy-skills", "MIT · solo texto")
+            scanRepoDir("${COMFY_SKILLS_API}/skills", COMFY_SKILLS_RAW_BASE, "comfy", "Comfy Skills", "Comfy-Org/comfy-skills", "MIT · solo texto")
+            scanRepoDir(VIDEO_EDIT_SKILLS_API, VIDEO_EDIT_SKILLS_RAW_BASE, "vedit", "Edición Vídeo", "iamaanahmad/agents-video-editing-skills", "solo texto")
+            scanRepoDir("${VIDEO_EDIT_SKILLS_API}/skills", VIDEO_EDIT_SKILLS_RAW_BASE, "vedit", "Edición Vídeo", "iamaanahmad/agents-video-editing-skills", "solo texto")
+            scanRepoDir(CANVA_SKILLS_API, CANVA_SKILLS_RAW_BASE, "canva", "Canva Skills", "canva-sdks/canva-skills", "solo texto")
+            scanRepoDir("${CANVA_SKILLS_API}/skills", CANVA_SKILLS_RAW_BASE, "canva", "Canva Skills", "canva-sdks/canva-skills", "solo texto")
+
+            // Direct README/guide entry for HyperFrames (Apache-2.0)
+            collected.add(
+                RemoteSkillEntry(
+                    id = "hframe_core_readme",
+                    name = "HyperFrames · Guía y Bloques Apache-2.0",
+                    category = "HyperFrames",
+                    description = "Documentación oficial de heygen-com/hyperframes para composición HTML → MP4 (solo texto).",
+                    rawUrl = "${HYPERFRAMES_RAW_BASE}README.md",
+                    repoPath = "README.md",
+                    sourceCollection = "heygen-com/hyperframes",
+                )
+            )
+
+            val dedup = LinkedHashMap<String, RemoteSkillEntry>()
+            collected.forEach { dedup.putIfAbsent(it.id, it) }
+            _state.value.remoteCatalog.forEach { dedup.putIfAbsent(it.id, it) }
+            val list = dedup.values.toList()
+            val addedCount = collected.distinctBy { it.id }.size
+            val nowMs = System.currentTimeMillis()
+            val summary = "Audiovisual ($addedCount) · Total catálogo: ${list.size}"
+            saveCatalogCacheToDisk(list, nowMs, summary)
+            _state.value = _state.value.copy(
+                remoteCatalog = list,
+                isLoadingCatalog = false,
+                catalogLastUpdatedMs = nowMs,
+                catalogSourceSummary = summary,
+                catalogError = null,
+            )
+            Result.success(addedCount)
+        } catch (e: Exception) {
+            val msg = e.localizedMessage ?: "Error al consultar skills audiovisuales"
+            _state.value = _state.value.copy(isLoadingCatalog = false, catalogError = msg)
+            Result.failure(e)
+        }
+    }
+
+    /**
      * Fetches plain-text content creation `SKILL.md` playbooks from `blotato/contentskills` (MIT).
      * Strictly text-only: zero code execution or remote binaries.
      */
@@ -753,6 +868,10 @@ class EnocSkillsStore(private val context: Context) {
             val isDeerFlow = entry.sourceCollection == "bytedance/deer-flow" || entry.id.startsWith("deerflow_")
             val isContentSkills = entry.sourceCollection == "blotato/contentskills" || entry.id.startsWith("cskill_")
             val isExplainerVideo = entry.sourceCollection == "kaomei/explainer-video" || entry.id.startsWith("explv_")
+            val isComfy = entry.sourceCollection == "Comfy-Org/comfy-skills" || entry.id.startsWith("comfy_")
+            val isVideoEdit = entry.sourceCollection == "iamaanahmad/agents-video-editing-skills" || entry.id.startsWith("vedit_")
+            val isCanva = entry.sourceCollection == "canva-sdks/canva-skills" || entry.id.startsWith("canva_")
+            val isHyperFrames = entry.sourceCollection == "heygen-com/hyperframes" || entry.id.startsWith("hframe_")
             val skillId = when {
                 isAnthropic -> "anthropic_${slugify(entry.id.removePrefix("anthropic_"))}"
                 isAdkRecipes -> "adk_${slugify(entry.id.removePrefix("adk_"))}"
@@ -760,6 +879,10 @@ class EnocSkillsStore(private val context: Context) {
                 isDeerFlow -> "deerflow_${slugify(entry.id.removePrefix("deerflow_"))}"
                 isContentSkills -> "cskill_${slugify(entry.id.removePrefix("cskill_"))}"
                 isExplainerVideo -> "explv_${slugify(entry.id.removePrefix("explv_"))}"
+                isComfy -> "comfy_${slugify(entry.id.removePrefix("comfy_"))}"
+                isVideoEdit -> "vedit_${slugify(entry.id.removePrefix("vedit_"))}"
+                isCanva -> "canva_${slugify(entry.id.removePrefix("canva_"))}"
+                isHyperFrames -> "hframe_${slugify(entry.id.removePrefix("hframe_"))}"
                 else -> "muse_${slugify(entry.id)}"
             }
             val resolvedSource = when {
@@ -769,6 +892,10 @@ class EnocSkillsStore(private val context: Context) {
                 isDeerFlow -> SkillSource.DEER_FLOW
                 isContentSkills -> SkillSource.CONTENT_SKILLS
                 isExplainerVideo -> SkillSource.EXPLAINER_VIDEO
+                isComfy -> SkillSource.COMFY_SKILLS
+                isVideoEdit -> SkillSource.VIDEO_EDITING_SKILLS
+                isCanva -> SkillSource.CANVA_SKILLS
+                isHyperFrames -> SkillSource.HYPERFRAMES_SKILLS
                 else -> SkillSource.COMMUNITY_MUSE
             }
             val resolvedAttribution = when {
@@ -778,6 +905,10 @@ class EnocSkillsStore(private val context: Context) {
                 isDeerFlow -> "bytedance/deer-flow (MIT · solo texto)"
                 isContentSkills -> "blotato/contentskills (MIT · solo texto)"
                 isExplainerVideo -> "kaomei/explainer-video (MIT · solo texto)"
+                isComfy -> "Comfy-Org/comfy-skills (MIT · solo texto)"
+                isVideoEdit -> "iamaanahmad/agents-video-editing-skills (solo texto)"
+                isCanva -> "canva-sdks/canva-skills (solo texto)"
+                isHyperFrames -> "heygen-com/hyperframes (Apache-2.0 · solo texto)"
                 else -> "awesome-muse-skills (MIT)"
             }
             val parsed = parseSkillMarkdown(

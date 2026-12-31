@@ -104,6 +104,7 @@ import com.example.video.StickmanRenderer
 import com.example.video.StickmanScene
 import com.example.video.StickmanStyle
 import com.example.video.StickmanVideoExporter
+import com.example.video.StudioPipelineExporter
 import com.example.video.StudioReferenceAttachment
 import com.example.video.VideoAspectRatio
 import com.example.viewmodel.EnocViewModel
@@ -537,6 +538,58 @@ private fun VideoStudioContent(
                     viewModel.showMessage("Explainer HTML5 listo para PC o navegador")
                 }
                 .onFailure { errorText = it.localizedMessage ?: "Error generando HTML5" }
+            isRendering = false
+        }
+    }
+
+    fun triggerExportOtio() {
+        val current = project ?: return
+        if (isRendering) return
+        scope.launch {
+            isRendering = true
+            errorText = null
+            statusText = "Exportando línea de tiempo OpenTimelineIO (.otio)…"
+            progress = 0.7f
+            StudioPipelineExporter.exportOtioFile(context, current)
+                .onSuccess { otioFile ->
+                    val artifact = ArtifactGenerator.registerExistingFile(
+                        context = context,
+                        title = "${current.title} (Timeline OTIO)",
+                        file = otioFile,
+                        mimeType = "application/json",
+                        kind = ArtifactKind.DOCUMENT,
+                    )
+                    viewModel.registerExternalArtifact(artifact, syncToDriveIfEnabled = false)
+                    viewModel.showMessage("Archivo .otio listo para Kdenlive / Resolve")
+                    StudioPipelineExporter.shareFile(context, otioFile, "application/json", "Compartir OpenTimelineIO (.otio)")
+                }
+                .onFailure { errorText = it.localizedMessage ?: "Error exportando .otio" }
+            isRendering = false
+        }
+    }
+
+    fun triggerExportProvenance() {
+        val current = project ?: return
+        if (isRendering) return
+        scope.launch {
+            isRendering = true
+            errorText = null
+            statusText = "Generando ficha de procedencia y licencias…"
+            progress = 0.7f
+            StudioPipelineExporter.exportProvenanceFile(context, current)
+                .onSuccess { mdFile ->
+                    val artifact = ArtifactGenerator.registerExistingFile(
+                        context = context,
+                        title = "${current.title} (Procedencia y Licencias)",
+                        file = mdFile,
+                        mimeType = "text/markdown",
+                        kind = ArtifactKind.DOCUMENT,
+                    )
+                    viewModel.registerExternalArtifact(artifact, syncToDriveIfEnabled = false)
+                    viewModel.showMessage("Registro de licencias y checklist listo")
+                    StudioPipelineExporter.shareFile(context, mdFile, "text/markdown", "Compartir procedencia y licencias")
+                }
+                .onFailure { errorText = it.localizedMessage ?: "Error exportando licencias" }
             isRendering = false
         }
     }
@@ -1173,6 +1226,34 @@ private fun VideoStudioContent(
                             Icon(Icons.Outlined.OpenInNew, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
                             Text("Exportar HTML5/Canvas (PC / Web)")
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            OutlinedButton(
+                                onClick = { triggerExportOtio() },
+                                enabled = !isRendering && proj.scenes.isNotEmpty(),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("stickman_export_otio_btn"),
+                            ) {
+                                Icon(Icons.Outlined.Movie, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("OTIO (.otio)", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                            OutlinedButton(
+                                onClick = { triggerExportProvenance() },
+                                enabled = !isRendering && proj.scenes.isNotEmpty(),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("stickman_export_provenance_btn"),
+                            ) {
+                                Icon(Icons.Outlined.CheckCircle, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Licencias", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
                         }
 
                         latestHtmlFile?.takeIf { it.exists() }?.let { htmlFile ->

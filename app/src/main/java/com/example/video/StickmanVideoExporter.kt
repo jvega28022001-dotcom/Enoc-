@@ -692,6 +692,11 @@ object StickmanVideoExporter {
                     putText("subtitulos.srt", srt)
                     putText("prompts_flujo_a.md", promptsMd)
                     putText("explainer_player.html", ExplainerHtmlExporter.buildHtmlDocument(project))
+                    putText("proyecto.otio", StudioPipelineExporter.buildOpenTimelineIoJson(project))
+                    putText("procedencia_licencias.md", StudioPipelineExporter.buildProvenanceMarkdown(project))
+                    putText("procedencia_licencias.json", StudioPipelineExporter.buildProvenanceJson(project))
+                    putText("hyperframes_manifest.json", StudioPipelineExporter.buildHyperFramesManifestJson(project))
+                    putText("guion_ffmpeg_pc.txt", StudioPipelineExporter.buildFfmpegRecipeText(project))
                 }
                 Result.success(zipFile)
             } catch (e: Exception) {
