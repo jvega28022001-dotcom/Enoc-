@@ -342,6 +342,18 @@ fun SkillsHubTabContent(
                         Spacer(Modifier.width(6.dp))
                         Text("Comfy · Vídeo · Canva · HyperFrames", maxLines = 1)
                     }
+                    OutlinedButton(
+                        onClick = { viewModel.refreshEccSkillsCatalog() },
+                        enabled = !skillsState.isLoadingCatalog && isOnline,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("sync_ecc_skills_button"),
+                    ) {
+                        Icon(Icons.Outlined.CloudDownload, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("ECC · Investigación y aprendizaje (MIT)", maxLines = 1)
+                    }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(
                             onClick = {
@@ -625,6 +637,7 @@ fun SkillsHubTabContent(
                             entry.sourceCollection == "iamaanahmad/agents-video-editing-skills" || entry.id.startsWith("vedit_") -> entry.id in installedIds
                             entry.sourceCollection == "canva-sdks/canva-skills" || entry.id.startsWith("canva_") -> entry.id in installedIds
                             entry.sourceCollection == "heygen-com/hyperframes" || entry.id.startsWith("hframe_") -> entry.id in installedIds
+                            entry.sourceCollection == "affaan-m/ECC" || entry.id.startsWith("ecc_") -> entry.id in installedIds
                             else -> "muse_${entry.id}" in installedIds
                         }
                         val isInstalling = skillsState.installingSkillId == entry.id
@@ -760,6 +773,7 @@ fun SkillsHubTabContent(
                         entry.sourceCollection == "iamaanahmad/agents-video-editing-skills" || entry.id.startsWith("vedit_") -> "Video Editing"
                         entry.sourceCollection == "canva-sdks/canva-skills" || entry.id.startsWith("canva_") -> "Canva Skills"
                         entry.sourceCollection == "heygen-com/hyperframes" || entry.id.startsWith("hframe_") -> "HyperFrames · Apache-2.0"
+                        entry.sourceCollection == "affaan-m/ECC" || entry.id.startsWith("ecc_") -> "ECC · MIT"
                         else -> "Muse Hub · MIT"
                     }
                     val sourceText = when {
@@ -783,6 +797,8 @@ fun SkillsHubTabContent(
                             "Fuente: canva-sdks/canva-skills · ${entry.repoPath} (solo lectura textual)."
                         entry.sourceCollection == "heygen-com/hyperframes" || entry.id.startsWith("hframe_") ->
                             "Fuente: heygen-com/hyperframes · ${entry.repoPath} (Apache-2.0 · solo lectura textual)."
+                        entry.sourceCollection == "affaan-m/ECC" || entry.id.startsWith("ecc_") ->
+                            "Fuente: affaan-m/ECC · ${entry.repoPath} (MIT · solo lectura textual)."
                         else ->
                             "Fuente: aicodedecode/awesome-muse-skills · ${entry.repoPath} (solo lectura textual)."
                     }

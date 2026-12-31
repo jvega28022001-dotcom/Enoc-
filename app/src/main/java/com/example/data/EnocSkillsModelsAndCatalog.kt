@@ -12,6 +12,7 @@ enum class SkillSource(val labelEs: String) {
     VIDEO_EDITING_SKILLS("Video Editing · Skills"),
     CANVA_SKILLS("Canva Skills"),
     HYPERFRAMES_SKILLS("HyperFrames · Apache-2.0"),
+    ECC_SKILLS("ECC · MIT"),
     COMMUNITY_MUSE("Muse Hub · MIT"),
     BOOK_TO_SKILL("Documento → Skill"),
     CUSTOM("Propia"),
@@ -1406,6 +1407,80 @@ object BundledEnocSkills {
                 2. **Atmósfera y luz:** fuente de luz, temperatura de color y hora del día.
                 3. **Continuidad narrativa:** qué elemento visual enlaza la toma actual con la siguiente.
                 4. **Etiqueta de rigor:** indica si el plano es archivo histórico real, ilustración artística o recreación generada por IA.
+            """.trimIndent(),
+        ),
+        // ---- Disciplina de Agente (patrón affaan-m/ECC · MIT, solo texto) ----
+        EnocSkill(
+            id = "enoc_ecc_search_first",
+            trigger = "/search-first",
+            name = "Buscar Antes de Construir (ECC)",
+            category = "Investigación",
+            description = "Investiga herramientas, librerías, skills o fuentes abiertas existentes antes de diseñar o escribir una solución desde cero (MIT).",
+            source = SkillSource.BUNDLED_ES,
+            attribution = "Enoc · Inspirado en affaan-m/ECC (MIT · solo texto)",
+            license = "MIT",
+            compatibility = "agentskills.io · solo texto",
+            markdownBody = """
+                ---
+                name: Buscar Antes de Construir
+                category: Investigación
+                license: MIT
+                ---
+                # Protocolo Search-First (/search-first)
+                Antes de crear algo nuevo o reinventar una solución, ejecuta este orden:
+                1. **Revisa lo local primero:** comprueba qué skills, notas, proyectos o herramientas ya existen dentro de Enoc.
+                2. **Busca estándares abiertos:** identifica repositorios oficiales, APIs gratuitas o plantillas mantenidas (verifica licencia y coste real).
+                3. **Compara en 3 opciones:** *Reutilizar tal cual*, *Adaptar una pieza ligera*, o *Construir desde cero* (solo si no existe alternativa viable).
+                4. **Cierre claro:** recomienda la ruta de menor fricción y mayor seguridad antes de pasar a la acción.
+            """.trimIndent(),
+        ),
+        EnocSkill(
+            id = "enoc_ecc_learn_pattern",
+            trigger = "/aprender-patron",
+            name = "Aprendizaje Continuo de Sesión (ECC)",
+            category = "Análisis",
+            description = "Extrae lecciones, errores evitables y patrones reutilizables al final de una tarea para reforzar la memoria de Enoc (MIT).",
+            source = SkillSource.BUNDLED_ES,
+            attribution = "Enoc · Inspirado en affaan-m/ECC continuous-learning-v2 (MIT)",
+            license = "MIT",
+            compatibility = "agentskills.io · compatible con Harness de Enoc",
+            markdownBody = """
+                ---
+                name: Aprendizaje Continuo de Sesión
+                category: Análisis
+                license: MIT
+                ---
+                # Destilador de Patrones (/aprender-patron)
+                A partir de la conversación o tarea recién terminada, resume únicamente lecciones reutilizables (sin guardar secretos ni datos personales):
+                1. **Qué funcionó:** paso, estructura o fuente que dio el mejor resultado.
+                2. **Error a evitar:** fallo, confusión o callejón sin salida detectado.
+                3. **Regla reusable (1–2 líneas):** escrita como *«Cuando ocurra X, haz Y»*.
+                4. **Confianza sugerida:** *Alta / Media / Baja* según si ya se repitió o es primera observación.
+            """.trimIndent(),
+        ),
+        EnocSkill(
+            id = "enoc_ecc_audit_plan",
+            trigger = "/auditar-plan",
+            name = "Auditoría de Plan y Riesgos (ECC)",
+            category = "Análisis",
+            description = "Revisa cualquier plan antes de ejecutarlo: alcance, permisos, licencias, fuentes, respaldos y criterio de verificación (MIT).",
+            source = SkillSource.BUNDLED_ES,
+            attribution = "Enoc · Inspirado en affaan-m/ECC (MIT · solo texto)",
+            license = "MIT",
+            compatibility = "agentskills.io · solo texto",
+            markdownBody = """
+                ---
+                name: Auditoría de Plan y Riesgos
+                category: Análisis
+                license: MIT
+                ---
+                # Checklist Pre-Ejecución (/auditar-plan)
+                Antes de aprobar una tarea compleja, publicación o cambio importante, revisa estos 5 puntos:
+                1. **Objetivo único:** ¿cada paso aporta al resultado pedido o hay relleno innecesario?
+                2. **Privacidad y permisos:** ¿expone tokens, datos privados o requiere más permisos de los necesarios?
+                3. **Coste y licencias:** ¿es realmente gratuito y apto para el uso previsto?
+                4. **Plan B si falla:** ¿existe respaldo local o forma simple de revertir?
+                5. **Cómo verificar el éxito:** define 1–3 pruebas concretas para dar la tarea por terminada.
             """.trimIndent(),
         ),
     )

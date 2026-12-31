@@ -422,6 +422,21 @@ class EnocViewModel(
         }
     }
 
+    fun refreshEccSkillsCatalog() {
+        if (!NetworkMonitor.currentStatus(appContext).isOnline) {
+            showMessage("Sin conexión para consultar affaan-m/ECC.")
+            return
+        }
+        viewModelScope.launch {
+            val res = skillsStore.refreshEccSkillsCatalog()
+            res.onSuccess { count ->
+                showMessage("ECC sincronizado: $count skills (MIT · solo texto)")
+            }.onFailure { err ->
+                showMessage(err.localizedMessage ?: "No se pudo consultar affaan-m/ECC")
+            }
+        }
+    }
+
     // ---- Notion Direct Connector (Android Keystore AES-GCM + granular permissions) ----
 
     fun connectNotion(rawToken: String) {

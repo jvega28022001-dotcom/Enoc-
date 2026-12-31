@@ -41,6 +41,8 @@ private const val VIDEO_EDIT_SKILLS_RAW_BASE = "https://raw.githubusercontent.co
 private const val CANVA_SKILLS_API = "https://api.github.com/repos/canva-sdks/canva-skills/contents"
 private const val CANVA_SKILLS_RAW_BASE = "https://raw.githubusercontent.com/canva-sdks/canva-skills/main/"
 private const val HYPERFRAMES_RAW_BASE = "https://raw.githubusercontent.com/heygen-com/hyperframes/main/"
+private const val ECC_SKILLS_API = "https://api.github.com/repos/affaan-m/ECC/contents/skills"
+private const val ECC_SKILLS_RAW_BASE = "https://raw.githubusercontent.com/affaan-m/ECC/main/"
 private const val PROMPTS_CHAT_CSV_URL = "https://raw.githubusercontent.com/f/awesome-chatgpt-prompts/main/prompts.csv"
 
 /**
@@ -619,6 +621,64 @@ class EnocSkillsStore(private val context: Context) {
     }
 
     /**
+     * Fetches plain-text `SKILL.md` guides from `affaan-m/ECC` (MIT).
+     * Strictly text-only: ignores hooks, CLI installers, and executable scripts.
+     */
+    suspend fun refreshEccSkillsCatalog(): Result<Int> = withContext(Dispatchers.IO) {
+        _state.value = _state.value.copy(isLoadingCatalog = true, catalogError = null)
+        try {
+            val raw = fetchText(ECC_SKILLS_API, timeoutMs = 15_000)
+            val arr = JSONArray(raw)
+            val collected = mutableListOf<RemoteSkillEntry>()
+            val ignoredDirs = setOf("docs", "assets", "scripts", "tests", ".github", "node_modules", "hooks")
+            for (i in 0 until arr.length()) {
+                if (collected.size >= 60) break
+                val obj = arr.optJSONObject(i) ?: continue
+                val type = obj.optString("type")
+                val name = obj.optString("name").trim()
+                val repoPath = obj.optString("path").trim()
+                if (name.isBlank() || name.startsWith(".") || repoPath.isBlank()) continue
+                if (type == "dir" && name !in ignoredDirs) {
+                    val pretty = name.replace('-', ' ').replace('_', ' ')
+                        .replaceFirstChar { it.titlecase(Locale.getDefault()) }
+                    val skillPath = "$repoPath/SKILL.md"
+                    collected.add(
+                        RemoteSkillEntry(
+                            id = "ecc_${slugify(name)}",
+                            name = pretty.take(72),
+                            category = "ECC · Agente",
+                            description = "Skill textual de affaan-m/ECC (MIT · solo lectura, sin hooks ni scripts).",
+                            rawUrl = ECC_SKILLS_RAW_BASE + skillPath,
+                            repoPath = skillPath,
+                            sourceCollection = "affaan-m/ECC",
+                        )
+                    )
+                }
+            }
+            val dedup = LinkedHashMap<String, RemoteSkillEntry>()
+            collected.forEach { dedup.putIfAbsent(it.id, it) }
+            _state.value.remoteCatalog.forEach { dedup.putIfAbsent(it.id, it) }
+            val list = dedup.values.toList()
+            val addedCount = collected.distinctBy { it.id }.size
+            val nowMs = System.currentTimeMillis()
+            val summary = "ECC MIT ($addedCount) · Total catálogo: ${list.size}"
+            saveCatalogCacheToDisk(list, nowMs, summary)
+            _state.value = _state.value.copy(
+                remoteCatalog = list,
+                isLoadingCatalog = false,
+                catalogLastUpdatedMs = nowMs,
+                catalogSourceSummary = summary,
+                catalogError = null,
+            )
+            Result.success(addedCount)
+        } catch (e: Exception) {
+            val msg = e.localizedMessage ?: "Error al consultar affaan-m/ECC"
+            _state.value = _state.value.copy(isLoadingCatalog = false, catalogError = msg)
+            Result.failure(e)
+        }
+    }
+
+    /**
      * Fetches plain-text content creation `SKILL.md` playbooks from `blotato/contentskills` (MIT).
      * Strictly text-only: zero code execution or remote binaries.
      */
@@ -872,6 +932,7 @@ class EnocSkillsStore(private val context: Context) {
             val isVideoEdit = entry.sourceCollection == "iamaanahmad/agents-video-editing-skills" || entry.id.startsWith("vedit_")
             val isCanva = entry.sourceCollection == "canva-sdks/canva-skills" || entry.id.startsWith("canva_")
             val isHyperFrames = entry.sourceCollection == "heygen-com/hyperframes" || entry.id.startsWith("hframe_")
+            val isEcc = entry.sourceCollection == "affaan-m/ECC" || entry.id.startsWith("ecc_")
             val skillId = when {
                 isAnthropic -> "anthropic_${slugify(entry.id.removePrefix("anthropic_"))}"
                 isAdkRecipes -> "adk_${slugify(entry.id.removePrefix("adk_"))}"
@@ -883,6 +944,7 @@ class EnocSkillsStore(private val context: Context) {
                 isVideoEdit -> "vedit_${slugify(entry.id.removePrefix("vedit_"))}"
                 isCanva -> "canva_${slugify(entry.id.removePrefix("canva_"))}"
                 isHyperFrames -> "hframe_${slugify(entry.id.removePrefix("hframe_"))}"
+                isEcc -> "ecc_${slugify(entry.id.removePrefix("ecc_"))}"
                 else -> "muse_${slugify(entry.id)}"
             }
             val resolvedSource = when {
@@ -896,6 +958,7 @@ class EnocSkillsStore(private val context: Context) {
                 isVideoEdit -> SkillSource.VIDEO_EDITING_SKILLS
                 isCanva -> SkillSource.CANVA_SKILLS
                 isHyperFrames -> SkillSource.HYPERFRAMES_SKILLS
+                isEcc -> SkillSource.ECC_SKILLS
                 else -> SkillSource.COMMUNITY_MUSE
             }
             val resolvedAttribution = when {
@@ -909,6 +972,7 @@ class EnocSkillsStore(private val context: Context) {
                 isVideoEdit -> "iamaanahmad/agents-video-editing-skills (solo texto)"
                 isCanva -> "canva-sdks/canva-skills (solo texto)"
                 isHyperFrames -> "heygen-com/hyperframes (Apache-2.0 · solo texto)"
+                isEcc -> "affaan-m/ECC (MIT · solo texto)"
                 else -> "awesome-muse-skills (MIT)"
             }
             val parsed = parseSkillMarkdown(
