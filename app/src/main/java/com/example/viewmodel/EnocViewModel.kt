@@ -377,6 +377,21 @@ class EnocViewModel(
         }
     }
 
+    fun refreshExplainerVideoCatalog() {
+        if (!NetworkMonitor.currentStatus(appContext).isOnline) {
+            showMessage("Sin conexión para consultar kaomei/explainer-video.")
+            return
+        }
+        viewModelScope.launch {
+            val res = skillsStore.refreshExplainerVideoCatalog()
+            res.onSuccess { count ->
+                showMessage("Explainer Video sincronizado: $count guías (MIT · solo texto)")
+            }.onFailure { err ->
+                showMessage(err.localizedMessage ?: "No se pudo consultar kaomei/explainer-video")
+            }
+        }
+    }
+
     fun refreshPromptsChatPersonas() {
         if (!NetworkMonitor.currentStatus(appContext).isOnline) {
             showMessage("Sin conexión para sincronizar prompts.chat (CC0).")

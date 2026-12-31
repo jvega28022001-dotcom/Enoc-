@@ -31,6 +31,9 @@ private const val DEER_FLOW_SKILLS_FALLBACK_API = "https://api.github.com/repos/
 private const val DEER_FLOW_RAW_BASE = "https://raw.githubusercontent.com/bytedance/deer-flow/main/"
 private const val CONTENT_SKILLS_API = "https://api.github.com/repos/blotato/contentskills/contents"
 private const val CONTENT_SKILLS_RAW_BASE = "https://raw.githubusercontent.com/blotato/contentskills/main/"
+private const val EXPLAINER_VIDEO_SKILLS_API = "https://api.github.com/repos/kaomei/explainer-video/contents/skills/explainer-video"
+private const val EXPLAINER_VIDEO_STYLES_API = "https://api.github.com/repos/kaomei/explainer-video/contents/styles"
+private const val EXPLAINER_VIDEO_RAW_BASE = "https://raw.githubusercontent.com/kaomei/explainer-video/main/"
 private const val PROMPTS_CHAT_CSV_URL = "https://raw.githubusercontent.com/f/awesome-chatgpt-prompts/main/prompts.csv"
 
 /**
@@ -402,6 +405,105 @@ class EnocSkillsStore(private val context: Context) {
     }
 
     /**
+     * Fetches plain-text `SKILL.md` and style index guides from `kaomei/explainer-video` (MIT).
+     * Strictly text-only: never downloads or executes Node/Chromium/JS scripts on device.
+     */
+    suspend fun refreshExplainerVideoCatalog(): Result<Int> = withContext(Dispatchers.IO) {
+        _state.value = _state.value.copy(isLoadingCatalog = true, catalogError = null)
+        try {
+            val collected = mutableListOf<RemoteSkillEntry>()
+            // Always register the main explainer-video SKILL.md playbook
+            collected.add(
+                RemoteSkillEntry(
+                    id = "explv_core_skill",
+                    name = "Explainer Video · SKILL.md Principal",
+                    category = "Explainer Video",
+                    description = "Guía oficial MIT de kaomei/explainer-video para dirigir estilos y escenas (solo texto).",
+                    rawUrl = "${EXPLAINER_VIDEO_RAW_BASE}skills/explainer-video/SKILL.md",
+                    repoPath = "skills/explainer-video/SKILL.md",
+                    sourceCollection = "kaomei/explainer-video",
+                )
+            )
+            // Discover additional markdown guides inside skills/explainer-video (text-only)
+            val skillDirRaw = runCatching { fetchText(EXPLAINER_VIDEO_SKILLS_API, timeoutMs = 15_000) }.getOrNull()
+            val skillDirArr = skillDirRaw?.let { runCatching { JSONArray(it) }.getOrNull() }
+            if (skillDirArr != null) {
+                for (i in 0 until skillDirArr.length()) {
+                    val obj = skillDirArr.optJSONObject(i) ?: continue
+                    val type = obj.optString("type")
+                    val name = obj.optString("name").trim()
+                    val repoPath = obj.optString("path").trim()
+                    if (type == "file" && name.endsWith(".md", ignoreCase = true) && !name.equals("SKILL.md", ignoreCase = true) && repoPath.isNotBlank()) {
+                        val pretty = name.removeSuffix(".md").replace('-', ' ').replace('_', ' ')
+                            .replaceFirstChar { it.titlecase(Locale.getDefault()) }
+                        collected.add(
+                            RemoteSkillEntry(
+                                id = "explv_doc_${slugify(name.removeSuffix(".md"))}",
+                                name = "Explainer · ${pretty.take(64)}",
+                                category = "Explainer Video",
+                                description = "Referencia Markdown de kaomei/explainer-video (MIT · solo texto).",
+                                rawUrl = EXPLAINER_VIDEO_RAW_BASE + repoPath,
+                                repoPath = repoPath,
+                                sourceCollection = "kaomei/explainer-video",
+                            )
+                        )
+                    }
+                }
+            }
+            // Discover style catalog folders (reading only README.md/SKILL.md if present, capped cleanly)
+            val stylesRaw = runCatching { fetchText(EXPLAINER_VIDEO_STYLES_API, timeoutMs = 15_000) }.getOrNull()
+            val stylesArr = stylesRaw?.let { runCatching { JSONArray(it) }.getOrNull() }
+            if (stylesArr != null) {
+                var added = 0
+                for (i in 0 until stylesArr.length()) {
+                    if (added >= 60) break
+                    val obj = stylesArr.optJSONObject(i) ?: continue
+                    val type = obj.optString("type")
+                    val name = obj.optString("name").trim()
+                    val repoPath = obj.optString("path").trim()
+                    if (name.isBlank() || name.startsWith(".") || repoPath.isBlank()) continue
+                    if (type == "dir") {
+                        val pretty = name.replace('-', ' ').replace('_', ' ')
+                            .replaceFirstChar { it.titlecase(Locale.getDefault()) }
+                        val readmePath = "$repoPath/README.md"
+                        collected.add(
+                            RemoteSkillEntry(
+                                id = "explv_style_${slugify(name)}",
+                                name = "Estilo: ${pretty.take(64)}",
+                                category = "Explainer Video",
+                                description = "Ficha visual inspiradora de kaomei/explainer-video (MIT · solo lectura textual).",
+                                rawUrl = EXPLAINER_VIDEO_RAW_BASE + readmePath,
+                                repoPath = readmePath,
+                                sourceCollection = "kaomei/explainer-video",
+                            )
+                        )
+                        added++
+                    }
+                }
+            }
+            val merged = LinkedHashMap<String, RemoteSkillEntry>()
+            collected.forEach { merged[it.id] = it }
+            _state.value.remoteCatalog.forEach { merged.putIfAbsent(it.id, it) }
+            val list = merged.values.toList()
+            val nowMs = System.currentTimeMillis()
+            val summary = "Explainer Video (${collected.size}) · Total catálogo: ${list.size}"
+            saveCatalogCacheToDisk(list, nowMs, summary)
+            _state.value = _state.value.copy(
+                remoteCatalog = list,
+                isLoadingCatalog = false,
+                catalogLastUpdatedMs = nowMs,
+                catalogSourceSummary = summary,
+                catalogError = null,
+            )
+            Result.success(collected.size)
+        } catch (e: Exception) {
+            val msg = e.localizedMessage ?: "Error al consultar kaomei/explainer-video"
+            _state.value = _state.value.copy(isLoadingCatalog = false, catalogError = msg)
+            Result.failure(e)
+        }
+    }
+
+    /**
      * Fetches plain-text content creation `SKILL.md` playbooks from `blotato/contentskills` (MIT).
      * Strictly text-only: zero code execution or remote binaries.
      */
@@ -650,12 +752,14 @@ class EnocSkillsStore(private val context: Context) {
             val isAwesomeLlm = entry.sourceCollection == "Shubhamsaboo/awesome-llm-apps" || entry.id.startsWith("awllm_")
             val isDeerFlow = entry.sourceCollection == "bytedance/deer-flow" || entry.id.startsWith("deerflow_")
             val isContentSkills = entry.sourceCollection == "blotato/contentskills" || entry.id.startsWith("cskill_")
+            val isExplainerVideo = entry.sourceCollection == "kaomei/explainer-video" || entry.id.startsWith("explv_")
             val skillId = when {
                 isAnthropic -> "anthropic_${slugify(entry.id.removePrefix("anthropic_"))}"
                 isAdkRecipes -> "adk_${slugify(entry.id.removePrefix("adk_"))}"
                 isAwesomeLlm -> "awllm_${slugify(entry.id.removePrefix("awllm_"))}"
                 isDeerFlow -> "deerflow_${slugify(entry.id.removePrefix("deerflow_"))}"
                 isContentSkills -> "cskill_${slugify(entry.id.removePrefix("cskill_"))}"
+                isExplainerVideo -> "explv_${slugify(entry.id.removePrefix("explv_"))}"
                 else -> "muse_${slugify(entry.id)}"
             }
             val resolvedSource = when {
@@ -664,6 +768,7 @@ class EnocSkillsStore(private val context: Context) {
                 isAwesomeLlm -> SkillSource.AWESOME_LLM_APPS
                 isDeerFlow -> SkillSource.DEER_FLOW
                 isContentSkills -> SkillSource.CONTENT_SKILLS
+                isExplainerVideo -> SkillSource.EXPLAINER_VIDEO
                 else -> SkillSource.COMMUNITY_MUSE
             }
             val resolvedAttribution = when {
@@ -672,6 +777,7 @@ class EnocSkillsStore(private val context: Context) {
                 isAwesomeLlm -> "Shubhamsaboo/awesome-llm-apps (Apache-2.0 · solo texto)"
                 isDeerFlow -> "bytedance/deer-flow (MIT · solo texto)"
                 isContentSkills -> "blotato/contentskills (MIT · solo texto)"
+                isExplainerVideo -> "kaomei/explainer-video (MIT · solo texto)"
                 else -> "awesome-muse-skills (MIT)"
             }
             val parsed = parseSkillMarkdown(

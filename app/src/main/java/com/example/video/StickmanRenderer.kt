@@ -206,6 +206,86 @@ object StickmanRenderer {
             captionText = Color.parseColor("#F3F4F6"),
             floorColor = Color.parseColor("#374151"),
         )
+        StickmanStyle.EXPLAINER_LEMMINO -> StylePalette(
+            bgTop = Color.parseColor("#161618"),
+            bgBottom = Color.parseColor("#09090B"),
+            ink = Color.parseColor("#E5E5E5"),
+            accent = Color.parseColor("#E0A458"),
+            secondary = Color.parseColor("#B9382C"),
+            captionBg = Color.argb(238, 12, 12, 14),
+            captionText = Color.parseColor("#F5EFE6"),
+            floorColor = Color.parseColor("#2E2C28"),
+        )
+        StickmanStyle.EXPLAINER_BRANCH -> StylePalette(
+            bgTop = Color.parseColor("#0E2A47"),
+            bgBottom = Color.parseColor("#07182B"),
+            ink = Color.parseColor("#EBF5FF"),
+            accent = Color.parseColor("#38BDF8"),
+            secondary = Color.parseColor("#FDE047"),
+            captionBg = Color.argb(234, 6, 22, 40),
+            captionText = Color.parseColor("#E0F2FE"),
+            floorColor = Color.parseColor("#1E4E79"),
+        )
+        StickmanStyle.EXPLAINER_HARRIS -> StylePalette(
+            bgTop = Color.parseColor("#212722"),
+            bgBottom = Color.parseColor("#121714"),
+            ink = Color.parseColor("#F2EEE3"),
+            accent = Color.parseColor("#EA584C"),
+            secondary = Color.parseColor("#EAB308"),
+            captionBg = Color.argb(236, 18, 22, 19),
+            captionText = Color.parseColor("#FAF6EE"),
+            floorColor = Color.parseColor("#3B473D"),
+        )
+        StickmanStyle.EXPLAINER_ABDAAL -> StylePalette(
+            bgTop = Color.parseColor("#FAF6F0"),
+            bgBottom = Color.parseColor("#EFE7DA"),
+            ink = Color.parseColor("#1F2937"),
+            accent = Color.parseColor("#4F7A65"),
+            secondary = Color.parseColor("#D97757"),
+            captionBg = Color.argb(235, 31, 41, 55),
+            captionText = Color.parseColor("#FAF6F0"),
+            floorColor = Color.parseColor("#CFC5B4"),
+        )
+        StickmanStyle.EXPLAINER_FIRESHIP -> StylePalette(
+            bgTop = Color.parseColor("#13151B"),
+            bgBottom = Color.parseColor("#0B0C10"),
+            ink = Color.parseColor("#F8FAFC"),
+            accent = Color.parseColor("#22C55E"),
+            secondary = Color.parseColor("#EC4899"),
+            captionBg = Color.argb(238, 12, 14, 20),
+            captionText = Color.parseColor("#DCFCE7"),
+            floorColor = Color.parseColor("#2D3342"),
+        )
+        StickmanStyle.EXPLAINER_MAGNATES -> StylePalette(
+            bgTop = Color.parseColor("#1B1710"),
+            bgBottom = Color.parseColor("#090806"),
+            ink = Color.parseColor("#FDF8ED"),
+            accent = Color.parseColor("#D4AF37"),
+            secondary = Color.parseColor("#F59E0B"),
+            captionBg = Color.argb(240, 14, 11, 7),
+            captionText = Color.parseColor("#FEF3C7"),
+            floorColor = Color.parseColor("#3F3520"),
+        )
+        StickmanStyle.EXPLAINER_POLYMATT -> StylePalette(
+            bgTop = Color.parseColor("#E6ECF2"),
+            bgBottom = Color.parseColor("#D4DEE8"),
+            ink = Color.parseColor("#172033"),
+            accent = Color.parseColor("#3B5BDB"),
+            secondary = Color.parseColor("#E8590C"),
+            captionBg = Color.argb(236, 23, 32, 51),
+            captionText = Color.parseColor("#F1F5F9"),
+            floorColor = Color.parseColor("#9FB0C4"),
+        )
+        StickmanStyle.EXPLAINER_COLDFUSION -> StylePalette(
+            bgTop = Color.parseColor("#0D1530"),
+            bgBottom = Color.parseColor("#060A18"),
+            ink = Color.parseColor("#F0F9FF"),
+            accent = Color.parseColor("#14F1D9"),
+            secondary = Color.parseColor("#A78BFA"),
+            captionBg = Color.argb(235, 9, 13, 30),
+            captionText = Color.parseColor("#CCFBF1"),
+            floorColor = Color.parseColor("#233262"),
+        )
     }
 
     fun renderFrame(
@@ -707,6 +787,186 @@ object StickmanRenderer {
                 }
                 canvas.drawRoundRect(RectF(28f * unit, 28f * unit, w - 28f * unit, h - 28f * unit), 24f * unit, 24f * unit, frame)
             }
+            StickmanStyle.EXPLAINER_LEMMINO -> {
+                // Dark investigative dossier reticle + subtle amber compass sweep + film crosshair
+                val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = Color.argb(46, 224, 164, 88)
+                    this.style = Paint.Style.STROKE
+                    strokeWidth = 1.4f * unit
+                }
+                val rBase = min(w, h) * 0.34f
+                canvas.drawCircle(w * 0.5f, h * 0.48f, rBase, ring)
+                canvas.drawCircle(w * 0.5f, h * 0.48f, rBase * 0.65f, ring)
+                val tick = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = Color.argb(65, 229, 229, 229)
+                    strokeWidth = 1.2f * unit
+                }
+                canvas.drawLine(w * 0.5f - rBase * 1.15f, h * 0.48f, w * 0.5f + rBase * 1.15f, h * 0.48f, tick)
+                canvas.drawLine(w * 0.5f, h * 0.48f - rBase * 1.15f, w * 0.5f, h * 0.48f + rBase * 1.15f, tick)
+                val angle = timeSec * 0.25f
+                val px = w * 0.5f + cos(angle) * rBase
+                val py = h * 0.48f + sin(angle) * rBase
+                canvas.drawCircle(px, py, 6f * unit, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = pal.secondary })
+                val bar = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(120, 185, 56, 44) }
+                canvas.drawRect(w * 0.06f, h * 0.08f, w * 0.22f, h * 0.088f, bar)
+            }
+            StickmanStyle.EXPLAINER_BRANCH -> {
+                // Engineering blueprint millimeter grid + subtle dimension lines
+                val minor = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = Color.argb(26, 186, 230, 253)
+                    strokeWidth = 1f * unit
+                }
+                val major = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = Color.argb(56, 56, 189, 248)
+                    strokeWidth = 1.6f * unit
+                }
+                val step = 28f * unit
+                var i = 0
+                var x = 0f
+                while (x <= w) {
+                    canvas.drawLine(x, 0f, x, h, if (i % 4 == 0) major else minor)
+                    x += step; i++
+                }
+                i = 0
+                var y = 0f
+                while (y <= h) {
+                    canvas.drawLine(0f, y, w, y, if (i % 4 == 0) major else minor)
+                    y += step; i++
+                }
+                val frame = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = Color.argb(95, 235, 245, 255)
+                    this.style = Paint.Style.STROKE
+                    strokeWidth = 2f * unit
+                }
+                canvas.drawRect(24f * unit, 24f * unit, w - 24f * unit, h - 24f * unit, frame)
+                val pulseR = (20f + sin(timeSec * 2f) * 6f) * unit
+                canvas.drawCircle(w * 0.80f, h * 0.26f, pulseR, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = Color.argb(80, 253, 224, 71)
+                    this.style = Paint.Style.STROKE
+                    strokeWidth = 2f * unit
+                })
+            }
+            StickmanStyle.EXPLAINER_HARRIS -> {
+                // Topographic contour arcs + dashed map route + coral marker pin
+                val contour = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = Color.argb(42, 242, 238, 227)
+                    this.style = Paint.Style.STROKE
+                    strokeWidth = 1.4f * unit
+                }
+                for (k in 1..5) {
+                    canvas.drawOval(
+                        RectF(w * (0.04f - k * 0.04f), h * (0.18f + k * 0.05f), w * (0.64f + k * 0.08f), h * (0.88f - k * 0.04f)),
+                        contour,
+                    )
+                }
+                val route = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = pal.secondary
+                    this.style = Paint.Style.STROKE
+                    strokeWidth = 3f * unit
+                    pathEffect = DashPathEffect(floatArrayOf(14f * unit, 10f * unit), -timeSec * 22f * unit)
+                }
+                val routePath = Path().apply {
+                    moveTo(w * 0.14f, h * 0.68f)
+                    quadTo(w * 0.45f, h * 0.30f, w * 0.84f, h * 0.42f)
+                }
+                canvas.drawPath(routePath, route)
+                canvas.drawCircle(w * 0.84f, h * 0.42f, 9f * unit, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = pal.accent })
+                canvas.drawCircle(w * 0.14f, h * 0.68f, 6f * unit, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = pal.secondary })
+            }
+            StickmanStyle.EXPLAINER_ABDAAL -> {
+                // Soft rounded floating card accents on warm cream canvas
+                val card1 = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(140, 255, 255, 255) }
+                val drift = sin(timeSec * 0.9f) * 8f * unit
+                canvas.drawRoundRect(
+                    RectF(w * 0.06f, h * 0.12f + drift, w * 0.46f, h * 0.44f + drift),
+                    24f * unit, 24f * unit, card1,
+                )
+                canvas.drawRoundRect(
+                    RectF(w * 0.56f, h * 0.46f - drift, w * 0.94f, h * 0.78f - drift),
+                    24f * unit, 24f * unit, card1,
+                )
+                val dot = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(68, 79, 122, 101) }
+                canvas.drawCircle(w * 0.84f, h * 0.18f, 26f * unit, dot)
+                canvas.drawCircle(w * 0.16f, h * 0.74f, 18f * unit, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(60, 217, 119, 87) })
+            }
+            StickmanStyle.EXPLAINER_FIRESHIP -> {
+                // Dark IDE header strip + glowing syntax bars + subtle scan accent
+                val header = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(200, 22, 26, 36) }
+                canvas.drawRect(0f, 0f, w, h * 0.08f, header)
+                val dotR = 7f * unit
+                canvas.drawCircle(26f * unit, h * 0.04f, dotR, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#EF4444") })
+                canvas.drawCircle(48f * unit, h * 0.04f, dotR, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#F59E0B") })
+                canvas.drawCircle(70f * unit, h * 0.04f, dotR, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#22C55E") })
+                val barG = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(46, 34, 197, 94) }
+                val barM = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(40, 236, 72, 153) }
+                for (row in 0..7) {
+                    val by = h * (0.16f + row * 0.08f)
+                    val bw = w * (0.20f + ((row * 37) % 35) / 100f)
+                    canvas.drawRoundRect(RectF(w * 0.07f, by, w * 0.07f + bw, by + 10f * unit), 5f * unit, 5f * unit, if (row % 2 == 0) barG else barM)
+                }
+            }
+            StickmanStyle.EXPLAINER_MAGNATES -> {
+                // Diagonal golden cinema rays + double gold editorial border
+                val beam = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    shader = LinearGradient(
+                        0f, 0f, w * 0.8f, h,
+                        intArrayOf(Color.argb(58, 212, 175, 55), Color.TRANSPARENT),
+                        null, Shader.TileMode.CLAMP,
+                    )
+                }
+                canvas.drawRect(0f, 0f, w, h, beam)
+                val border = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = Color.argb(95, 212, 175, 55)
+                    this.style = Paint.Style.STROKE
+                    strokeWidth = 2f * unit
+                }
+                canvas.drawRect(22f * unit, 22f * unit, w - 22f * unit, h - 22f * unit, border)
+                val inner = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = Color.argb(42, 245, 158, 11)
+                    this.style = Paint.Style.STROKE
+                    strokeWidth = 1f * unit
+                }
+                canvas.drawRect(34f * unit, 34f * unit, w - 34f * unit, h - 34f * unit, inner)
+            }
+            StickmanStyle.EXPLAINER_POLYMATT -> {
+                // Flat geometric overlapping indigo & coral blocks
+                val shift = sin(timeSec * 0.6f) * 10f * unit
+                canvas.drawRect(w * 0.62f, h * 0.08f + shift, w * 1.02f, h * 0.42f + shift, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(36, 59, 91, 219) })
+                canvas.drawCircle(w * 0.14f, h * 0.28f - shift, min(w, h) * 0.18f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(34, 232, 89, 12) })
+                canvas.drawRect(0f, h * 0.72f, w * 0.44f, h, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(28, 23, 32, 51) })
+            }
+            StickmanStyle.EXPLAINER_COLDFUSION -> {
+                // Midnight sky glow + dual flowing turquoise/violet waveform ribbons
+                val glow = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    shader = RadialGradient(w * 0.72f, h * 0.26f, max(w, h) * 0.55f, Color.argb(72, 167, 139, 250), Color.TRANSPARENT, Shader.TileMode.CLAMP)
+                }
+                canvas.drawRect(0f, 0f, w, h, glow)
+                val wave1 = Path()
+                val wave2 = Path()
+                var started = false
+                var wx = 0f
+                while (wx <= w) {
+                    val norm = wx / w.coerceAtLeast(1f)
+                    val wy1 = h * 0.64f + sin(norm * PI * 2.5 + timeSec * 1.1).toFloat() * 34f * unit
+                    val wy2 = h * 0.70f + cos(norm * PI * 2.0 - timeSec * 0.9).toFloat() * 28f * unit
+                    if (!started) {
+                        wave1.moveTo(wx, wy1); wave2.moveTo(wx, wy2); started = true
+                    } else {
+                        wave1.lineTo(wx, wy1); wave2.lineTo(wx, wy2)
+                    }
+                    wx += 16f * unit
+                }
+                canvas.drawPath(wave1, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = Color.argb(135, 20, 241, 217)
+                    this.style = Paint.Style.STROKE
+                    strokeWidth = 3.2f * unit
+                })
+                canvas.drawPath(wave2, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = Color.argb(115, 167, 139, 250)
+                    this.style = Paint.Style.STROKE
+                    strokeWidth = 2.6f * unit
+                })
+            }
         }
     }
 
@@ -751,6 +1011,8 @@ object StickmanRenderer {
             StickmanStyle.NLM_RETRO_PRINT,
             StickmanStyle.NLM_KAWAII,
             StickmanStyle.EXPLAINER_VOX,
+            StickmanStyle.EXPLAINER_ABDAAL,
+            StickmanStyle.EXPLAINER_POLYMATT,
         )
         val scrimTop = if (isLight) Color.argb(150, 248, 245, 236) else Color.argb(145, 10, 12, 18)
         val scrimMid = if (isLight) Color.argb(72, 248, 245, 236) else Color.argb(70, 10, 12, 18)

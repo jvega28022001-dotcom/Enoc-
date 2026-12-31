@@ -275,8 +275,8 @@ object MotionDesignEngine {
     /** Recommends a MotionPersonality when none is explicitly set, based on visual style. */
     fun recommendedForStyle(style: StickmanStyle): MotionPersonality = when (style) {
         StickmanStyle.NLM_KAWAII, StickmanStyle.B7_PIXEL_THEATER -> MotionPersonality.PLAYFUL
-        StickmanStyle.NLM_ANIME, StickmanStyle.B3_RETRO_CRT -> MotionPersonality.ENERGETIC
-        StickmanStyle.B9_WHITEBOARD, StickmanStyle.NLM_CLASSIC, StickmanStyle.NLM_HERITAGE -> MotionPersonality.CORPORATE
+        StickmanStyle.NLM_ANIME, StickmanStyle.B3_RETRO_CRT, StickmanStyle.EXPLAINER_FIRESHIP -> MotionPersonality.ENERGETIC
+        StickmanStyle.B9_WHITEBOARD, StickmanStyle.NLM_CLASSIC, StickmanStyle.NLM_HERITAGE, StickmanStyle.EXPLAINER_BRANCH, StickmanStyle.EXPLAINER_ABDAAL -> MotionPersonality.CORPORATE
         else -> MotionPersonality.PREMIUM
     }
 }

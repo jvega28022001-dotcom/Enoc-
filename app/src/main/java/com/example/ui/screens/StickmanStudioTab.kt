@@ -95,6 +95,7 @@ import com.example.ui.theme.AntiqueSilver
 import com.example.ui.theme.EmeraldVerified
 import com.example.ui.theme.EnocMotionTokens
 import com.example.video.EnocVoiceCatalog
+import com.example.video.ExplainerHtmlExporter
 import com.example.video.MotionPersonality
 import com.example.video.StickmanPose
 import com.example.video.StickmanProject
@@ -178,6 +179,34 @@ private val VIDEO_PROMPT_TEMPLATES = listOf(
         recommendedStyle = StickmanStyle.B9_WHITEBOARD,
         includeStickman = true,
         promptText = "Cuenta una historia breve y cercana sobre alguien que siempre posponía sus proyectos: el obstáculo inicial, el descubrimiento de dividir tareas en pasos de 10 minutos, el giro y la lección final.",
+    ),
+    VideoPromptTemplate(
+        id = "lemmino_dossier",
+        labelEs = "Dossier Noir",
+        recommendedStyle = StickmanStyle.EXPLAINER_LEMMINO,
+        includeStickman = false,
+        promptText = "Investiga un misterio histórico o tecnológico en estilo documental oscuro: plantea la pregunta central, recorre 3 pistas clave en orden cronológico, descarta la teoría más débil y cierra con una reflexión sobria.",
+    ),
+    VideoPromptTemplate(
+        id = "branch_blueprint",
+        labelEs = "Plano Técnico",
+        recommendedStyle = StickmanStyle.EXPLAINER_BRANCH,
+        includeStickman = false,
+        promptText = "Explica paso a paso cómo funciona por dentro un motor o microprocesador en estilo blueprint técnico: vista general, las 3 capas principales, cómo fluye la energía o los datos y el cuello de botella clave.",
+    ),
+    VideoPromptTemplate(
+        id = "harris_map",
+        labelEs = "Mapa Editorial",
+        recommendedStyle = StickmanStyle.EXPLAINER_HARRIS,
+        includeStickman = false,
+        promptText = "Relata cómo la geografía moldeó una ruta comercial clave: punto de origen, el obstáculo geográfico, el giro que cambió el mapa y por qué sigue importando hoy.",
+    ),
+    VideoPromptTemplate(
+        id = "fireship_cli",
+        labelEs = "Terminal 100s",
+        recommendedStyle = StickmanStyle.EXPLAINER_FIRESHIP,
+        includeStickman = false,
+        promptText = "Resume una tecnología o framework moderno en menos de 60 segundos con ritmo ágil: qué problema resuelve, cómo se usa en 3 pasos directos, su ventaja principal y cuándo evitarlo.",
     ),
 )
 
@@ -315,6 +344,7 @@ private fun VideoStudioContent(
     var previewTimeSec by remember { mutableFloatStateOf(0f) }
     var editingScene by remember { mutableStateOf<StickmanScene?>(null) }
     var playerFile by remember { mutableStateOf<File?>(null) }
+    var latestHtmlFile by remember { mutableStateOf<File?>(null) }
     var deleteCandidate by remember { mutableStateOf<GeneratedArtifact?>(null) }
     var pendingSafSource by remember { mutableStateOf<File?>(null) }
 
@@ -478,9 +508,35 @@ private fun VideoStudioContent(
                     )
                     viewModel.registerExternalArtifact(artifact, syncToDriveIfEnabled = true)
                     project = current.copy(exportedZipPath = zipFile.absolutePath)
-                    viewModel.showMessage("Paquete Híbrido ZIP creado")
+                    viewModel.showMessage("Paquete Híbrido ZIP creado (incluye HTML5)")
                 }
                 .onFailure { errorText = it.localizedMessage ?: "Error creando ZIP" }
+            isRendering = false
+        }
+    }
+
+    fun triggerExportHtml() {
+        val current = project ?: return
+        if (isRendering) return
+        scope.launch {
+            isRendering = true
+            errorText = null
+            statusText = "Generando reproductor HTML5/Canvas offline…"
+            progress = 0.6f
+            ExplainerHtmlExporter.exportToHtmlFile(context, current)
+                .onSuccess { htmlFile ->
+                    latestHtmlFile = htmlFile
+                    val artifact = ArtifactGenerator.registerExistingFile(
+                        context = context,
+                        title = "${current.title} (HTML5 Interactivo)",
+                        file = htmlFile,
+                        mimeType = "text/html",
+                        kind = ArtifactKind.DOCUMENT,
+                    )
+                    viewModel.registerExternalArtifact(artifact, syncToDriveIfEnabled = false)
+                    viewModel.showMessage("Explainer HTML5 listo para PC o navegador")
+                }
+                .onFailure { errorText = it.localizedMessage ?: "Error generando HTML5" }
             isRendering = false
         }
     }
@@ -1105,6 +1161,46 @@ private fun VideoStudioContent(
                             Icon(Icons.Outlined.Description, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
                             Text("Exportar Presentación PPTX")
+                        }
+
+                        OutlinedButton(
+                            onClick = { triggerExportHtml() },
+                            enabled = !isRendering && proj.scenes.isNotEmpty(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("stickman_export_html_btn"),
+                        ) {
+                            Icon(Icons.Outlined.OpenInNew, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Exportar HTML5/Canvas (PC / Web)")
+                        }
+
+                        latestHtmlFile?.takeIf { it.exists() }?.let { htmlFile ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                OutlinedButton(
+                                    onClick = { ExplainerHtmlExporter.openHtmlExternally(context, htmlFile) },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("stickman_open_html_btn"),
+                                ) {
+                                    Icon(Icons.Outlined.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Abrir HTML5", maxLines = 1)
+                                }
+                                OutlinedButton(
+                                    onClick = { ExplainerHtmlExporter.shareHtml(context, htmlFile) },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("stickman_share_html_btn"),
+                                ) {
+                                    Icon(Icons.Outlined.Share, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Compartir", maxLines = 1)
+                                }
+                            }
                         }
                     }
                 }

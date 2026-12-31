@@ -125,6 +125,62 @@ enum class StickmanStyle(
         isExplainerStyle = true,
         stylePromptEn = "ultra-clean modern tech keynote stage backdrop, subtle obsidian and deep charcoal radial light, soft translucent glass layers, crisp minimal silver and gold accents, no text",
     ),
+    EXPLAINER_LEMMINO(
+        code = "LEM",
+        labelEs = "Dossier Noir",
+        subtitleEs = "Investigación oscura, retícula y sello ámbar",
+        isExplainerStyle = true,
+        stylePromptEn = "cinematic dark investigative documentary dossier backdrop, deep charcoal matte texture, subtle radial compass reticle lines, warm amber and muted crimson edge accent, moody noir atmosphere, no text",
+    ),
+    EXPLAINER_BRANCH(
+        code = "BRC",
+        labelEs = "Plano Técnico",
+        subtitleEs = "Blueprint azul, retícula milimetrada y cotas",
+        isExplainerStyle = true,
+        stylePromptEn = "precision engineering blueprint illustration, deep cobalt blue schematic grid, fine crisp cyan and white dimension lines, clean technical hardware aesthetic, no text",
+    ),
+    EXPLAINER_HARRIS(
+        code = "MAP",
+        labelEs = "Mapa Editorial",
+        subtitleEs = "Curvas de nivel, rutas punteadas y coral",
+        isExplainerStyle = true,
+        stylePromptEn = "editorial cartography documentary map backdrop, muted dark olive-slate terrain contours, subtle dashed travel route lines, warm coral and gold pin markers, moody film grain, no text",
+    ),
+    EXPLAINER_ABDAAL(
+        code = "CRD",
+        labelEs = "Tarjetas Limpias",
+        subtitleEs = "Papel cálido, bloques flotantes y verde salvia",
+        isExplainerStyle = true,
+        stylePromptEn = "clean minimalist productivity explainer backdrop, warm cream paper surface, soft floating rounded card shapes, gentle sage green and terracotta accents, bright calm lighting, no text",
+    ),
+    EXPLAINER_FIRESHIP(
+        code = "CLI",
+        labelEs = "Terminal Rápida",
+        subtitleEs = "IDE oscuro, sintaxis neón y barra minimalista",
+        isExplainerStyle = true,
+        stylePromptEn = "sleek dark code editor IDE aesthetic, deep graphite background, subtle glowing green cyan and magenta syntax bars, crisp modern tech energy, no text",
+    ),
+    EXPLAINER_MAGNATES(
+        code = "GLD",
+        labelEs = "Oro Cinematográfico",
+        subtitleEs = "Negro humo, haces dorados y marco editorial",
+        isExplainerStyle = true,
+        stylePromptEn = "dramatic luxury documentary backdrop, deep obsidian smoke gradient, soft diagonal golden light beams, fine antique gold editorial border lines, rich cinematic contrast, no text",
+    ),
+    EXPLAINER_POLYMATT(
+        code = "PLY",
+        labelEs = "Geometría Limpia",
+        subtitleEs = "Gris azulado claro, planos y acento índigo",
+        isExplainerStyle = true,
+        stylePromptEn = "modern flat geometric policy explainer illustration, pale cool mist blue-gray background, crisp overlapping indigo coral and teal architectural blocks, clean vector clarity, no text",
+    ),
+    EXPLAINER_COLDFUSION(
+        code = "NEO",
+        labelEs = "Ciber Neón",
+        subtitleEs = "Azul noche, ondas luminosas y turquesa/violeta",
+        isExplainerStyle = true,
+        stylePromptEn = "futuristic tech documentary backdrop, deep midnight navy sky, smooth glowing turquoise and violet waveform ribbons, subtle atmospheric lens glow, sleek modern minimalism, no text",
+    ),
 }
 
 enum class VideoAspectRatio(

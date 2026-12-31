@@ -318,6 +318,18 @@ fun SkillsHubTabContent(
                             Text("ContentSkills", maxLines = 1)
                         }
                     }
+                    OutlinedButton(
+                        onClick = { viewModel.refreshExplainerVideoCatalog() },
+                        enabled = !skillsState.isLoadingCatalog && isOnline,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("sync_explainer_video_button"),
+                    ) {
+                        Icon(Icons.Outlined.CloudDownload, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Explainer Video · 100+ estilos (MIT)", maxLines = 1)
+                    }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(
                             onClick = {
@@ -596,6 +608,7 @@ fun SkillsHubTabContent(
                             entry.sourceCollection == "Shubhamsaboo/awesome-llm-apps" || entry.id.startsWith("awllm_") -> entry.id in installedIds
                             entry.sourceCollection == "bytedance/deer-flow" || entry.id.startsWith("deerflow_") -> entry.id in installedIds
                             entry.sourceCollection == "blotato/contentskills" || entry.id.startsWith("cskill_") -> entry.id in installedIds
+                            entry.sourceCollection == "kaomei/explainer-video" || entry.id.startsWith("explv_") -> entry.id in installedIds
                             else -> "muse_${entry.id}" in installedIds
                         }
                         val isInstalling = skillsState.installingSkillId == entry.id
@@ -726,6 +739,7 @@ fun SkillsHubTabContent(
                         entry.sourceCollection == "Shubhamsaboo/awesome-llm-apps" || entry.id.startsWith("awllm_") -> "Awesome LLM · Apache-2.0"
                         entry.sourceCollection == "bytedance/deer-flow" || entry.id.startsWith("deerflow_") -> "DeerFlow · MIT"
                         entry.sourceCollection == "blotato/contentskills" || entry.id.startsWith("cskill_") -> "ContentSkills · MIT"
+                        entry.sourceCollection == "kaomei/explainer-video" || entry.id.startsWith("explv_") -> "Explainer · MIT"
                         else -> "Muse Hub · MIT"
                     }
                     val sourceText = when {
@@ -739,6 +753,8 @@ fun SkillsHubTabContent(
                             "Fuente: bytedance/deer-flow · ${entry.repoPath} (MIT · solo lectura textual)."
                         entry.sourceCollection == "blotato/contentskills" || entry.id.startsWith("cskill_") ->
                             "Fuente: blotato/contentskills · ${entry.repoPath} (MIT · solo lectura textual)."
+                        entry.sourceCollection == "kaomei/explainer-video" || entry.id.startsWith("explv_") ->
+                            "Fuente: kaomei/explainer-video · ${entry.repoPath} (MIT · solo lectura textual)."
                         else ->
                             "Fuente: aicodedecode/awesome-muse-skills · ${entry.repoPath} (solo lectura textual)."
                     }

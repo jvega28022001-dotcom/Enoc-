@@ -368,6 +368,27 @@ class LocalTriadTaskStore(private val context: Context) {
         }
     }
 
+    fun revertTaskIfStillRunning(taskId: String) {
+        synchronized(FILE_LOCK) {
+            val current = readQueueFileLocked()
+            val updated = current.copy(
+                tasks = current.tasks.map {
+                    if (it.id == taskId && it.status == LocalTriadTaskStatus.RUNNING) {
+                        it.copy(
+                            status = if (it.isPaused || !it.hasTrustedCreator) {
+                                LocalTriadTaskStatus.PAUSED
+                            } else {
+                                LocalTriadTaskStatus.PENDING
+                            }
+                        )
+                    } else it
+                }
+            )
+            writeQueueFileLocked(updated)
+            _state.value = mergeWithContextStats(updated).copy(isRunningNow = false)
+        }
+    }
+
     fun saveTaskCompleted(
         completed: LocalTriadTask,
         processedCountDelta: Int = 1,
@@ -692,6 +713,7 @@ object LocalTriadTaskRunner {
             return@withContext task
         }
         store.markTaskRunning(task.id)
+        try {
         val shared = store.readSharedContextSnapshot()
         val wikiStore = LocalWikipediaStore(context.applicationContext)
         val engine = LocalTriadEngine()
@@ -840,6 +862,12 @@ object LocalTriadTaskRunner {
         )
         store.saveTaskCompleted(completed)
         completed
+        } catch (t: Throwable) {
+            store.revertTaskIfStillRunning(task.id)
+            throw t
+        } finally {
+            store.setRunningNow(false)
+        }
     }
 
     private fun normalizeText(raw: String): String {

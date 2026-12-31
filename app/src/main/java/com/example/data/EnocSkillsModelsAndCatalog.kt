@@ -7,6 +7,7 @@ enum class SkillSource(val labelEs: String) {
     AWESOME_LLM_APPS("Awesome LLM · Apache-2.0"),
     DEER_FLOW("DeerFlow · MIT"),
     CONTENT_SKILLS("ContentSkills · MIT"),
+    EXPLAINER_VIDEO("Explainer Video · MIT"),
     COMMUNITY_MUSE("Muse Hub · MIT"),
     BOOK_TO_SKILL("Documento → Skill"),
     CUSTOM("Propia"),
@@ -1243,6 +1244,46 @@ object BundledEnocSkills {
                 2. **Guion hablado (35–50 s)** dividido en Gancho → Desarrollo → Giro/Valor → Cierre.
                 3. **Texto en pantalla / subtítulos** por bloque.
                 4. **Descripción breve y 5 etiquetas** relevantes sin relleno.
+            """.trimIndent(),
+        ),
+        EnocSkill(
+            id = "enoc_explainer_video",
+            trigger = "/explainer-video",
+            name = "Explainer Video (13 Estilos Virales)",
+            category = "Video/Guion",
+            description = "Diseña guiones, ritmo, encuadres y transiciones al estilo de canales como Vox, Kurzgesagt, 3Blue1Brown, LEMMiNO, Branch Education, Johnny Harris o Fireship (MIT · $0).",
+            source = SkillSource.BUNDLED_ES,
+            attribution = "Enoc · Patrón kaomei/explainer-video / doorlessai (MIT)",
+            license = "MIT",
+            compatibility = "Estudio Nativo Enoc + Export HTML5/Canvas",
+            markdownBody = """
+                ---
+                name: Explainer Video Director
+                category: Video/Guion
+                license: MIT
+                ---
+                # Director Explainer Video (/explainer-video)
+                Actúa como director de animación divulgativa ($0, sin coste de video IA) y mapea el tema al catálogo nativo de Enoc:
+                - **VOX** (`Vox Editorial`): periodismo visual, datos y recortes con resaltador amarillo.
+                - **KRZ** (`Vector Glow`): ciencia/cosmos estilo Kurzgesagt con orbes luminosos.
+                - **MTH** (`Pizarra Math`): ecuaciones, ejes y curvas estilo 3Blue1Brown.
+                - **ISO** (`Isométrico Dark`): arquitectura y sistemas estilo Fern.
+                - **KEY** (`Keynote Minimal`): lanzamientos y producto minimalista.
+                - **LEM** (`Dossier Noir`): misterio, historia o investigación profunda estilo LEMMiNO.
+                - **BRC** (`Plano Técnico`): ingeniería, hardware o procesos en blueprint estilo Branch Education.
+                - **MAP** (`Mapa Editorial`): geopolítica, rutas o cronologías estilo Johnny Harris.
+                - **CRD** (`Tarjetas Limpias`): productividad y aprendizajes en tarjetas estilo Ali Abdaal.
+                - **CLI** (`Terminal Rápida`): programación o resúmenes en 100 s estilo Fireship.
+                - **GLD** (`Oro Cinematográfico`): negocios, estrategia y biografías estilo MagnatesMedia.
+                - **PLY** (`Geometría Limpia`): análisis económico/social limpio estilo PolyMatter.
+                - **NEO** (`Ciber Neón`): tecnología, IA y futuro estilo ColdFusion.
+
+                Entrega siempre:
+                1. **Estilo recomendado** (código + motivo en 1 línea) y **personalidad de movimiento** (Corporativo, Premium, Juguetón o Enérgico).
+                2. **Formato y duración objetivo** (`9:16 Shorts` o `16:9 YouTube`).
+                3. **Guion por escenas** en tabla: `Escena | Duración (s) | Titular | Visual / Prop | Voz en off natural | Subtítulo corto`.
+                4. **Nota de ritmo:** abre con un gancho de ≤ 3 s, alterna plano/zoom y cierra con una idea memorable.
+                *Compatible directo con Estudio → Vídeo (MP4 nativo offline) y exportación HTML5/Canvas interactiva.*
             """.trimIndent(),
         ),
     )

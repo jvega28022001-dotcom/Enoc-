@@ -9,6 +9,8 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -25,6 +27,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.outlined.Article
 import androidx.compose.material.icons.outlined.BookmarkAdd
+import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.CheckBox
 import androidx.compose.material.icons.outlined.CheckBoxOutlineBlank
 import androidx.compose.material.icons.outlined.ContentCopy
@@ -40,6 +43,7 @@ import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -496,6 +500,7 @@ private fun Triad3x3Diagram(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun LocalTriadTaskComposerCard(
     title: String,
@@ -514,9 +519,25 @@ private fun LocalTriadTaskComposerCard(
     onQueueTask: () -> Unit,
     onRunNowTask: () -> Unit,
 ) {
-    val canSubmit = (title.isNotBlank() || instruction.isNotBlank()) &&
-        (useProjects || useLibrary || useWikipedia || useInstructions) &&
-        !isRunning
+    val hasText = title.isNotBlank() || instruction.isNotBlank()
+    val hasSource = useProjects || useLibrary || useWikipedia || useInstructions
+    val canQueue = hasText && hasSource
+    val canRunNow = hasText && hasSource && !isRunning
+    val chipColors = FilterChipDefaults.filterChipColors(
+        selectedContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.22f),
+        selectedLabelColor = MaterialTheme.colorScheme.primary,
+        selectedLeadingIconColor = MaterialTheme.colorScheme.primary,
+    )
+    val selectedBorder = FilterChipDefaults.filterChipBorder(
+        enabled = true,
+        selected = true,
+        selectedBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.7f),
+        selectedBorderWidth = 1.dp,
+    )
+    val unselectedBorder = FilterChipDefaults.filterChipBorder(
+        enabled = true,
+        selected = false,
+    )
 
     Surface(
         shape = RoundedCornerShape(16.dp),
@@ -555,63 +576,98 @@ private fun LocalTriadTaskComposerCard(
                     .testTag("triad_task_instruction_input"),
             )
             Text(
-                text = "Referencia en o de:",
+                text = "Fuentes locales activas:",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.secondary,
             )
-            Row(
-                modifier = Modifier.horizontalScroll(rememberScrollState()),
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 FilterChip(
                     selected = useProjects,
                     onClick = onToggleProjects,
-                    label = { Text("Proyectos") },
+                    label = { Text("Proyectos", maxLines = 1) },
+                    leadingIcon = if (useProjects) {
+                        { Icon(Icons.Outlined.Check, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                    } else null,
+                    colors = chipColors,
+                    border = if (useProjects) selectedBorder else unselectedBorder,
                     modifier = Modifier.testTag("triad_chip_projects"),
                 )
                 FilterChip(
                     selected = useLibrary,
                     onClick = onToggleLibrary,
-                    label = { Text("Biblioteca Viva") },
+                    label = { Text("Biblioteca Viva", maxLines = 1) },
+                    leadingIcon = if (useLibrary) {
+                        { Icon(Icons.Outlined.Check, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                    } else null,
+                    colors = chipColors,
+                    border = if (useLibrary) selectedBorder else unselectedBorder,
                     modifier = Modifier.testTag("triad_chip_library"),
                 )
                 FilterChip(
                     selected = useWikipedia,
                     onClick = onToggleWikipedia,
-                    label = { Text("Wikipedia") },
+                    label = { Text("Wikipedia", maxLines = 1) },
+                    leadingIcon = if (useWikipedia) {
+                        { Icon(Icons.Outlined.Check, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                    } else null,
+                    colors = chipColors,
+                    border = if (useWikipedia) selectedBorder else unselectedBorder,
                     modifier = Modifier.testTag("triad_chip_wikipedia"),
                 )
                 FilterChip(
                     selected = useInstructions,
                     onClick = onToggleInstructions,
-                    label = { Text("Instrucciones") },
+                    label = { Text("Instrucciones", maxLines = 1) },
+                    leadingIcon = if (useInstructions) {
+                        { Icon(Icons.Outlined.Check, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                    } else null,
+                    colors = chipColors,
+                    border = if (useInstructions) selectedBorder else unselectedBorder,
                     modifier = Modifier.testTag("triad_chip_instructions"),
+                )
+            }
+            if (!canRunNow) {
+                val hint = when {
+                    !hasText -> "Escribe un título o una instrucción arriba para activar los botones."
+                    !hasSource -> "Activa al menos una fuente local (Proyectos, Biblioteca, Wikipedia o Instrucciones)."
+                    else -> "Hay una tarea ejecutándose; puedes encolar esta tarea para la próxima ronda."
+                }
+                Text(
+                    text = hint,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (!hasSource && hasText) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.secondary,
                 )
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(
                     onClick = onQueueTask,
-                    enabled = canSubmit,
+                    enabled = canQueue,
                     shape = RoundedCornerShape(12.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
                     modifier = Modifier
-                        .weight(1f)
+                        .weight(0.85f)
                         .testTag("triad_queue_task_button"),
                 ) {
                     Icon(Icons.Outlined.Schedule, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Encolar 24/7", maxLines = 1)
+                    Spacer(Modifier.width(4.dp))
+                    Text("Encolar", maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 Button(
                     onClick = onRunNowTask,
-                    enabled = canSubmit,
+                    enabled = canRunNow,
                     shape = RoundedCornerShape(12.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
                     modifier = Modifier
-                        .weight(1f)
+                        .weight(1.35f)
                         .testTag("triad_run_now_task_button"),
                 ) {
                     Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Crear y ejecutar", maxLines = 1)
+                    Spacer(Modifier.width(4.dp))
+                    Text("Crear y ejecutar", maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
         }

@@ -691,6 +691,7 @@ object StickmanVideoExporter {
                     putText("guion.txt", fullScript)
                     putText("subtitulos.srt", srt)
                     putText("prompts_flujo_a.md", promptsMd)
+                    putText("explainer_player.html", ExplainerHtmlExporter.buildHtmlDocument(project))
                 }
                 Result.success(zipFile)
             } catch (e: Exception) {
