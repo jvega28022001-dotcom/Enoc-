@@ -5,27 +5,22 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
-import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
@@ -40,16 +35,20 @@ import androidx.compose.material.icons.outlined.Insights
 import androidx.compose.material.icons.outlined.MenuBook
 import androidx.compose.material.icons.outlined.Psychology
 import androidx.compose.material.icons.outlined.TaskAlt
+import androidx.compose.material.icons.rounded.Menu
+import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationRail
-import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -62,7 +61,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -70,7 +68,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.credentials.CredentialManager
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
@@ -78,6 +75,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import com.example.core.EnocNavDestination
 import com.example.core.LocalPreferences
 import com.example.core.NotificationHelper
 import com.example.core.PreferencesManager
@@ -88,10 +86,13 @@ import com.example.core.signOut
 import com.example.data.ApiConnectorClient
 import com.example.data.EnocAiService
 import com.example.data.EnocRepository
+import com.example.data.UiState
 import com.example.i18n.AppLanguage
 import com.example.i18n.LocalAppStrings
 import com.example.i18n.stringsFor
+import com.example.ui.components.EnocNavigationDrawer
 import com.example.ui.components.ProjectPermissionDialog
+import com.example.ui.components.SentinelActionDialog
 import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.BiometricLockOverlay
 import com.example.ui.screens.ChatScreen
@@ -113,13 +114,14 @@ enum class EnocTab(
     val route: String,
     val selectedIcon: ImageVector,
     val unselectedIcon: ImageVector,
+    val navDestination: EnocNavDestination,
 ) {
-    CHAT("chat", Icons.Filled.AutoAwesome, Icons.Outlined.AutoAwesome),
-    PROJECTS("projects", Icons.Filled.FolderSpecial, Icons.Outlined.FolderSpecial),
-    LIBRARY("library", Icons.Filled.MenuBook, Icons.Outlined.MenuBook),
-    TASKS("tasks", Icons.Filled.TaskAlt, Icons.Outlined.TaskAlt),
-    MEMORY("memory", Icons.Filled.Psychology, Icons.Outlined.Psychology),
-    PANEL("panel", Icons.Filled.Insights, Icons.Outlined.Insights),
+    CHAT("chat", Icons.Filled.AutoAwesome, Icons.Outlined.AutoAwesome, EnocNavDestination.CHAT),
+    PROJECTS("projects", Icons.Filled.FolderSpecial, Icons.Outlined.FolderSpecial, EnocNavDestination.PROJECTS),
+    LIBRARY("library", Icons.Filled.MenuBook, Icons.Outlined.MenuBook, EnocNavDestination.LIBRARY),
+    TASKS("tasks", Icons.Filled.TaskAlt, Icons.Outlined.TaskAlt, EnocNavDestination.TASKS),
+    MEMORY("memory", Icons.Filled.Psychology, Icons.Outlined.Psychology, EnocNavDestination.MEMORY),
+    PANEL("panel", Icons.Filled.Insights, Icons.Outlined.Insights, EnocNavDestination.PANEL),
 }
 
 class MainActivity : FragmentActivity() {
@@ -213,6 +215,7 @@ private fun EnocAuthenticatedShell(
     onSignOut: () -> Unit,
 ) {
     val strings = LocalAppStrings.current
+    val scope = rememberCoroutineScope()
     val viewModel: EnocViewModel = viewModel(
         key = userId,
         factory = viewModelFactory {
@@ -233,10 +236,35 @@ private fun EnocAuthenticatedShell(
     )
 
     var selectedTab by rememberSaveable { mutableStateOf(EnocTab.CHAT) }
+    var requestedTasksSubTab by remember { mutableStateOf<Int?>(null) }
+    var expandArchivedInDrawer by remember { mutableStateOf(false) }
+
+    val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     val snackbarHostState = remember { SnackbarHostState() }
+
     val snackbarMsg by viewModel.snackbarMessage.collectAsStateWithLifecycle()
     val pendingProposal by viewModel.pendingProjectProposal.collectAsStateWithLifecycle()
     val isExecutingProposal by viewModel.isExecutingProjectAction.collectAsStateWithLifecycle()
+    val pendingSentinelAction by viewModel.pendingSentinelAction.collectAsStateWithLifecycle()
+    val navRequest by viewModel.navRequest.collectAsStateWithLifecycle()
+
+    val conversationsUi by viewModel.conversationsState.collectAsStateWithLifecycle()
+    val archivedChatIds by viewModel.archivedChatIds.collectAsStateWithLifecycle()
+    val chatUi by viewModel.chatUiState.collectAsStateWithLifecycle()
+    val projectPagesUi by viewModel.projectPagesState.collectAsStateWithLifecycle()
+    val libraryUi by viewModel.libraryState.collectAsStateWithLifecycle()
+    val tasksUi by viewModel.tasksState.collectAsStateWithLifecycle()
+    val triadState by viewModel.localTriadQueueState.collectAsStateWithLifecycle()
+    val memoriesUi by viewModel.memoriesState.collectAsStateWithLifecycle()
+    val skillsState by viewModel.skillsState.collectAsStateWithLifecycle()
+
+    val conversations = (conversationsUi as? UiState.Success)?.data.orEmpty()
+    val projectCount = (projectPagesUi as? UiState.Success)?.data.orEmpty().size
+    val libraryCount = (libraryUi as? UiState.Success)?.data.orEmpty().count { it.enabledForAi }
+    val tasksCount = (tasksUi as? UiState.Success)?.data.orEmpty().size
+    val triadPendingCount = triadState.pendingTasks.size
+    val memoryAndSkillsCount = (memoriesUi as? UiState.Success)?.data.orEmpty().count { it.active } +
+        skillsState.installedSkills.count { it.active }
 
     LaunchedEffect(snackbarMsg) {
         snackbarMsg?.let { msg ->
@@ -245,8 +273,31 @@ private fun EnocAuthenticatedShell(
         }
     }
 
-    // Hardware back from any secondary tab returns to Chat
-    BackHandler(enabled = selectedTab != EnocTab.CHAT) {
+    LaunchedEffect(navRequest) {
+        val req = navRequest ?: return@LaunchedEffect
+        selectedTab = when (req.destination) {
+            EnocNavDestination.CHAT -> EnocTab.CHAT
+            EnocNavDestination.PROJECTS -> EnocTab.PROJECTS
+            EnocNavDestination.LIBRARY -> EnocTab.LIBRARY
+            EnocNavDestination.TASKS -> EnocTab.TASKS
+            EnocNavDestination.MEMORY -> EnocTab.MEMORY
+            EnocNavDestination.PANEL -> EnocTab.PANEL
+        }
+        if (req.tasksSubTab != null) {
+            requestedTasksSubTab = req.tasksSubTab
+        }
+        if (req.openArchivedChats) {
+            expandArchivedInDrawer = true
+            drawerState.open()
+        }
+        viewModel.consumeNavRequest()
+    }
+
+    // Back closes drawer first, then returns from secondary tabs to Chat
+    BackHandler(enabled = drawerState.isOpen) {
+        scope.launch { drawerState.close() }
+    }
+    BackHandler(enabled = !drawerState.isOpen && selectedTab != EnocTab.CHAT) {
         selectedTab = EnocTab.CHAT
     }
 
@@ -262,124 +313,141 @@ private fun EnocAuthenticatedShell(
     val density = LocalDensity.current
     val isImeVisible = WindowInsets.ime.getBottom(density) > 0
 
-    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-        val useNavRail = maxWidth >= 600.dp
-
+    ModalNavigationDrawer(
+        drawerState = drawerState,
+        gesturesEnabled = true,
+        drawerContent = {
+            EnocNavigationDrawer(
+                activeDestination = selectedTab.navDestination,
+                conversations = conversations,
+                archivedChatIds = archivedChatIds,
+                activeConversationId = chatUi.activeConversationId,
+                projectCount = projectCount,
+                libraryCount = libraryCount,
+                tasksCount = tasksCount,
+                triadPendingCount = triadPendingCount,
+                memoryAndSkillsCount = memoryAndSkillsCount,
+                userDisplayName = userDisplayName,
+                userEmail = userEmail,
+                expandArchivedInitially = expandArchivedInDrawer,
+                onConsumeExpandArchived = { expandArchivedInDrawer = false },
+                onNavigate = { destination, subTab ->
+                    selectedTab = when (destination) {
+                        EnocNavDestination.CHAT -> EnocTab.CHAT
+                        EnocNavDestination.PROJECTS -> EnocTab.PROJECTS
+                        EnocNavDestination.LIBRARY -> EnocTab.LIBRARY
+                        EnocNavDestination.TASKS -> EnocTab.TASKS
+                        EnocNavDestination.MEMORY -> EnocTab.MEMORY
+                        EnocNavDestination.PANEL -> EnocTab.PANEL
+                    }
+                    if (subTab != null) {
+                        requestedTasksSubTab = subTab
+                    }
+                    scope.launch { drawerState.close() }
+                },
+                onSelectConversation = { convId ->
+                    viewModel.selectConversation(convId)
+                    selectedTab = EnocTab.CHAT
+                    scope.launch { drawerState.close() }
+                },
+                onNewChat = {
+                    viewModel.startNewChat()
+                    selectedTab = EnocTab.CHAT
+                    scope.launch { drawerState.close() }
+                },
+                onTogglePin = { viewModel.togglePinConversation(it) },
+                onArchiveConversation = { viewModel.archiveConversation(it) },
+                onUnarchiveConversation = { viewModel.unarchiveConversation(it) },
+                onDeleteConversation = { viewModel.deleteConversation(it) },
+            )
+        },
+    ) {
         Scaffold(
             contentWindowInsets = WindowInsets.safeDrawing,
             snackbarHost = { SnackbarHost(snackbarHostState) },
-            bottomBar = {
-                if (!useNavRail && !isImeVisible) {
-                    Surface(
-                        color = MaterialTheme.colorScheme.surface,
-                        tonalElevation = 2.dp,
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .windowInsetsPadding(WindowInsets.navigationBars),
-                        ) {
-                            HorizontalDivider(
-                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
-                                thickness = 0.5.dp,
-                            )
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(min = 60.dp)
-                                    .padding(horizontal = 2.dp, vertical = 4.dp),
-                                horizontalArrangement = Arrangement.SpaceEvenly,
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                EnocTab.entries.forEach { tab ->
-                                    val selected = selectedTab == tab
-                                    val tint = if (selected) {
-                                        MaterialTheme.colorScheme.primary
-                                    } else {
-                                        MaterialTheme.colorScheme.secondary.copy(alpha = 0.72f)
-                                    }
-                                    Column(
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .heightIn(min = 52.dp)
-                                            .clip(RoundedCornerShape(12.dp))
-                                            .clickable { selectedTab = tab }
-                                            .testTag("nav_${tab.route}"),
-                                        horizontalAlignment = Alignment.CenterHorizontally,
-                                        verticalArrangement = Arrangement.Center,
-                                    ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .width(42.dp)
-                                                .height(26.dp)
-                                                .clip(RoundedCornerShape(13.dp))
-                                                .background(
-                                                    if (selected) {
-                                                        MaterialTheme.colorScheme.primaryContainer
-                                                    } else {
-                                                        MaterialTheme.colorScheme.surface.copy(alpha = 0f)
-                                                    }
-                                                ),
-                                            contentAlignment = Alignment.Center,
-                                        ) {
-                                            Icon(
-                                                imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
-                                                contentDescription = labelFor(tab),
-                                                tint = tint,
-                                                modifier = Modifier.size(20.dp),
-                                            )
-                                        }
-                                        Text(
-                                            text = labelFor(tab),
-                                            color = tint,
-                                            style = MaterialTheme.typography.labelSmall.copy(
-                                                fontSize = 8.5.sp,
-                                                letterSpacing = (-0.3).sp,
-                                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                                            ),
-                                            maxLines = 1,
-                                            softWrap = false,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.padding(horizontal = 2.dp),
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            },
         ) { innerPadding ->
-            Row(
+            Column(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(innerPadding)
-                    .consumeWindowInsets(innerPadding),
+                    .consumeWindowInsets(innerPadding)
+                    .background(MaterialTheme.colorScheme.background),
             ) {
-                if (useNavRail) {
-                    NavigationRail(
-                        containerColor = MaterialTheme.colorScheme.surface,
-                        modifier = Modifier.fillMaxHeight(),
+                // Minimal ChatGPT-style top bar with ≡ button for all secondary sections
+                if (selectedTab != EnocTab.CHAT) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.surface,
+                        modifier = Modifier.fillMaxWidth(),
                     ) {
-                        EnocTab.entries.forEach { tab ->
-                            val selected = selectedTab == tab
-                            NavigationRailItem(
-                                selected = selected,
-                                onClick = { selectedTab = tab },
-                                icon = {
-                                    Icon(
-                                        imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
-                                        contentDescription = labelFor(tab),
+                        Column {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 52.dp)
+                                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.weight(1f),
+                                ) {
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                        border = BorderStroke(
+                                            0.65.dp,
+                                            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f),
+                                        ),
+                                        modifier = Modifier.size(48.dp),
+                                    ) {
+                                        IconButton(
+                                            onClick = { scope.launch { drawerState.open() } },
+                                            modifier = Modifier.testTag("open_menu_drawer_button"),
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Menu,
+                                                contentDescription = "Abrir menú",
+                                                tint = MaterialTheme.colorScheme.onSurface,
+                                                modifier = Modifier.size(22.dp),
+                                            )
+                                        }
+                                    }
+                                    Text(
+                                        text = labelFor(selectedTab),
+                                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
                                     )
-                                },
-                                label = { Text(labelFor(tab), maxLines = 1) },
-                                modifier = Modifier.testTag("nav_${tab.route}"),
+                                }
+                                TextButton(
+                                    onClick = { selectedTab = EnocTab.CHAT },
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("return_to_chat_button"),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.AutoAwesome,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                    Text(
+                                        text = " Chat",
+                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                    )
+                                }
+                            }
+                            HorizontalDivider(
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
+                                thickness = 0.6.dp,
                             )
                         }
                     }
                 }
 
-                Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
+                Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                     AnimatedContent(
                         targetState = selectedTab,
                         transitionSpec = {
@@ -394,6 +462,8 @@ private fun EnocAuthenticatedShell(
                                 viewModel = viewModel,
                                 currentLanguage = localPrefs.language,
                                 isImeVisible = isImeVisible,
+                                onOpenDrawer = { scope.launch { drawerState.open() } },
+                                archivedChatIds = archivedChatIds,
                             )
                             EnocTab.PROJECTS -> ProjectsScreen(
                                 viewModel = viewModel,
@@ -406,6 +476,8 @@ private fun EnocAuthenticatedShell(
                                 viewModel = viewModel,
                                 currentLanguage = localPrefs.language,
                                 notificationsEnabled = localPrefs.notificationsEnabled,
+                                initialSubTab = requestedTasksSubTab,
+                                onConsumeInitialSubTab = { requestedTasksSubTab = null },
                             )
                             EnocTab.MEMORY -> MemoryScreen(
                                 viewModel = viewModel,
@@ -436,6 +508,15 @@ private fun EnocAuthenticatedShell(
             isExecuting = isExecutingProposal,
             onAccept = { viewModel.acceptPendingProjectProposal(localPrefs.language) },
             onDeny = { viewModel.denyPendingProjectProposal() },
+        )
+    }
+
+    // Global Sentinel Action Dialog whenever Enoc proposes a task, offline Triad job, API connector, or Notion setup from Chat
+    pendingSentinelAction?.let { proposal ->
+        SentinelActionDialog(
+            proposal = proposal,
+            onAccept = { viewModel.acceptPendingSentinelAction(localPrefs.language) },
+            onDeny = { viewModel.denyPendingSentinelAction() },
         )
     }
 }

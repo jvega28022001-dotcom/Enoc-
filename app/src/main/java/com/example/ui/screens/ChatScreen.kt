@@ -45,13 +45,17 @@ import androidx.compose.material.icons.outlined.FolderZip
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.MenuBook
+import androidx.compose.material.icons.outlined.Movie
+import androidx.compose.material.icons.outlined.MusicNote
 import androidx.compose.material.icons.outlined.PictureAsPdf
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Slideshow
 import androidx.compose.material.icons.outlined.Stop
 import androidx.compose.material.icons.outlined.Terminal
 import androidx.compose.material.icons.outlined.VolumeUp
+import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -116,6 +120,8 @@ fun ChatScreen(
     viewModel: EnocViewModel,
     currentLanguage: AppLanguage,
     isImeVisible: Boolean = false,
+    onOpenDrawer: () -> Unit = {},
+    archivedChatIds: Set<String> = emptySet(),
 ) {
     val strings = LocalAppStrings.current
     val context = LocalContext.current
@@ -306,16 +312,23 @@ fun ChatScreen(
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                         modifier = Modifier.weight(1f),
                     ) {
-                        IconButton(
-                            onClick = { showHistorySheet = true },
-                            modifier = Modifier.testTag("chat_history_button"),
+                        Surface(
+                            shape = androidx.compose.foundation.shape.CircleShape,
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            border = BorderStroke(0.65.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
+                            modifier = Modifier.size(48.dp),
                         ) {
-                            Icon(
-                                imageVector = Icons.Outlined.History,
-                                contentDescription = strings.conversationsTitle,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(21.dp),
-                            )
+                            IconButton(
+                                onClick = onOpenDrawer,
+                                modifier = Modifier.testTag("open_menu_drawer_button"),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Menu,
+                                    contentDescription = "Abrir menú",
+                                    tint = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.size(22.dp),
+                                )
+                            }
                         }
                         EnocEmblem(size = 28.dp)
                         Spacer(Modifier.width(6.dp))
@@ -1023,7 +1036,7 @@ fun ChatScreen(
             containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
         ) {
             ConversationHistorySheet(
-                conversations = conversations,
+                conversations = conversations.filterNot { it.id in archivedChatIds },
                 activeId = chatUi.activeConversationId,
                 onSelect = { convId ->
                     viewModel.selectConversation(convId)
@@ -1119,10 +1132,28 @@ private fun CopilotWelcomeCanvas(
     val suggestions = remember {
         listOf(
             CopilotSuggestion(
-                icon = Icons.Outlined.Language,
-                title = "Deep Research",
-                subtitle = "Investigación real gratuita",
-                prompt = "/deep Tendencias clave de IA agentiva en 2026 con fuentes verificables",
+                icon = Icons.Outlined.Movie,
+                title = "Crear video",
+                subtitle = "MP4 + HTML5 en el chat",
+                prompt = "/video Explica en 25 segundos qué es la disciplina diaria con estilo Vox",
+            ),
+            CopilotSuggestion(
+                icon = Icons.Outlined.VolumeUp,
+                title = "Voz / Audio",
+                subtitle = "Narración .m4a directa",
+                prompt = "/voz Bienvenido a Enoc. Hoy organizaremos tus proyectos, tareas y recursos paso a paso.",
+            ),
+            CopilotSuggestion(
+                icon = Icons.Outlined.MusicNote,
+                title = "Música .m4a",
+                subtitle = "Pista instrumental local",
+                prompt = "/musica Música lo-fi tranquila y cálida para concentrarse al estudiar",
+            ),
+            CopilotSuggestion(
+                icon = Icons.Outlined.Schedule,
+                title = "Tarea offline",
+                subtitle = "Cola Tríada Local 3×3",
+                prompt = "Programa una tarea para la Tríada offline: resumir mis notas clave de Proyectos",
             ),
             CopilotSuggestion(
                 icon = Icons.Outlined.PictureAsPdf,
@@ -1135,12 +1166,6 @@ private fun CopilotWelcomeCanvas(
                 title = "Paquete ZIP",
                 subtitle = "Plantilla multiarchivo",
                 prompt = "/zip Crea una plantilla de proyecto de investigación con README, guía y checklist",
-            ),
-            CopilotSuggestion(
-                icon = Icons.Outlined.AutoAwesome,
-                title = "Imagen IA",
-                subtitle = "Crear o editar arte",
-                prompt = "/imagen Ilustración editorial minimalista en negro carbón, gris y blanco sobre biblioteca futurista",
             ),
         )
     }

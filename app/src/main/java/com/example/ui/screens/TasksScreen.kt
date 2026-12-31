@@ -99,6 +99,8 @@ fun TasksScreen(
     viewModel: EnocViewModel,
     currentLanguage: AppLanguage,
     notificationsEnabled: Boolean,
+    initialSubTab: Int? = null,
+    onConsumeInitialSubTab: () -> Unit = {},
 ) {
     val strings = LocalAppStrings.current
     val context = LocalContext.current
@@ -120,6 +122,12 @@ fun TasksScreen(
     val logs = (auditUi as? UiState.Success)?.data.orEmpty()
 
     var selectedTab by remember { mutableIntStateOf(0) }
+    LaunchedEffect(initialSubTab) {
+        if (initialSubTab != null && initialSubTab in 0..6) {
+            selectedTab = initialSubTab
+            onConsumeInitialSubTab()
+        }
+    }
     var showNewTaskDialog by remember { mutableStateOf(false) }
     var showNewConnectorDialog by remember { mutableStateOf(false) }
     var showApiCatalog by remember { mutableStateOf(false) }

@@ -6,9 +6,14 @@ import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.core.ArtifactGenerator
+import com.example.core.ArtifactKind
 import com.example.core.AttachmentKind
 import com.example.core.ChatAttachment
+import com.example.core.ChatAutoAction
 import com.example.core.DocumentExtractor
+import com.example.core.EnocChatOrchestrator
+import com.example.core.EnocNavDestination
+import com.example.core.EnocNavRequest
 import com.example.core.GeneratedArtifact
 import com.example.core.LocalPreferences
 import com.example.core.LocalTriadScheduler
@@ -19,14 +24,21 @@ import com.example.core.PiiPrivacyShield
 import com.example.core.PreferencesManager
 import com.example.core.ProjectAttachmentMeta
 import com.example.core.ProjectMediaStore
+import com.example.core.SentinelActionKind
+import com.example.core.SentinelActionProposal
 import com.example.core.SlideDeckItem
 import com.example.core.StructuredJsonValidator
 import com.example.core.TaskExecutionHeader
 import com.example.core.TaskScheduler
 import com.example.core.TriadOrchestrationMode
+import com.example.data.ArchivedChatsStore
+import com.example.video.EnocMusicGenerator
+import com.example.video.EnocVoiceCatalog
+import com.example.video.ExplainerHtmlExporter
 import com.example.video.StickmanProject
 import com.example.video.StickmanScriptPlanner
 import com.example.video.StickmanStyle
+import com.example.video.StickmanVideoExporter
 import com.example.video.VideoAspectRatio
 import com.example.data.AdkWorkflowPattern
 import com.example.data.AgenticApiCatalogState
@@ -195,6 +207,15 @@ class EnocViewModel(
 
     private val _artifacts = MutableStateFlow<List<GeneratedArtifact>>(emptyList())
     val artifacts: StateFlow<List<GeneratedArtifact>> = _artifacts.asStateFlow()
+
+    private val archivedChatsStore = ArchivedChatsStore(appContext)
+    val archivedChatIds: StateFlow<Set<String>> = archivedChatsStore.archivedIds
+
+    private val _pendingSentinelAction = MutableStateFlow<SentinelActionProposal?>(null)
+    val pendingSentinelAction: StateFlow<SentinelActionProposal?> = _pendingSentinelAction.asStateFlow()
+
+    private val _navRequest = MutableStateFlow<EnocNavRequest?>(null)
+    val navRequest: StateFlow<EnocNavRequest?> = _navRequest.asStateFlow()
 
     private val prefsManager = PreferencesManager(appContext)
     val localPreferences: StateFlow<LocalPreferences> = prefsManager.preferencesFlow
@@ -1537,6 +1558,26 @@ class EnocViewModel(
         val hasAnyLocalSource = cachedProjects.isNotEmpty() || cachedLibrary.isNotEmpty() || (wikiEnabled && wikiHasArticles)
         val useOfflineLocalTriad = !isOnline && hasAnyLocalSource
 
+        // Autonomous Chat Orchestrator: handles navigation, Sentinel proposals (tasks, offline Triad,
+        // API connectors, Notion), honest capability reports, and direct in-chat video/voice/music.
+        if (!isExplicitProjectWorkspaceCommand(trimmed)) {
+            val autoAction = EnocChatOrchestrator.detectAction(
+                rawPrompt = trimmed,
+                catalogEntries = apiCatalogState.value.entries,
+                activeConversationId = _chatUiState.value.activeConversationId,
+                isOnline = isOnline,
+            )
+            if (autoAction !is ChatAutoAction.None) {
+                handleAutoChatAction(
+                    action = autoAction,
+                    rawPrompt = trimmed,
+                    isOnline = isOnline,
+                    language = language,
+                )
+                return
+            }
+        }
+
         if (!isOnline && !useOfflineLocalTriad && !isExplicitProjectWorkspaceCommand(trimmed)) {
             _chatUiState.value = _chatUiState.value.copy(
                 errorMessage = "Sin conexión a Internet y sin fuentes locales cargadas. Descarga paquetes en Memoria → Wikipedia o guarda documentos en Proyectos/Biblioteca para activar la Tríada Local offline.",
@@ -1928,7 +1969,22 @@ class EnocViewModel(
                                 "Diseña una presentación ejecutiva lista para exportar a PowerPoint (.pptx). Usa encabezados `## Título de la diapositiva` (entre 5 y 8 diapositivas) y de 3 a 5 viñetas cortas `- ` por diapositiva, sobre: ${piiRes.sanitizedText}"
                             else -> piiRes.sanitizedText
                         }
-                        val contextPrefix = listOf(harnessNote, graphNote).filter { it.isNotBlank() }.joinToString("\n")
+                        val awarenessNote = EnocChatOrchestrator.buildAwarenessContext(
+                            projectCount = cachedProjects.size,
+                            enabledLibraryCount = cachedLibrary.size,
+                            pendingTasksCount = (tasksState.value as? UiState.Success)?.data.orEmpty()
+                                .count { it.status == TaskStatus.PENDING.name || it.status == TaskStatus.AWAITING_APPROVAL.name },
+                            localTriadPending = localTriadQueueState.value.pendingTasks.size,
+                            localWikiArticles = localWikiStore.state.value.totalArticles,
+                            activeMemoriesCount = activeMemories.size,
+                            activeSkills = skillsStore.state.value.installedSkills.filter { it.active },
+                            connectorsCount = (connectorsState.value as? UiState.Success)?.data.orEmpty().size,
+                            notionConnected = _notionState.value.isConfigured,
+                            notionPermissionLabel = _notionState.value.permissionLevel.labelEs,
+                            archivedChatsCount = archivedChatIds.value.size,
+                            isOnline = isOnline,
+                        )
+                        val contextPrefix = listOf(awarenessNote, harnessNote, graphNote).filter { it.isNotBlank() }.joinToString("\n")
                         val augmentedPrompt = if (contextPrefix.isNotBlank()) {
                             "$contextPrefix\n\n$basePrompt"
                         } else {
@@ -2352,12 +2408,435 @@ class EnocViewModel(
         }
     }
 
+    fun archiveConversation(convId: String) {
+        archivedChatsStore.archive(convId)
+        if (_chatUiState.value.activeConversationId == convId) {
+            startNewChat()
+        }
+        showMessage("Conversación movida a Chats Archivados")
+    }
+
+    fun unarchiveConversation(convId: String) {
+        archivedChatsStore.unarchive(convId)
+        showMessage("Conversación restaurada al historial")
+    }
+
+    fun consumeNavRequest() {
+        _navRequest.value = null
+    }
+
+    fun requestNavigation(request: EnocNavRequest) {
+        _navRequest.value = request
+    }
+
     fun deleteConversation(convId: String) {
         viewModelScope.launch {
+            archivedChatsStore.removeDeleted(convId)
             if (_chatUiState.value.activeConversationId == convId) {
                 startNewChat()
             }
             repository.deleteConversation(currentUserId, convId)
+        }
+    }
+
+    private fun emitSentinelActionNotification(proposal: SentinelActionProposal) {
+        if (!localPreferences.value.notificationsEnabled) return
+        NotificationHelper.showNotification(
+            context = appContext,
+            channelId = NotificationHelper.CHANNEL_SENTINEL,
+            notificationId = proposal.id.hashCode(),
+            title = "Sentinel · ${proposal.kind.labelEs}",
+            body = "${proposal.title} — Pulsa Aceptar o Denegar en Enoc.".take(200),
+        )
+    }
+
+    fun acceptPendingSentinelAction(language: AppLanguage) {
+        val proposal = _pendingSentinelAction.value ?: return
+        _pendingSentinelAction.value = null
+        viewModelScope.launch {
+            when (proposal.kind) {
+                SentinelActionKind.CREATE_PERSISTENT_TASK -> {
+                    createPersistentTask(
+                        title = proposal.title,
+                        instruction = proposal.instruction,
+                        taskType = proposal.taskType,
+                        recurrence = proposal.recurrence,
+                        priority = proposal.priority,
+                        requiresApproval = true,
+                        delayMinutes = proposal.delayMinutes,
+                    )
+                    repository.addAuditLog(
+                        userId = currentUserId,
+                        actionType = "SENTINEL_CHAT",
+                        summary = "Aprobada tarea persistente: ${proposal.title}",
+                        status = "APPROVED",
+                    )
+                    showMessage("Tarea persistente aprobada y programada")
+                }
+                SentinelActionKind.CREATE_LOCAL_TRIAD_TASK -> {
+                    addLocalTriadTask(
+                        title = proposal.title,
+                        instruction = proposal.instruction,
+                        useProjects = true,
+                        useLibrary = true,
+                        useWikipedia = true,
+                        useInstructions = true,
+                        runImmediatelyInApp = false,
+                        language = language,
+                    )
+                    repository.addAuditLog(
+                        userId = currentUserId,
+                        actionType = "SENTINEL_CHAT",
+                        summary = "Encolada tarea Tríada Local offline: ${proposal.title}",
+                        status = "APPROVED",
+                    )
+                    showMessage("Tarea encolada en la Tríada Local (offline)")
+                }
+                SentinelActionKind.ADD_API_CONNECTOR -> {
+                    val catalog = proposal.catalogEntry
+                    if (catalog != null) {
+                        addCatalogApiConnector(catalog)
+                    } else if (proposal.endpointUrl.startsWith("https://")) {
+                        addConnector(
+                            name = proposal.title.removePrefix("Conector HTTPS:").trim().ifBlank { "Conector API" },
+                            endpointUrl = proposal.endpointUrl,
+                            method = proposal.httpMethod,
+                            permission = proposal.connectorPermission,
+                        )
+                    }
+                    repository.addAuditLog(
+                        userId = currentUserId,
+                        actionType = "SENTINEL_CHAT",
+                        summary = "Aprobado conector API desde chat: ${proposal.title}",
+                        status = "APPROVED",
+                    )
+                }
+                SentinelActionKind.OPEN_NOTION_SETUP -> {
+                    repository.addAuditLog(
+                        userId = currentUserId,
+                        actionType = "SENTINEL_CHAT",
+                        summary = "Abierta configuración segura de Notion",
+                        status = "APPROVED",
+                    )
+                    requestNavigation(EnocNavRequest(destination = EnocNavDestination.TASKS, tasksSubTab = 3))
+                }
+            }
+        }
+    }
+
+    fun denyPendingSentinelAction() {
+        val proposal = _pendingSentinelAction.value ?: return
+        _pendingSentinelAction.value = null
+        viewModelScope.launch {
+            repository.addAuditLog(
+                userId = currentUserId,
+                actionType = "SENTINEL_CHAT",
+                summary = "Denegada acción desde chat: ${proposal.title}",
+                status = "DENIED",
+            )
+        }
+        showMessage("Acción denegada por Sentinel")
+    }
+
+    private suspend fun ensureActiveConversationForChat(titleHint: String): String? {
+        val current = _chatUiState.value.activeConversationId
+        if (!current.isNullOrBlank()) return current
+        val effort = _chatUiState.value.effortLevel
+        val cleanTitle = titleHint.replace("\n", " ").trim().take(64).ifBlank { "Enoc Chat" }
+        val created = repository.createConversation(currentUserId, cleanTitle, effort)
+        val newId = created.getOrNull() ?: return null
+        _chatUiState.value = _chatUiState.value.copy(activeConversationId = newId)
+        return newId
+    }
+
+    private fun handleAutoChatAction(
+        action: ChatAutoAction,
+        rawPrompt: String,
+        isOnline: Boolean,
+        language: AppLanguage,
+    ) {
+        viewModelScope.launch {
+            _chatUiState.value = _chatUiState.value.copy(
+                isGenerating = true,
+                isGeneratingImage = false,
+                streamingText = "",
+                errorMessage = null,
+                canRetryLast = false,
+            )
+            val effort = _chatUiState.value.effortLevel
+            try {
+                val convId = ensureActiveConversationForChat(rawPrompt)
+                if (convId != null) {
+                    repository.addMessage(
+                        userId = currentUserId,
+                        convId = convId,
+                        role = "USER",
+                        content = rawPrompt,
+                        usedWebSearch = false,
+                        modelUsed = "",
+                        latencyMs = 0L,
+                        citedSources = emptyList(),
+                        commandUsed = null,
+                        updatedTitle = null,
+                        effortLevel = effort,
+                    )
+                }
+
+                when (action) {
+                    is ChatAutoAction.OpenSection -> {
+                        if (convId != null) {
+                            repository.addMessage(
+                                userId = currentUserId,
+                                convId = convId,
+                                role = "ASSISTANT",
+                                content = action.replyEs,
+                                usedWebSearch = false,
+                                modelUsed = "Enoc · Navegación",
+                                latencyMs = 20L,
+                                citedSources = emptyList(),
+                                commandUsed = null,
+                                updatedTitle = null,
+                                effortLevel = effort,
+                            )
+                        }
+                        _navRequest.value = action.request
+                    }
+                    is ChatAutoAction.RequestSentinelApproval -> {
+                        val proposal = action.proposal.copy(conversationId = convId.orEmpty())
+                        if (convId != null) {
+                            repository.addMessage(
+                                userId = currentUserId,
+                                convId = convId,
+                                role = "ASSISTANT",
+                                content = action.chatNoteEs,
+                                usedWebSearch = false,
+                                modelUsed = "Enoc · Sentinel",
+                                latencyMs = 30L,
+                                citedSources = emptyList(),
+                                commandUsed = null,
+                                updatedTitle = null,
+                                effortLevel = effort,
+                            )
+                        }
+                        _pendingSentinelAction.value = proposal
+                        emitSentinelActionNotification(proposal)
+                    }
+                    is ChatAutoAction.CapabilityReport -> {
+                        if (convId != null) {
+                            repository.addMessage(
+                                userId = currentUserId,
+                                convId = convId,
+                                role = "ASSISTANT",
+                                content = action.reportMarkdown,
+                                usedWebSearch = false,
+                                modelUsed = "Enoc · Informe de capacidades",
+                                latencyMs = 25L,
+                                citedSources = emptyList(),
+                                commandUsed = null,
+                                updatedTitle = null,
+                                effortLevel = effort,
+                            )
+                        }
+                    }
+                    is ChatAutoAction.GenerateVideoInChat -> {
+                        _chatUiState.value = _chatUiState.value.copy(
+                            streamingText = "Planificando guion y escenas para el video…",
+                        )
+                        val startMs = System.currentTimeMillis()
+                        val project = StickmanScriptPlanner.planProject(
+                            rawInput = action.topic,
+                            style = StickmanStyle.EXPLAINER_VOX,
+                            aspectRatio = VideoAspectRatio.PORTRAIT_9_16,
+                            targetDurationSec = action.durationSec,
+                            includeVoiceover = true,
+                            includeSfx = true,
+                            isOnline = isOnline,
+                            aiService = aiService,
+                        )
+                        _chatUiState.value = _chatUiState.value.copy(
+                            streamingText = "Renderizando video MP4 y versión HTML5…",
+                        )
+                        val mp4Res = StickmanVideoExporter.exportToMp4(
+                            context = appContext,
+                            project = project,
+                            previewOnly20s = true,
+                            onProgress = { pct, label ->
+                                _chatUiState.value = _chatUiState.value.copy(
+                                    streamingText = "$label (${(pct * 100).toInt()}%)",
+                                )
+                            },
+                        )
+                        val htmlRes = ExplainerHtmlExporter.exportToHtmlFile(appContext, project)
+                        val targetConv = convId ?: "stickman_studio"
+                        val createdLabels = mutableListOf<String>()
+                        mp4Res.getOrNull()?.let { mp4File ->
+                            val art = ArtifactGenerator.registerExistingFile(
+                                context = appContext,
+                                title = "Video: ${project.title}",
+                                file = mp4File,
+                                mimeType = "video/mp4",
+                                kind = ArtifactKind.VIDEO,
+                                conversationId = targetConv,
+                            )
+                            registerArtifact(art)
+                            createdLabels.add("MP4 (${mp4File.name})")
+                        }
+                        htmlRes.getOrNull()?.let { htmlFile ->
+                            val art = ArtifactGenerator.registerExistingFile(
+                                context = appContext,
+                                title = "HTML5: ${project.title}",
+                                file = htmlFile,
+                                mimeType = "text/html",
+                                kind = ArtifactKind.DOCUMENT,
+                                conversationId = targetConv,
+                            )
+                            registerArtifact(art)
+                            createdLabels.add("HTML5 animado (${htmlFile.name})")
+                        }
+                        val replyText = if (createdLabels.isNotEmpty()) {
+                            "Generé el video **«${project.title}»** (${project.scenes.size} escenas) directamente aquí en el chat:\n" +
+                                createdLabels.joinToString("\n") { "- **$it**" } +
+                                "\n\nPuedes abrirlo, guardarlo o compartirlo en las tarjetas de abajo, o editarlo a fondo en **Menú ≡ → Tareas → Estudio**."
+                        } else {
+                            "No se pudo renderizar el video en este intento (${mp4Res.exceptionOrNull()?.localizedMessage ?: "error desconocido"}). Puedes abrir **Menú ≡ → Tareas → Estudio** para reintentarlo."
+                        }
+                        if (convId != null) {
+                            repository.addMessage(
+                                userId = currentUserId,
+                                convId = convId,
+                                role = "ASSISTANT",
+                                content = replyText,
+                                usedWebSearch = false,
+                                modelUsed = "Enoc · Estudio Video",
+                                latencyMs = System.currentTimeMillis() - startMs,
+                                citedSources = emptyList(),
+                                commandUsed = "/video",
+                                updatedTitle = null,
+                                effortLevel = effort,
+                            )
+                        }
+                    }
+                    is ChatAutoAction.GenerateVoiceInChat -> {
+                        _chatUiState.value = _chatUiState.value.copy(
+                            streamingText = "Grabando narración de voz (.m4a)…",
+                        )
+                        val startMs = System.currentTimeMillis()
+                        val voice = EnocVoiceCatalog.findById("Charon")
+                        val res = EnocVoiceCatalog.exportStandaloneVoiceM4a(
+                            context = appContext,
+                            title = action.title,
+                            script = action.script,
+                            voice = voice,
+                            maxDurationSec = 120,
+                            onProgress = { pct, label ->
+                                _chatUiState.value = _chatUiState.value.copy(
+                                    streamingText = "$label (${(pct * 100).toInt()}%)",
+                                )
+                            },
+                        )
+                        val replyText = res.fold(
+                            onSuccess = { (file, engine) ->
+                                val art = ArtifactGenerator.registerExistingFile(
+                                    context = appContext,
+                                    title = "Audio: ${action.title}",
+                                    file = file,
+                                    mimeType = "audio/mp4",
+                                    kind = ArtifactKind.AUDIO,
+                                    conversationId = convId ?: "stickman_studio",
+                                )
+                                registerArtifact(art)
+                                "Listo, generé la narración **«${action.title}»** (${voice.displayName} · $engine) en formato `.m4a`. Toca la tarjeta de audio aquí abajo para reproducirla, guardarla o compartirla."
+                            },
+                            onFailure = { err ->
+                                "No se pudo generar el audio de voz: ${err.localizedMessage ?: "intenta en Menú ≡ → Tareas → Estudio → Voces"}."
+                            },
+                        )
+                        if (convId != null) {
+                            repository.addMessage(
+                                userId = currentUserId,
+                                convId = convId,
+                                role = "ASSISTANT",
+                                content = replyText,
+                                usedWebSearch = false,
+                                modelUsed = "Enoc · Estudio Voz",
+                                latencyMs = System.currentTimeMillis() - startMs,
+                                citedSources = emptyList(),
+                                commandUsed = "/voz",
+                                updatedTitle = null,
+                                effortLevel = effort,
+                            )
+                        }
+                    }
+                    is ChatAutoAction.GenerateMusicInChat -> {
+                        _chatUiState.value = _chatUiState.value.copy(
+                            streamingText = "Componiendo pista musical (.m4a)…",
+                        )
+                        val startMs = System.currentTimeMillis()
+                        val plan = EnocMusicGenerator.planMusicFromPrompt(
+                            prompt = action.prompt,
+                            durationSec = action.durationSec,
+                            isOnline = isOnline,
+                            aiService = aiService,
+                        )
+                        val res = EnocMusicGenerator.generateMusicM4a(
+                            context = appContext,
+                            plan = plan,
+                            durationSec = action.durationSec,
+                            onProgress = { pct, label ->
+                                _chatUiState.value = _chatUiState.value.copy(
+                                    streamingText = "$label (${(pct * 100).toInt()}%)",
+                                )
+                            },
+                        )
+                        val replyText = res.fold(
+                            onSuccess = { file ->
+                                val art = ArtifactGenerator.registerExistingFile(
+                                    context = appContext,
+                                    title = "Música: ${plan.title}",
+                                    file = file,
+                                    mimeType = "audio/mp4",
+                                    kind = ArtifactKind.AUDIO,
+                                    conversationId = convId ?: "stickman_studio",
+                                )
+                                registerArtifact(art)
+                                "Listo, compuse **«${plan.title}»** (${plan.bpm} BPM · ${plan.mood} · ${action.durationSec} s) en `.m4a`. Toca la tarjeta aquí abajo para escucharla, guardarla o compartirla."
+                            },
+                            onFailure = { err ->
+                                "No se pudo componer la pista musical: ${err.localizedMessage ?: "intenta en Menú ≡ → Tareas → Estudio → Música"}."
+                            },
+                        )
+                        if (convId != null) {
+                            repository.addMessage(
+                                userId = currentUserId,
+                                convId = convId,
+                                role = "ASSISTANT",
+                                content = replyText,
+                                usedWebSearch = false,
+                                modelUsed = "Enoc · Estudio Música",
+                                latencyMs = System.currentTimeMillis() - startMs,
+                                citedSources = emptyList(),
+                                commandUsed = "/musica",
+                                updatedTitle = null,
+                                effortLevel = effort,
+                            )
+                        }
+                    }
+                    ChatAutoAction.None -> Unit
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Auto chat action failed", e)
+                _chatUiState.value = _chatUiState.value.copy(
+                    errorMessage = e.localizedMessage ?: "No se pudo completar la acción desde el chat.",
+                )
+            } finally {
+                _chatUiState.value = _chatUiState.value.copy(
+                    isGenerating = false,
+                    isGeneratingImage = false,
+                    streamingText = "",
+                )
+            }
         }
     }
 
