@@ -13,6 +13,7 @@ enum class SkillSource(val labelEs: String) {
     CANVA_SKILLS("Canva Skills"),
     HYPERFRAMES_SKILLS("HyperFrames · Apache-2.0"),
     ECC_SKILLS("ECC · MIT"),
+    HISTORICAL_RESEARCH("Inv. Histórica"),
     COMMUNITY_MUSE("Muse Hub · MIT"),
     BOOK_TO_SKILL("Documento → Skill"),
     CUSTOM("Propia"),
@@ -1481,6 +1482,267 @@ object BundledEnocSkills {
                 3. **Coste y licencias:** ¿es realmente gratuito y apto para el uso previsto?
                 4. **Plan B si falla:** ¿existe respaldo local o forma simple de revertir?
                 5. **Cómo verificar el éxito:** define 1–3 pruebas concretas para dar la tarea por terminada.
+            """.trimIndent(),
+        ),
+        // ---- 12 Skills Especializadas de Investigación Histórica & Rigor Documental ----
+        EnocSkill(
+            id = "enoc_hist_research_plan",
+            trigger = "/research-plan",
+            name = "Plan de Investigación",
+            category = "Inv. Histórica",
+            description = "Diseña preguntas de investigación, alcance, hipótesis y metodología verificable antes de buscar fuentes.",
+            source = SkillSource.HISTORICAL_RESEARCH,
+            attribution = "Enoc · Investigación Histórica (solo texto · offline)",
+            license = "MIT",
+            compatibility = "agentskills.io · solo texto",
+            markdownBody = """
+                ---
+                name: research-plan
+                category: Inv. Histórica
+                version: 1.0
+                ---
+                # /research-plan — Planificación de investigación
+                - **Alcance:** delimitar tema, época, lugar, personajes y criterios de evidencia.
+                - **Disparadores:** al iniciar un dossier, capítulo o estudio nuevo.
+                - **Entradas:** pregunta central y restricciones (idioma, profundidad, plazo).
+                - **Pasos:** 1) Formula 3–5 subpreguntas comprobables; 2) Clasifica qué fuentes primarias y secundarias se requieren; 3) Define riesgos de sesgo o atribución; 4) Establece el entregable esperado.
+                - **Formato:** Objetivo · Subpreguntas · Fuentes objetivo · Riesgos · Criterios de cierre.
+                - **Límites/Prohibiciones:** No dar conclusiones ni fechas por sentadas antes de consultar fuentes; una skill no concede permisos externos.
+            """.trimIndent(),
+        ),
+        EnocSkill(
+            id = "enoc_hist_source_discovery",
+            trigger = "/source-discovery",
+            name = "Descubrimiento de Fuentes",
+            category = "Inv. Histórica",
+            description = "Mapea repositorios, índices académicos y archivos pertinentes según el tema antes de extraer datos.",
+            source = SkillSource.HISTORICAL_RESEARCH,
+            attribution = "Enoc · Investigación Histórica (solo texto · offline)",
+            license = "MIT",
+            compatibility = "agentskills.io · solo texto",
+            markdownBody = """
+                ---
+                name: source-discovery
+                category: Inv. Histórica
+                version: 1.0
+                ---
+                # /source-discovery — Descubrimiento de fuentes y repositorios
+                - **Alcance:** seleccionar dónde buscar (OpenAlex, Crossref, Internet Archive, Library of Congress, OpenAIRE, Google Books, Zotero).
+                - **Pasos:** 1) Propón términos en español, inglés y variantes históricas; 2) Asigna qué repositorio cubre mejor cada ángulo; 3) Señala si el acceso esperado es texto completo o solo metadato.
+                - **Formato:** Tabla `Repositorio | Términos de búsqueda | Tipo de documento | Estado de acceso`.
+                - **Prohibiciones:** No confundir un enlace de catálogo con haber leído la obra.
+            """.trimIndent(),
+        ),
+        EnocSkill(
+            id = "enoc_hist_primary_hunt",
+            trigger = "/primary-source-hunt",
+            name = "Caza de Fuentes Primarias",
+            category = "Inv. Histórica",
+            description = "Prioriza testimonios originales, ediciones antiguas, cartas, actas y manuscritos frente a citas de segunda mano.",
+            source = SkillSource.HISTORICAL_RESEARCH,
+            attribution = "Enoc · Investigación Histórica (solo texto · offline)",
+            license = "MIT",
+            compatibility = "agentskills.io · solo texto",
+            markdownBody = """
+                ---
+                name: primary-source-hunt
+                category: Inv. Histórica
+                version: 1.0
+                ---
+                # /primary-source-hunt — Búsqueda de fuentes primarias
+                - **Alcance:** distinguir documento original, edición crítica, traducción, facsímil digital (IIIF) y estudio secundario.
+                - **Pasos:** 1) Identifica la obra o carta más cercana al hecho; 2) Busca institución custodiante, signatura o manifiesto IIIF; 3) Compara qué partes se transmiten por cita indirecta; 4) Registra la edición consultada.
+                - **Formato:** Lista priorizada con `Tipo de evidencia | Institución | Identificador/URL | Qué confirma realmente`.
+                - **Prohibiciones:** No presentar un resumen web o blog moderno como fuente primaria.
+            """.trimIndent(),
+        ),
+        EnocSkill(
+            id = "enoc_hist_source_card",
+            trigger = "/source-card",
+            name = "Ficha Documental Dublin Core",
+            category = "Inv. Histórica",
+            description = "Genera fichas normalizadas (título, autor, fecha, custodiante, DOI/URL, idioma, derechos y disponibilidad).",
+            source = SkillSource.HISTORICAL_RESEARCH,
+            attribution = "Enoc · Investigación Histórica (solo texto · offline)",
+            license = "MIT",
+            compatibility = "agentskills.io · solo texto",
+            markdownBody = """
+                ---
+                name: source-card
+                category: Inv. Histórica
+                version: 1.0
+                ---
+                # /source-card — Ficha documental (Dublin Core)
+                - **Campos obligatorios:** Título · Autor/Entidad · Fecha · Fecha de consulta · Institución/Repositorio · Identificador/DOI/URL · Tipo de fuente · Edición/Versión · Idioma · Disponibilidad de texto completo · Derechos/Licencia · Notas de autenticidad.
+                - **Regla:** Deja explícitamente `No disponible / Por verificar` cuando falte un dato. Jamás inventes páginas, editoriales ni DOI.
+            """.trimIndent(),
+        ),
+        EnocSkill(
+            id = "enoc_hist_claim_evidence",
+            trigger = "/claim-evidence-map",
+            name = "Mapa Afirmación ↔ Evidencia",
+            category = "Inv. Histórica",
+            description = "Vincula cada proposición importante con su fuente, ubicación exacta, tipo de evidencia y estado de verificación.",
+            source = SkillSource.HISTORICAL_RESEARCH,
+            attribution = "Enoc · Investigación Histórica (solo texto · offline)",
+            license = "MIT",
+            compatibility = "agentskills.io · solo texto",
+            markdownBody = """
+                ---
+                name: claim-evidence-map
+                category: Inv. Histórica
+                version: 1.0
+                ---
+                # /claim-evidence-map — Relación Afirmación ↔ Fuente
+                - **Pasos:** 1) Separa el borrador en afirmaciones atómicas; 2) Enlaza cada una con la fuente concreta y su ubicación (página, folio, capítulo, sección); 3) Clasifica la evidencia (`Directa | Indirecta | Contextual | Interpretativa`); 4) Asigna estado (`Verificada | Parcial | Pendiente | Cuestionada`).
+                - **Formato:** Tabla `Afirmación | Fuente | Ubicación | Evidencia | Estado | Observaciones`.
+                - **Prohibiciones:** No dar por verificada una afirmación solo porque se repite en varias fuentes derivadas.
+            """.trimIndent(),
+        ),
+        EnocSkill(
+            id = "enoc_hist_citation_verify",
+            trigger = "/citation-verification",
+            name = "Verificación de Citas y DOI",
+            category = "Inv. Histórica",
+            description = "Audita referencias, enlaces, títulos, autores y DOI contrastándolos contra Crossref y OpenAlex.",
+            source = SkillSource.HISTORICAL_RESEARCH,
+            attribution = "Enoc · Investigación Histórica (solo texto · offline)",
+            license = "MIT",
+            compatibility = "agentskills.io · solo texto",
+            markdownBody = """
+                ---
+                name: citation-verification
+                category: Inv. Histórica
+                version: 1.0
+                ---
+                # /citation-verification — Comprobación de citas y DOI
+                - **Pasos:** 1) Extrae todas las referencias y DOI; 2) Comprueba formato y existencia (usa el verificador DOI en Biblioteca Viva); 3) Contrasta título, autores y año entre Crossref y OpenAlex; 4) Marca `Confirmada / Diferencias / No encontrada / Sin DOI (fuente histórica)`.
+                - **Límite:** La ausencia de DOI no invalida un libro o manuscrito antiguo.
+            """.trimIndent(),
+        ),
+        EnocSkill(
+            id = "enoc_hist_contradiction_audit",
+            trigger = "/contradiction-audit",
+            name = "Auditoría de Contradicciones",
+            category = "Inv. Histórica",
+            description = "Detecta desacuerdos de fechas, cifras, lugares, nombres o interpretaciones entre fuentes.",
+            source = SkillSource.HISTORICAL_RESEARCH,
+            attribution = "Enoc · Investigación Histórica (solo texto · offline)",
+            license = "MIT",
+            compatibility = "agentskills.io · solo texto",
+            markdownBody = """
+                ---
+                name: contradiction-audit
+                category: Inv. Histórica
+                version: 1.0
+                ---
+                # /contradiction-audit — Análisis de contradicciones
+                - **Pasos:** 1) Confronta las afirmaciones entre fuentes primarias y secundarias; 2) Enumera discrepancias en fechas, lugares, números o citas; 3) Evalúa posibles causas (edición, calendario, traducción, OCR o sesgo); 4) No armonices a la fuerza: expón el desacuerdo con transparencia.
+                - **Formato:** `Punto en disputa | Fuente A | Fuente B | Hipótesis explicativa | Qué resolvería la duda`.
+            """.trimIndent(),
+        ),
+        EnocSkill(
+            id = "enoc_hist_attribution_check",
+            trigger = "/historical-attribution-check",
+            name = "Atribución y Cronología",
+            category = "Inv. Histórica",
+            description = "Verifica autorías dudosas, citas apócrifas, ediciones y coherencia cronológica (calendarios/años).",
+            source = SkillSource.HISTORICAL_RESEARCH,
+            attribution = "Enoc · Investigación Histórica (solo texto · offline)",
+            license = "MIT",
+            compatibility = "agentskills.io · solo texto",
+            markdownBody = """
+                ---
+                name: historical-attribution-check
+                category: Inv. Histórica
+                version: 1.0
+                ---
+                # /historical-attribution-check — Autorías y cronologías
+                - **Pasos:** 1) Rastrea la atribución más antigua documentada de cada frase o texto; 2) Alerta posibles atribuciones tardías o apócrifas; 3) Verifica coherencia entre fechas de nacimiento, obra, muerte y calendario (juliano/gregoriano).
+                - **Prohibiciones:** No atribuir frases célebres sin señalar la edición/volumen donde constan.
+            """.trimIndent(),
+        ),
+        EnocSkill(
+            id = "enoc_hist_rights_check",
+            trigger = "/rights-provenance-check",
+            name = "Derechos y Licencias",
+            category = "Inv. Histórica",
+            description = "Revisa licencias, dominio público, permisos de voz/imagen y condiciones de uso comercial antes de publicar.",
+            source = SkillSource.HISTORICAL_RESEARCH,
+            attribution = "Enoc · Investigación Histórica (solo texto · offline)",
+            license = "MIT",
+            compatibility = "agentskills.io · solo texto",
+            markdownBody = """
+                ---
+                name: rights-provenance-check
+                category: Inv. Histórica
+                version: 1.0
+                ---
+                # /rights-provenance-check — Derechos, licencias y procedencia
+                - **Pasos:** 1) Separa licencia del código, de los pesos del modelo, de la fuente histórica y de cada imagen/voz/música; 2) Señala si permite uso comercial o exige atribución (CC-BY / CC-BY-NC / Apache / MIT); 3) Marca imágenes generadas o restauradas para que no se confundan con fotografías históricas reales.
+                - **Prohibiciones:** No autorizar clonación de voz ni publicación sin consentimiento y revisión humana.
+            """.trimIndent(),
+        ),
+        EnocSkill(
+            id = "enoc_hist_bibliography_audit",
+            trigger = "/bibliography-audit",
+            name = "Auditoría de Bibliografía",
+            category = "Inv. Histórica",
+            description = "Limpia duplicados, completa metadatos faltantes y prepara exportaciones limpias en BibTeX, RIS o CSL JSON.",
+            source = SkillSource.HISTORICAL_RESEARCH,
+            attribution = "Enoc · Investigación Histórica (solo texto · offline)",
+            license = "MIT",
+            compatibility = "agentskills.io · solo texto",
+            markdownBody = """
+                ---
+                name: bibliography-audit
+                category: Inv. Histórica
+                version: 1.0
+                ---
+                # /bibliography-audit — Auditoría bibliográfica
+                - **Pasos:** 1) Detecta referencias duplicadas o incompletas; 2) Normaliza autor, año, título, editorial/revista, DOI/URL y fecha de consulta; 3) Indica qué entradas se leyeron completas frente a solo metadato; 4) Entrega salida lista para Zotero (BibTeX / RIS / CSL JSON).
+            """.trimIndent(),
+        ),
+        EnocSkill(
+            id = "enoc_hist_research_report",
+            trigger = "/research-report",
+            name = "Informe Documentado (STORM)",
+            category = "Inv. Histórica",
+            description = "Redacta informes completos con múltiples perspectivas, citas trazables y sección explícita de vacíos.",
+            source = SkillSource.HISTORICAL_RESEARCH,
+            attribution = "Enoc · Investigación Histórica (solo texto · offline)",
+            license = "MIT",
+            compatibility = "agentskills.io · solo texto",
+            markdownBody = """
+                ---
+                name: research-report
+                category: Inv. Histórica
+                version: 1.0
+                ---
+                # /research-report — Informe final documentado
+                - **Estructura:** 1) Resumen ejecutivo y calidad de fuentes; 2) Perspectiva histórica y primarias; 3) Hallazgos técnicos/actuales; 4) Contradicciones y debates; 5) Vacíos pendientes; 6) Bibliografía etiquetada `[TEXTO LEÍDO]` vs `[SOLO METADATO/RESUMEN]`.
+                - **Criterio de calidad:** Claridad editorial sin inventar datos faltantes.
+            """.trimIndent(),
+        ),
+        EnocSkill(
+            id = "enoc_hist_repo_security",
+            trigger = "/repo-security-review",
+            name = "Revisión de Seguridad de Repositorios",
+            category = "Inv. Histórica",
+            description = "Evalúa cualquier repo o Skill externa (licencia, scripts, red, permisos, secretos) antes de integrarla.",
+            source = SkillSource.HISTORICAL_RESEARCH,
+            attribution = "Enoc · Investigación Histórica (solo texto · offline)",
+            license = "MIT",
+            compatibility = "agentskills.io · solo texto",
+            markdownBody = """
+                ---
+                name: repo-security-review
+                category: Inv. Histórica
+                version: 1.0
+                ---
+                # /repo-security-review — Auditoría de repositorios y Skills
+                - **Checklist (11 puntos):** Propietario original · README oficial · LICENSE/SECURITY · Versión/commit exacto · Scripts ejecutables · Dependencias/instaladores · Conexiones de red · Acceso a archivos · Lectura de secretos/env · Requisitos de shell/Docker/privilegios · Prueba aislada previa.
+                - **Prohibiciones:** Nunca recomendar `curl | sh` ni `irm | iex` sin inspección previa; distinguir texto legible de código ejecutable.
             """.trimIndent(),
         ),
     )

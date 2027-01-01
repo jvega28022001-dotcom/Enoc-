@@ -56,6 +56,7 @@ fun SentinelActionDialog(
         SentinelActionKind.CREATE_LOCAL_TRIAD_TASK -> Icons.Outlined.CloudOff
         SentinelActionKind.ADD_API_CONNECTOR -> Icons.Outlined.Api
         SentinelActionKind.OPEN_NOTION_SETUP -> Icons.Outlined.Link
+        SentinelActionKind.OPEN_ZOTERO_SETUP -> Icons.Outlined.Link
     }
 
     Dialog(

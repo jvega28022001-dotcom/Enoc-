@@ -354,6 +354,17 @@ fun SkillsHubTabContent(
                         Spacer(Modifier.width(6.dp))
                         Text("ECC · Investigación y aprendizaje (MIT)", maxLines = 1)
                     }
+                    OutlinedButton(
+                        onClick = { viewModel.installHistoricalResearchSkills() },
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("install_historical_skills_button"),
+                    ) {
+                        Icon(Icons.Outlined.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Activar 12 skills de Inv. Histórica (offline)", maxLines = 1)
+                    }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(
                             onClick = {

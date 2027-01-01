@@ -14,7 +14,9 @@ import com.example.core.DocumentExtractor
 import com.example.core.EnocChatOrchestrator
 import com.example.core.EnocNavDestination
 import com.example.core.EnocNavRequest
+import com.example.core.EnocTechnicalDiagnostics
 import com.example.core.GeneratedArtifact
+import com.example.core.TechnicalDiagnosticsReport
 import com.example.core.LocalPreferences
 import com.example.core.LocalTriadScheduler
 import com.example.core.NetworkMonitor
@@ -95,9 +97,27 @@ import com.example.data.NotionClient
 import com.example.data.NotionItemSummary
 import com.example.data.NotionPermissionLevel
 import com.example.data.NotionUiState
+import com.example.data.AcceptanceSuiteReport
+import com.example.data.AgentMemoryRuntime
+import com.example.data.ClaimEvidenceEntry
+import com.example.data.ClaimVerificationStatus
+import com.example.data.DoiVerificationResult
+import com.example.data.IiifManifestSummary
+import com.example.data.MemoryContradiction
+import com.example.data.OaiPmhRecord
 import com.example.data.OssuCurriculumStore
 import com.example.data.OssuProgressState
 import com.example.data.PersistentTask
+import com.example.data.PrimarySourceHit
+import com.example.data.PrimarySourcesClient
+import com.example.data.ResearchProvenanceClient
+import com.example.data.ResearchProvenanceStore
+import com.example.data.SourceEvidenceTier
+import com.example.data.SourceProvenanceCard
+import com.example.data.ZoteroClient
+import com.example.data.ZoteroItemSummary
+import com.example.data.ZoteroPermissionLevel
+import com.example.data.ZoteroUiState
 import com.example.data.ProjectActionProposal
 import com.example.data.ProjectCoverTheme
 import com.example.data.ProjectIconType
@@ -274,6 +294,44 @@ class EnocViewModel(
         )
     )
     val notionState: StateFlow<NotionUiState> = _notionState.asStateFlow()
+
+    // ---- v39.0: Zotero Web API v3 + Provenance / DOI / Primary Archives + Diagnostics ----
+    private val zoteroClient = ZoteroClient(appContext)
+    private val _zoteroState = MutableStateFlow(
+        ZoteroUiState(
+            isConfigured = runCatching { zoteroClient.getApiKey() != null && zoteroClient.getUserId().isNotBlank() }.getOrDefault(false),
+            userId = zoteroClient.getUserId(),
+            username = zoteroClient.getUsername(),
+            permissionLevel = zoteroClient.getPermissionLevel(),
+        )
+    )
+    val zoteroState: StateFlow<ZoteroUiState> = _zoteroState.asStateFlow()
+
+    private val provenanceClient = ResearchProvenanceClient()
+    private val provenanceStore = ResearchProvenanceStore(appContext)
+    val provenanceCards: StateFlow<List<SourceProvenanceCard>> = provenanceStore.cards
+    val claimEntries: StateFlow<List<ClaimEvidenceEntry>> = provenanceStore.claims
+
+    private val primarySourcesClient = PrimarySourcesClient()
+    private val _rigourBusy = MutableStateFlow(false)
+    val rigourBusy: StateFlow<Boolean> = _rigourBusy.asStateFlow()
+    private val _primarySourceHits = MutableStateFlow<List<PrimarySourceHit>>(emptyList())
+    val primarySourceHits: StateFlow<List<PrimarySourceHit>> = _primarySourceHits.asStateFlow()
+    private val _iiifSummary = MutableStateFlow<IiifManifestSummary?>(null)
+    val iiifSummary: StateFlow<IiifManifestSummary?> = _iiifSummary.asStateFlow()
+    private val _oaiRecords = MutableStateFlow<List<OaiPmhRecord>>(emptyList())
+    val oaiRecords: StateFlow<List<OaiPmhRecord>> = _oaiRecords.asStateFlow()
+    private val _lastDoiResult = MutableStateFlow<DoiVerificationResult?>(null)
+    val lastDoiResult: StateFlow<DoiVerificationResult?> = _lastDoiResult.asStateFlow()
+    private val _rigourStatus = MutableStateFlow<String?>(null)
+    val rigourStatus: StateFlow<String?> = _rigourStatus.asStateFlow()
+
+    private val _lastDiagnostics = MutableStateFlow<TechnicalDiagnosticsReport?>(null)
+    val lastDiagnostics: StateFlow<TechnicalDiagnosticsReport?> = _lastDiagnostics.asStateFlow()
+    private val _lastAcceptanceSuite = MutableStateFlow<AcceptanceSuiteReport?>(null)
+    val lastAcceptanceSuite: StateFlow<AcceptanceSuiteReport?> = _lastAcceptanceSuite.asStateFlow()
+    private val _memoryContradictions = MutableStateFlow<List<MemoryContradiction>>(emptyList())
+    val memoryContradictions: StateFlow<List<MemoryContradiction>> = _memoryContradictions.asStateFlow()
 
     private val voiceSynthesizer = EnocVoiceSynthesizer(appContext)
     val voiceState: StateFlow<VoicePlaybackState> = voiceSynthesizer.state
@@ -456,6 +514,228 @@ class EnocViewModel(
                 showMessage(err.localizedMessage ?: "No se pudo consultar affaan-m/ECC")
             }
         }
+    }
+
+    fun installHistoricalResearchSkills() {
+        val count = skillsStore.installHistoricalResearchBundle()
+        showMessage("$count skills de Investigación Histórica listas (offline · solo texto)")
+    }
+
+    // ---- Zotero Web API v3 Connector ----
+
+    fun connectZotero(userId: String, apiKey: String) {
+        if (!NetworkMonitor.currentStatus(appContext).isOnline) {
+            _zoteroState.value = _zoteroState.value.copy(statusMessage = "Error: Sin conexión para verificar Zotero.")
+            return
+        }
+        viewModelScope.launch {
+            runCatching { zoteroClient.saveCredentials(userId, apiKey) }
+                .onFailure { err ->
+                    _zoteroState.value = _zoteroState.value.copy(statusMessage = "Error: ${err.localizedMessage}")
+                    return@launch
+                }
+            _zoteroState.value = _zoteroState.value.copy(isBusy = true, statusMessage = "Verificando en api.zotero.org…")
+            zoteroClient.verifyAndLoad()
+                .onSuccess { (username, cols, items) ->
+                    _zoteroState.value = _zoteroState.value.copy(
+                        isConfigured = true,
+                        userId = zoteroClient.getUserId(),
+                        username = username,
+                        permissionLevel = zoteroClient.getPermissionLevel(),
+                        collections = cols,
+                        items = items,
+                        isBusy = false,
+                        statusMessage = "Conectado: $username · ${cols.size} colecciones · ${items.size} referencias.",
+                    )
+                    showMessage("Zotero conectado ($username)")
+                }
+                .onFailure { err ->
+                    zoteroClient.clearConnection()
+                    _zoteroState.value = ZoteroUiState(statusMessage = "Error: ${err.localizedMessage}")
+                }
+        }
+    }
+
+    fun disconnectZotero() {
+        zoteroClient.clearConnection()
+        _zoteroState.value = ZoteroUiState(statusMessage = "Zotero desconectado y clave eliminada.")
+        showMessage("Zotero desconectado")
+    }
+
+    fun setZoteroPermission(level: ZoteroPermissionLevel) {
+        zoteroClient.setPermissionLevel(level)
+        _zoteroState.value = _zoteroState.value.copy(
+            permissionLevel = level,
+            statusMessage = "Permiso Zotero: ${level.labelEs}",
+        )
+    }
+
+    fun searchZotero(query: String) {
+        viewModelScope.launch {
+            _zoteroState.value = _zoteroState.value.copy(isBusy = true, statusMessage = null)
+            zoteroClient.searchItems(query)
+                .onSuccess { items ->
+                    _zoteroState.value = _zoteroState.value.copy(
+                        items = items,
+                        isBusy = false,
+                        statusMessage = "${items.size} referencia(s) encontradas.",
+                    )
+                }
+                .onFailure { err ->
+                    _zoteroState.value = _zoteroState.value.copy(isBusy = false, statusMessage = "Error: ${err.localizedMessage}")
+                }
+        }
+    }
+
+    fun exportZotero(format: String) {
+        val items = _zoteroState.value.items
+        if (items.isEmpty()) return
+        val out = when (format) {
+            "BIBTEX" -> zoteroClient.exportBibTex(items)
+            "RIS" -> zoteroClient.exportRis(items)
+            else -> zoteroClient.exportCslJson(items)
+        }
+        _zoteroState.value = _zoteroState.value.copy(exportedText = out, exportedFormat = format)
+    }
+
+    fun importZoteroItemAsCard(item: ZoteroItemSummary) {
+        provenanceStore.addOrUpdateCard(
+            SourceProvenanceCard(
+                title = item.title,
+                creator = item.creators,
+                date = item.date,
+                publisherOrInstitution = item.publicationTitle.ifBlank { "Zotero" },
+                identifierOrUrl = item.doi.takeIf { it.isNotBlank() }?.let { "https://doi.org/$it" } ?: item.url,
+                sourceTier = SourceEvidenceTier.ABSTRACT_ONLY,
+                editionOrVersion = "Zotero · ${item.itemType}",
+                fullTextAvailable = false,
+                notes = "Importado desde Zotero (${item.key}). Solo metadato hasta leer el documento completo.",
+            )
+        )
+        showMessage("Ficha Dublin Core guardada en Biblioteca Viva")
+    }
+
+    // ---- Primary Historical Archives + DOI + Dublin Core + Claim-Evidence ----
+
+    fun searchPrimaryArchives(query: String) {
+        if (!NetworkMonitor.currentStatus(appContext).isOnline) {
+            _rigourStatus.value = "Sin conexión para consultar archivos primarios."
+            return
+        }
+        viewModelScope.launch {
+            _rigourBusy.value = true
+            _rigourStatus.value = "Consultando Internet Archive, Library of Congress, OpenAIRE y Google Books…"
+            val hits = primarySourcesClient.searchAll(query)
+            _primarySourceHits.value = hits
+            _rigourBusy.value = false
+            _rigourStatus.value = if (hits.isEmpty()) "Sin resultados para «$query»." else "${hits.size} registro(s) encontrados."
+        }
+    }
+
+    fun inspectIiifManifest(url: String) {
+        viewModelScope.launch {
+            _rigourBusy.value = true
+            primarySourcesClient.inspectIiifManifest(url)
+                .onSuccess { summary ->
+                    _iiifSummary.value = summary
+                    _rigourStatus.value = "IIIF leído: ${summary.canvasCount} folios."
+                }
+                .onFailure { err -> _rigourStatus.value = "Error IIIF: ${err.localizedMessage}" }
+            _rigourBusy.value = false
+        }
+    }
+
+    fun queryOaiPmh(url: String) {
+        viewModelScope.launch {
+            _rigourBusy.value = true
+            primarySourcesClient.queryOaiPmh(url)
+                .onSuccess { records ->
+                    _oaiRecords.value = records
+                    _rigourStatus.value = "OAI-PMH: ${records.size} registro(s) Dublin Core."
+                }
+                .onFailure { err -> _rigourStatus.value = "Error OAI-PMH: ${err.localizedMessage}" }
+            _rigourBusy.value = false
+        }
+    }
+
+    fun verifyDoi(rawDoi: String) {
+        if (!NetworkMonitor.currentStatus(appContext).isOnline) {
+            _rigourStatus.value = "Sin conexión para verificar DOI en Crossref/OpenAlex."
+            return
+        }
+        viewModelScope.launch {
+            _rigourBusy.value = true
+            _rigourStatus.value = "Contrastando DOI en Crossref y OpenAlex…"
+            provenanceClient.verifyDoi(rawDoi)
+                .onSuccess { res ->
+                    _lastDoiResult.value = res
+                    _rigourStatus.value = res.statusLabelEs
+                }
+                .onFailure { err ->
+                    _lastDoiResult.value = null
+                    _rigourStatus.value = err.localizedMessage ?: "No se pudo verificar el DOI."
+                }
+            _rigourBusy.value = false
+        }
+    }
+
+    fun savePrimaryHitAsCard(hit: PrimarySourceHit) {
+        provenanceStore.addOrUpdateCard(hit.toProvenanceCard())
+        showMessage("Ficha Dublin Core añadida")
+    }
+
+    fun saveDoiAsCard(result: DoiVerificationResult) {
+        provenanceStore.addOrUpdateCard(result.toProvenanceCard())
+        showMessage("Ficha DOI guardada en Biblioteca")
+    }
+
+    fun deleteProvenanceCard(id: String) = provenanceStore.removeCard(id)
+
+    fun addClaimEvidence(claim: String, sourceRef: String, location: String) {
+        provenanceStore.addOrUpdateClaim(
+            ClaimEvidenceEntry(claim = claim.trim(), sourceRef = sourceRef.trim(), location = location.trim())
+        )
+        showMessage("Vínculo Afirmación ↔ Fuente registrado")
+    }
+
+    fun cycleClaimStatus(entry: ClaimEvidenceEntry) {
+        val next = when (entry.status) {
+            ClaimVerificationStatus.PENDING -> ClaimVerificationStatus.PARTIAL
+            ClaimVerificationStatus.PARTIAL -> ClaimVerificationStatus.VERIFIED
+            ClaimVerificationStatus.VERIFIED -> ClaimVerificationStatus.DISPUTED
+            ClaimVerificationStatus.DISPUTED -> ClaimVerificationStatus.PENDING
+        }
+        provenanceStore.updateClaimStatus(entry.id, next)
+    }
+
+    fun deleteClaimEvidence(id: String) = provenanceStore.removeClaim(id)
+
+    // ---- Stage 1 & 4: Verified Technical Diagnostics + Acceptance Suite ----
+
+    fun refreshDiagnosticsAndAcceptance() {
+        val memTexts = (memoriesState.value as? UiState.Success)?.data.orEmpty()
+            .filter { it.active }
+            .map { "${it.title}: ${it.content}" }
+        val lastModel = (activeMessagesState.value as? UiState.Success)?.data.orEmpty()
+            .lastOrNull { it.role == "MODEL" && it.modelUsed.isNotBlank() }?.modelUsed.orEmpty()
+        val prefs = localPreferences.value
+        val keyCount = listOf(prefs.customLlmApiKey).count { it.isNotBlank() }
+        val isOnline = NetworkMonitor.currentStatus(appContext).isOnline
+
+        _memoryContradictions.value = AgentMemoryRuntime.detectPotentialContradictions(memTexts)
+        _lastDiagnostics.value = EnocTechnicalDiagnostics.buildReport(
+            userSettings = userSettings.value,
+            localPrefs = prefs,
+            notionConnected = _notionState.value.isConfigured,
+            notionPermissionLabel = _notionState.value.permissionLevel.labelEs,
+            zoteroConnected = _zoteroState.value.isConfigured,
+            zoteroPermissionLabel = _zoteroState.value.permissionLevel.labelEs,
+            lastModelUsed = lastModel,
+            configuredExternalKeyCount = keyCount,
+            activeSkillsCount = skillsStore.state.value.installedSkills.count { it.active },
+            isOnline = isOnline,
+        )
+        _lastAcceptanceSuite.value = EnocEvaluatorEngine.runAcceptanceSuite(activeMemories = memTexts)
     }
 
     // ---- Notion Direct Connector (Android Keystore AES-GCM + granular permissions) ----
@@ -1983,6 +2263,11 @@ class EnocViewModel(
                             notionPermissionLabel = _notionState.value.permissionLevel.labelEs,
                             archivedChatsCount = archivedChatIds.value.size,
                             isOnline = isOnline,
+                            zoteroConnected = _zoteroState.value.isConfigured,
+                            zoteroPermissionLabel = _zoteroState.value.permissionLevel.labelEs,
+                            provenanceCardsCount = provenanceStore.cards.value.size,
+                            lastModelUsed = (activeMessagesState.value as? UiState.Success)?.data.orEmpty()
+                                .lastOrNull { it.role == "MODEL" && it.modelUsed.isNotBlank() }?.modelUsed.orEmpty(),
                         )
                         val contextPrefix = listOf(awarenessNote, harnessNote, graphNote).filter { it.isNotBlank() }.joinToString("\n")
                         val augmentedPrompt = if (contextPrefix.isNotBlank()) {
@@ -2516,6 +2801,15 @@ class EnocViewModel(
                         userId = currentUserId,
                         actionType = "SENTINEL_CHAT",
                         summary = "Abierta configuración segura de Notion",
+                        status = "APPROVED",
+                    )
+                    requestNavigation(EnocNavRequest(destination = EnocNavDestination.TASKS, tasksSubTab = 3))
+                }
+                SentinelActionKind.OPEN_ZOTERO_SETUP -> {
+                    repository.addAuditLog(
+                        userId = currentUserId,
+                        actionType = "SENTINEL_CHAT",
+                        summary = "Abierta configuración segura de Zotero",
                         status = "APPROVED",
                     )
                     requestNavigation(EnocNavRequest(destination = EnocNavDestination.TASKS, tasksSubTab = 3))

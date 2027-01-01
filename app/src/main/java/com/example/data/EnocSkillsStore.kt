@@ -679,6 +679,15 @@ class EnocSkillsStore(private val context: Context) {
     }
 
     /**
+     * Installs/updates all 12 curated historical research skills locally (100% offline, text-only).
+     */
+    fun installHistoricalResearchBundle(): Int {
+        val bundle = BundledEnocSkills.all.filter { it.source == SkillSource.HISTORICAL_RESEARCH }
+        bundle.forEach { installBundledSkill(it) }
+        return bundle.size
+    }
+
+    /**
      * Fetches plain-text content creation `SKILL.md` playbooks from `blotato/contentskills` (MIT).
      * Strictly text-only: zero code execution or remote binaries.
      */

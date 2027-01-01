@@ -336,7 +336,7 @@ class ExternalAiProviderClient(
                 continue
             }
             try {
-                val replyText = withTimeout(target.timeoutMs + 16_000L) {
+                val (replyText, servedModel) = withTimeout(target.timeoutMs + 16_000L) {
                     try {
                         callOpenAiCompatible(
                             target = target,
@@ -380,7 +380,14 @@ class ExternalAiProviderClient(
                 }
                 if (replyText.isNotBlank()) {
                     cooldownUntil.remove(target.providerId)
-                    return@withContext replyText.trim() to target.displayLabel
+                    val resolvedLabel = if (servedModel.isNotBlank() &&
+                        !target.displayLabel.contains(servedModel, ignoreCase = true)
+                    ) {
+                        "${target.displayLabel} · $servedModel"
+                    } else {
+                        target.displayLabel
+                    }
+                    return@withContext replyText.trim() to resolvedLabel
                 }
             } catch (rateLim: FreeRateLimitException) {
                 currentCoroutineContext().ensureActive()
@@ -460,7 +467,7 @@ class ExternalAiProviderClient(
         attachments: List<ChatAttachment>,
         charBudget: Int,
         onDelta: (String) -> Unit,
-    ): String {
+    ): Pair<String, String> {
         val safeBudget = charBudget.coerceAtLeast(4_000)
 
         // Allocate strict character budgets across system, history, user prompt, and attachments
@@ -597,6 +604,7 @@ class ExternalAiProviderClient(
 
             if (target.supportsStreaming && "text/event-stream" in contentType) {
                 val buffer = StringBuilder()
+                var reportedModel = ""
                 val source = body.source()
                 while (!source.exhausted()) {
                     currentCoroutineContext().ensureActive()
@@ -607,6 +615,9 @@ class ExternalAiProviderClient(
                     if (data == "[DONE]" || data.isBlank()) break
                     runCatching {
                         val obj = JSONObject(data)
+                        if (reportedModel.isBlank()) {
+                            reportedModel = obj.optString("model").trim().take(64)
+                        }
                         val delta = obj.optJSONArray("choices")
                             ?.optJSONObject(0)
                             ?.optJSONObject("delta")
@@ -618,13 +629,15 @@ class ExternalAiProviderClient(
                         }
                     }
                 }
-                return stripReasoningTags(buffer.toString())
+                return stripReasoningTags(buffer.toString()) to reportedModel
             }
 
             val rawStr = body.string().trim()
-            if (rawStr.isBlank()) return ""
+            if (rawStr.isBlank()) return "" to ""
+            var reportedModel = ""
             val parsed = if (rawStr.startsWith("{")) {
                 val root = JSONObject(rawStr)
+                reportedModel = root.optString("model").trim().take(64)
                 root.optJSONArray("choices")
                     ?.optJSONObject(0)
                     ?.optJSONObject("message")
@@ -643,7 +656,7 @@ class ExternalAiProviderClient(
             if (cleaned.isNotBlank()) {
                 onDelta(cleaned)
             }
-            return cleaned
+            return cleaned to reportedModel
         }
     }
 

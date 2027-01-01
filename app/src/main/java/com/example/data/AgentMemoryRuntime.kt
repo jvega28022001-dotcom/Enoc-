@@ -37,6 +37,13 @@ data class MemoryConsolidationReport(
         }
 }
 
+data class MemoryContradiction(
+    val topicTokens: List<String>,
+    val memoryA: String,
+    val memoryB: String,
+    val reasonEs: String,
+)
+
 object AgentMemoryRuntime {
 
     private val stopWords = setOf(
@@ -174,6 +181,57 @@ object AgentMemoryRuntime {
             topThemes = topThemes,
             executedAtMs = System.currentTimeMillis(),
         )
+    }
+
+    private val yearRegex = Regex("""\b(1\d{3}|20\d{2})\b""")
+    private val negationTokens = setOf("no", "nunca", "jamas", "sin", "descartado", "cancelado", "falso", "never", "not")
+
+    /**
+     * Heuristic contradiction scanner: flags pairs of memories sharing topic tokens
+     * that conflict on years/dates or explicit polarity (affirmative vs negation).
+     * Never deletes or overwrites memories automatically.
+     */
+    fun detectPotentialContradictions(memories: List<String>, maxFindings: Int = 8): List<MemoryContradiction> {
+        val cleaned = memories.map { it.trim() }.filter { it.length >= 10 }
+        val findings = mutableListOf<MemoryContradiction>()
+        val tokenSets = cleaned.map { tokenize(it).toSet() }
+        val yearSets = cleaned.map { m -> yearRegex.findAll(m).map { it.value }.toSet() }
+        val hasNeg = cleaned.map { m ->
+            normalize(m).split(Regex("[^a-z0-9]+")).any { it in negationTokens }
+        }
+
+        for (i in cleaned.indices) {
+            if (findings.size >= maxFindings) break
+            for (j in i + 1 until cleaned.size) {
+                if (findings.size >= maxFindings) break
+                val shared = tokenSets[i].intersect(tokenSets[j]).filter { it.length >= 4 }
+                if (shared.size < 2) continue
+                val yearsA = yearSets[i]
+                val yearsB = yearSets[j]
+                val conflictingYears = yearsA.isNotEmpty() && yearsB.isNotEmpty() && yearsA.intersect(yearsB).isEmpty()
+                val conflictingPolarity = hasNeg[i] != hasNeg[j] && shared.size >= 3
+                if (conflictingYears) {
+                    findings.add(
+                        MemoryContradiction(
+                            topicTokens = shared.take(4),
+                            memoryA = cleaned[i].take(110),
+                            memoryB = cleaned[j].take(110),
+                            reasonEs = "Fechas distintas sobre el mismo tema (${yearsA.joinToString()} vs ${yearsB.joinToString()}).",
+                        )
+                    )
+                } else if (conflictingPolarity) {
+                    findings.add(
+                        MemoryContradiction(
+                            topicTokens = shared.take(4),
+                            memoryA = cleaned[i].take(110),
+                            memoryB = cleaned[j].take(110),
+                            reasonEs = "Posible polaridad opuesta (afirmación vs negación) sobre ${shared.take(2).joinToString(", ")}.",
+                        )
+                    )
+                }
+            }
+        }
+        return findings
     }
 
     private fun extractOutlineL1(raw: String): List<String> {

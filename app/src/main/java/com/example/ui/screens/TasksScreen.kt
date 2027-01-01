@@ -87,6 +87,7 @@ import com.example.ui.components.FormattedAiText
 import com.example.ui.components.GoldSilverDivider
 import com.example.ui.components.MetallicBadge
 import com.example.ui.components.NotionIntegrationCard
+import com.example.ui.components.ZoteroIntegrationCard
 import com.example.ui.theme.EnocMotionTokens
 import com.example.viewmodel.EnocViewModel
 import java.text.SimpleDateFormat
@@ -116,6 +117,7 @@ fun TasksScreen(
     val apiCatalogState by viewModel.apiCatalogState.collectAsStateWithLifecycle()
     val localTriadState by viewModel.localTriadQueueState.collectAsStateWithLifecycle()
     val notionState by viewModel.notionState.collectAsStateWithLifecycle()
+    val zoteroState by viewModel.zoteroState.collectAsStateWithLifecycle()
 
     val tasks = (tasksUi as? UiState.Success)?.data.orEmpty()
     val connectors = (connectorsUi as? UiState.Success)?.data.orEmpty()
@@ -338,6 +340,18 @@ fun TasksScreen(
                                     viewModel.appendNotionBlocks(page, lines, asTodos)
                                 },
                                 onArchivePage = { viewModel.archiveNotionPage(it) },
+                            )
+                        }
+                        item(key = "zotero_integration_card") {
+                            ZoteroIntegrationCard(
+                                state = zoteroState,
+                                onSaveAndConnect = { uid, key -> viewModel.connectZotero(uid, key) },
+                                onDisconnect = { viewModel.disconnectZotero() },
+                                onChangePermission = { viewModel.setZoteroPermission(it) },
+                                onSearch = { viewModel.searchZotero(it) },
+                                onExport = { viewModel.exportZotero(it) },
+                                onAddCardToLibrary = { viewModel.importZoteroItemAsCard(it) },
+                                onNotify = { viewModel.showMessage(it) },
                             )
                         }
                         item(key = "agentic_api_catalog_toggle") {

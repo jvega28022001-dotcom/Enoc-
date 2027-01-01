@@ -29,6 +29,7 @@ enum class SentinelActionKind(val labelEs: String, val badgeEs: String) {
     CREATE_LOCAL_TRIAD_TASK("Encolar tarea Tríada Local (offline)", "SENTINEL · OFFLINE"),
     ADD_API_CONNECTOR("Añadir conector API / MCP", "SENTINEL · CONECTOR"),
     OPEN_NOTION_SETUP("Configurar integración con Notion", "SENTINEL · NOTION"),
+    OPEN_ZOTERO_SETUP("Configurar integración con Zotero", "SENTINEL · ZOTERO"),
 }
 
 data class SentinelActionProposal(
@@ -79,22 +80,29 @@ object EnocChatOrchestrator {
         notionPermissionLabel: String,
         archivedChatsCount: Int,
         isOnline: Boolean,
+        zoteroConnected: Boolean = false,
+        zoteroPermissionLabel: String = "Solo leer",
+        provenanceCardsCount: Int = 0,
+        lastModelUsed: String = "",
     ): String = buildString {
         appendLine("[CONCIENCIA INTERNA DE ENOC — Estado real de tus secciones]")
         appendLine("- Conexión: ${if (isOnline) "Online (Multi-IA + web)" else "Offline (Tríada Local activa)"}.")
-        appendLine("- Proyectos: $projectCount páginas. Biblioteca Viva: $enabledLibraryCount docs activos. Wikipedia Local: $localWikiArticles artículos.")
+        if (lastModelUsed.isNotBlank()) appendLine("- Último motor real reportado: $lastModelUsed.")
+        appendLine("- Proyectos: $projectCount páginas. Biblioteca Viva: $enabledLibraryCount docs activos ($provenanceCardsCount fichas Dublin Core). Wikipedia Local: $localWikiArticles artículos.")
         appendLine("- Tareas persistentes: $pendingTasksCount pendientes. Cola Tríada Local offline: $localTriadPending.")
         appendLine("- Memoria: $activeMemoriesCount recuerdos activos. Chats archivados: $archivedChatsCount.")
-        appendLine("- Conectores API/MCP: $connectorsCount. Notion: ${if (notionConnected) "Conectado ($notionPermissionLabel)" else "Sin configurar"}.")
+        appendLine("- Conectores API/MCP: $connectorsCount. Notion: ${if (notionConnected) "Conectado ($notionPermissionLabel)" else "Sin configurar"}. Zotero: ${if (zoteroConnected) "Conectado ($zoteroPermissionLabel)" else "Sin configurar"}.")
         if (activeSkills.isNotEmpty()) {
-            val triggers = activeSkills.take(12).joinToString(", ") { it.trigger }
+            val triggers = activeSkills.take(16).joinToString(", ") { it.trigger }
             appendLine("- Skills activas (${activeSkills.size}): $triggers.")
         }
         appendLine("- Acciones directas que SÍ puedes ejecutar o proponer desde este chat:")
+        appendLine("  * Rigor documental: Archivos Primarios (Internet Archive, Library of Congress, OpenAIRE, Google Books), verificador DOI (Crossref + OpenAlex), lectores IIIF/OAI-PMH, fichas Dublin Core y mapa Afirmación ↔ Evidencia.")
         appendLine("  * Generar archivos reales: PDF (/pdf), Documento (.md/.docx), Presentación (/pptx), ZIP (/zip), Imagen (/imagen).")
         appendLine("  * Generar multimedia en Estudio o chat: Video MP4/HTML5 (Stickman/Explainer), Voz (.m4a, Kokoro/Qwen3/MOSS/VoxCPM2), Música (.m4a, ACE-Step), recorte PNG (BiRefNet).")
         appendLine("  * Programar tareas persistentes o tareas offline de la Tríada Local (con aprobación Sentinel).")
-        appendLine("  * Añadir o abrir conectores API HTTPS / Notion (con aprobación Sentinel).")
+        appendLine("  * Añadir o abrir conectores API HTTPS / Notion / Zotero (con aprobación Sentinel).")
+        appendLine("  * Escribir `/identidad` lleva al informe técnico honesto en Panel y Ajustes.")
         appendLine("- Si el usuario pide algo fuera de tus permisos o del dispositivo (ej. controlar ajustes del sistema, abrir WhatsApp/SMS, instalar programas de PC como Ghidra/Blender o publicar directo en redes sin API), responde honestamente indicando qué NO puedes hacer y ofrece 2-3 alternativas concretas que SÍ puedes ejecutar ahora mismo.")
     }
 
@@ -162,7 +170,33 @@ object EnocChatOrchestrator {
             )
         }
 
-        // 3) Notion connector request (opens Sentinel approval -> navigates to Notion config)
+        if (lower == "/identidad" || lower.contains("identidad técnica") || lower.contains("identidad tecnica") || lower.contains("pruebas de aceptación") || lower.contains("pruebas de aceptacion")) {
+            return ChatAutoAction.OpenSection(
+                EnocNavRequest(destination = EnocNavDestination.PANEL),
+                "Abriendo **Panel y Ajustes → Identidad técnica verificada y Pruebas de aceptación**.",
+            )
+        }
+
+        // 3) Zotero connector request (opens Sentinel approval -> navigates to APIs tab)
+        if (Regex("\\b(conecta|conectar|vincula|vincular|integra|integrar|configura|configurar)\\b.{0,24}\\bzotero\\b").containsMatchIn(lower)) {
+            val proposal = SentinelActionProposal(
+                kind = SentinelActionKind.OPEN_ZOTERO_SETUP,
+                title = "Integración directa con Zotero Web API v3",
+                summary = "Enoc te llevará a Tareas → APIs → Zotero para ingresar tu User ID y API Key cifrada (Solo leer por defecto).",
+                detailLines = listOf(
+                    "Seguridad" to "API Key cifrada en Android Keystore",
+                    "Destino" to "https://api.zotero.org",
+                    "Permiso inicial" to "Solo leer (editable por ti)",
+                ),
+                conversationId = convId,
+            )
+            return ChatAutoAction.RequestSentinelApproval(
+                proposal = proposal,
+                chatNoteEs = "Preparé la solicitud Sentinel para configurar **Zotero**. Pulsa **Aceptar** para abrir el panel seguro de conexión.",
+            )
+        }
+
+        // 3b) Notion connector request (opens Sentinel approval -> navigates to Notion config)
         if (Regex("\\b(conecta|conectar|vincula|vincular|integra|integrar|configura|configurar)\\b.{0,24}\\bnotion\\b").containsMatchIn(lower)) {
             val proposal = SentinelActionProposal(
                 kind = SentinelActionKind.OPEN_NOTION_SETUP,

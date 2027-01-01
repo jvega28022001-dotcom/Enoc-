@@ -62,6 +62,7 @@ import com.example.i18n.LocalAppStrings
 import com.example.ui.components.EnocEmptyState
 import com.example.ui.components.GoldSilverDivider
 import com.example.ui.components.MetallicBadge
+import com.example.ui.components.ResearchRigourCard
 import com.example.viewmodel.EnocViewModel
 
 @Composable
@@ -72,6 +73,14 @@ fun LibraryScreen(
 
     val libraryUi by viewModel.libraryState.collectAsStateWithLifecycle()
     val uploadState by viewModel.libraryUploadState.collectAsStateWithLifecycle()
+    val rigourBusy by viewModel.rigourBusy.collectAsStateWithLifecycle()
+    val primaryHits by viewModel.primarySourceHits.collectAsStateWithLifecycle()
+    val iiifSummary by viewModel.iiifSummary.collectAsStateWithLifecycle()
+    val oaiRecords by viewModel.oaiRecords.collectAsStateWithLifecycle()
+    val lastDoiResult by viewModel.lastDoiResult.collectAsStateWithLifecycle()
+    val provenanceCards by viewModel.provenanceCards.collectAsStateWithLifecycle()
+    val claimEntries by viewModel.claimEntries.collectAsStateWithLifecycle()
+    val rigourStatus by viewModel.rigourStatus.collectAsStateWithLifecycle()
     val docs = (libraryUi as? UiState.Success)?.data.orEmpty()
 
     var searchQuery by remember { mutableStateOf("") }
@@ -271,33 +280,58 @@ fun LibraryScreen(
 
         // Surface Firestore list error instead of showing empty state silently
         val listError = (libraryUi as? UiState.Error)?.message
-        if (listError != null && docs.isEmpty()) {
-            Surface(
-                color = MaterialTheme.colorScheme.errorContainer,
-                shape = RoundedCornerShape(14.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(16.dp),
-            ) {
-                Text(
-                    text = listError,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onErrorContainer,
-                    modifier = Modifier.padding(14.dp),
+        LazyColumn(
+            contentPadding = PaddingValues(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier.fillMaxSize(),
+        ) {
+            item(key = "research_rigour_card") {
+                ResearchRigourCard(
+                    isBusy = rigourBusy,
+                    primaryHits = primaryHits,
+                    iiifSummary = iiifSummary,
+                    oaiRecords = oaiRecords,
+                    lastDoiResult = lastDoiResult,
+                    provenanceCards = provenanceCards,
+                    claims = claimEntries,
+                    statusMessage = rigourStatus,
+                    onSearchPrimaryArchives = { viewModel.searchPrimaryArchives(it) },
+                    onInspectIiif = { viewModel.inspectIiifManifest(it) },
+                    onQueryOaiPmh = { viewModel.queryOaiPmh(it) },
+                    onVerifyDoi = { viewModel.verifyDoi(it) },
+                    onSavePrimaryHitAsCard = { viewModel.savePrimaryHitAsCard(it) },
+                    onSaveDoiAsCard = { viewModel.saveDoiAsCard(it) },
+                    onDeleteCard = { viewModel.deleteProvenanceCard(it) },
+                    onAddClaim = { c, s, l -> viewModel.addClaimEvidence(c, s, l) },
+                    onCycleClaimStatus = { viewModel.cycleClaimStatus(it) },
+                    onDeleteClaim = { viewModel.deleteClaimEvidence(it) },
+                    onNotify = { viewModel.showMessage(it) },
                 )
             }
-        } else if (filteredDocs.isEmpty()) {
-            EnocEmptyState(
-                icon = Icons.Outlined.MenuBook,
-                title = strings.emptyLibraryTitle,
-                subtitle = strings.emptyLibrarySubtitle,
-            )
-        } else {
-            LazyColumn(
-                contentPadding = PaddingValues(16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-                modifier = Modifier.fillMaxSize(),
-            ) {
+            if (listError != null && docs.isEmpty()) {
+                item(key = "library_error") {
+                    Surface(
+                        color = MaterialTheme.colorScheme.errorContainer,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            text = listError,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                            modifier = Modifier.padding(14.dp),
+                        )
+                    }
+                }
+            } else if (filteredDocs.isEmpty()) {
+                item(key = "library_empty") {
+                    EnocEmptyState(
+                        icon = Icons.Outlined.MenuBook,
+                        title = strings.emptyLibraryTitle,
+                        subtitle = strings.emptyLibrarySubtitle,
+                    )
+                }
+            } else {
                 items(filteredDocs, key = { it.id }) { doc ->
                     LibraryDocCard(
                         doc = doc,

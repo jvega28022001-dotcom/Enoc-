@@ -62,6 +62,8 @@ import com.example.core.NotificationHelper
 import com.example.core.ProviderKeyStatus
 import com.example.core.SecretKeyResolver
 import com.example.core.TriadOrchestrationMode
+import androidx.compose.runtime.LaunchedEffect
+import com.example.core.EvidenceClass
 import com.example.data.SphereExecutionSnapshot
 import com.example.i18n.AppLanguage
 import com.example.i18n.LocalAppStrings
@@ -99,6 +101,13 @@ fun StatsSettingsScreen(
     val context = LocalContext.current
     val stats by viewModel.stats.collectAsStateWithLifecycle()
     val lastSphere by viewModel.lastSphereSnapshot.collectAsStateWithLifecycle()
+    val diagnostics by viewModel.lastDiagnostics.collectAsStateWithLifecycle()
+    val acceptanceSuite by viewModel.lastAcceptanceSuite.collectAsStateWithLifecycle()
+    val memContradictions by viewModel.memoryContradictions.collectAsStateWithLifecycle()
+
+    LaunchedEffect(Unit) {
+        viewModel.refreshDiagnosticsAndAcceptance()
+    }
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -476,6 +485,121 @@ fun StatsSettingsScreen(
                     Icon(Icons.AutoMirrored.Outlined.Logout, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp))
                     Text(strings.signOutLabel)
+                }
+            }
+        }
+
+        // Verified Technical Identity Card (honest questionnaire)
+        diagnostics?.let { report ->
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = MaterialTheme.colorScheme.surfaceContainer,
+                border = BorderStroke(0.75.dp, AntiqueGold.copy(alpha = 0.45f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("technical_identity_card"),
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = "Identidad técnica verificada",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = AntiqueGold,
+                    )
+                    Text(
+                        text = report.summaryNoteEs,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    report.items.forEach { item ->
+                        val badgeColor = when (item.evidenceClass) {
+                            EvidenceClass.VERIFIED -> EmeraldVerified
+                            EvidenceClass.CONFIGURED -> AntiqueGold
+                            EvidenceClass.INFERRED -> AntiqueSilver
+                            EvidenceClass.UNKNOWN -> GrayMuted
+                        }
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = "${item.category} · ${item.label}",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Text(
+                                    text = item.evidenceClass.labelEs,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = badgeColor,
+                                )
+                            }
+                            Text(
+                                text = item.value,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Offline Acceptance Suite + Memory Contradiction Alerts Card
+        Surface(
+            shape = RoundedCornerShape(18.dp),
+            color = MaterialTheme.colorScheme.surfaceContainer,
+            border = BorderStroke(0.75.dp, EmeraldVerified.copy(alpha = 0.45f)),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("acceptance_suite_card"),
+        ) {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "Pruebas de aceptación",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = EmeraldVerified,
+                    )
+                    OutlinedButton(
+                        onClick = { viewModel.refreshDiagnosticsAndAcceptance() },
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.testTag("run_acceptance_suite_button"),
+                    ) {
+                        Text("Ejecutar")
+                    }
+                }
+                acceptanceSuite?.let { suite ->
+                    Text(
+                        text = suite.summaryEs,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = if (suite.passedCount == suite.totalCount) EmeraldVerified else AntiqueGold,
+                    )
+                    suite.checks.forEach { chk ->
+                        Text(
+                            text = "${if (chk.passed) "✓" else "⚠"} ${chk.title}: ${chk.detailEs}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                if (memContradictions.isNotEmpty()) {
+                    Text(
+                        text = "Alertas en tu memoria (${memContradictions.size}): ${memContradictions.first().reasonEs}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = AntiqueGold,
+                    )
                 }
             }
         }

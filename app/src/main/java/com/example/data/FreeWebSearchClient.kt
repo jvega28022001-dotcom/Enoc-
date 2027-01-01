@@ -1172,10 +1172,10 @@ class FreeWebSearchClient {
     private fun searchOpenAlex(query: String, limit: Int): List<WebSearchHit> {
         if (isCooledDown("openalex")) return emptyList()
         val encoded = URLEncoder.encode(query, StandardCharsets.UTF_8.name())
-        val url = "https://api.openalex.org/works?search=$encoded&per-page=${limit.coerceIn(1, 3)}&mailto=enoc-app@example.com"
+        val url = "https://api.openalex.org/works?search=$encoded&per-page=${limit.coerceIn(1, 3)}"
         val req = Request.Builder()
             .url(url)
-            .header("User-Agent", "EnocAndroidAssistant/10.6 (mailto:enoc-app@example.com)")
+            .header("User-Agent", "EnocAndroidAssistant/39.0 (academic-research)")
             .header("Accept", "application/json")
             .get()
             .build()
@@ -1240,10 +1240,10 @@ class FreeWebSearchClient {
     private fun searchCrossref(query: String, limit: Int): List<WebSearchHit> {
         if (isCooledDown("crossref")) return emptyList()
         val encoded = URLEncoder.encode(query, StandardCharsets.UTF_8.name())
-        val url = "https://api.crossref.org/works?query=$encoded&rows=${limit.coerceIn(1, 3)}&mailto=enoc-app@example.com"
+        val url = "https://api.crossref.org/works?query=$encoded&rows=${limit.coerceIn(1, 3)}"
         val req = Request.Builder()
             .url(url)
-            .header("User-Agent", "EnocAndroidAssistant/10.6 (mailto:enoc-app@example.com)")
+            .header("User-Agent", "EnocAndroidAssistant/39.0 (academic-research)")
             .header("Accept", "application/json")
             .get()
             .build()
