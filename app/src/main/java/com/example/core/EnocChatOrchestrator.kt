@@ -30,6 +30,7 @@ enum class SentinelActionKind(val labelEs: String, val badgeEs: String) {
     ADD_API_CONNECTOR("Añadir conector API / MCP", "SENTINEL · CONECTOR"),
     OPEN_NOTION_SETUP("Configurar integración con Notion", "SENTINEL · NOTION"),
     OPEN_ZOTERO_SETUP("Configurar integración con Zotero", "SENTINEL · ZOTERO"),
+    CALL_MCP_TOOL("Ejecutar herramienta MCP", "SENTINEL · MCP"),
 }
 
 enum class ChatIntentKind {
@@ -61,6 +62,9 @@ data class SentinelActionProposal(
     val httpMethod: String = "GET",
     val connectorPermission: ConnectorPermission = ConnectorPermission.READ_ONLY,
     val catalogEntry: AgenticApiEntry? = null,
+    val mcpServerId: String = "",
+    val mcpToolName: String = "",
+    val mcpArgsJson: String = "{}",
     val conversationId: String = "",
 )
 

@@ -20,6 +20,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.outlined.Api
 import androidx.compose.material.icons.outlined.CloudOff
+import androidx.compose.material.icons.outlined.Hub
 import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material3.Button
@@ -57,6 +58,7 @@ fun SentinelActionDialog(
         SentinelActionKind.ADD_API_CONNECTOR -> Icons.Outlined.Api
         SentinelActionKind.OPEN_NOTION_SETUP -> Icons.Outlined.Link
         SentinelActionKind.OPEN_ZOTERO_SETUP -> Icons.Outlined.Link
+        SentinelActionKind.CALL_MCP_TOOL -> Icons.Outlined.Hub
     }
 
     Dialog(

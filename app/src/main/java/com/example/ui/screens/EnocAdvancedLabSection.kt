@@ -13,7 +13,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.AddCircleOutline
+import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.CloudDownload
+import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Dns
 import androidx.compose.material.icons.outlined.ExpandLess
@@ -21,11 +24,16 @@ import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.FactCheck
 import androidx.compose.material.icons.outlined.Hub
 import androidx.compose.material.icons.outlined.Memory
+import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.Storage
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -44,12 +52,19 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.core.LocalPreferences
+import com.example.data.McpHubState
+import com.example.data.McpServerConfig
+import com.example.data.McpToolInfo
+import com.example.i18n.AppLanguage
+import com.example.i18n.LocalAppLanguage
 import com.example.ui.components.GoldSilverDivider
 import com.example.ui.components.MetallicBadge
 import com.example.ui.theme.EmeraldVerified
@@ -127,11 +142,10 @@ fun EnocAdvancedLabSection(
             onSaveSearxng = { url -> viewModel.saveCustomSearxngUrl(url) },
         )
 
-        // 3. MCP Hub (HTTPS JSON-RPC 2.0)
+        // 3. MCP Hub (HTTPS JSON-RPC 2.0 + Live Official Registry Search)
         McpHubCard(
             viewModel = viewModel,
-            servers = mcpState.servers,
-            isBusy = mcpState.isBusy,
+            mcpState = mcpState,
         )
 
         // 4. Modelos Abiertos Offline (LiteRT-LM / sherpa-onnx)
@@ -265,16 +279,140 @@ private fun SelfHostedServerCard(
     }
 }
 
+private data class McpRegistryStrings(
+    val subtitle: String,
+    val registryHeader: String,
+    val searchPlaceholder: String,
+    val searchBtn: String,
+    val remoteOnlyChip: String,
+    val addOneTap: String,
+    val addedBadge: String,
+    val localOnlyBadge: String,
+    val copyRepoDesc: String,
+    val emptyHint: String,
+    val noMatches: String,
+    val manualHeader: String,
+    val testBtn: String,
+    val runToolBtn: String,
+    val toolDialogTitle: String,
+    val toolArgsLabel: String,
+    val sendSentinelBtn: String,
+    val cancelBtn: String,
+    val repoCopiedMsg: String,
+)
+
+private fun mcpStringsFor(lang: AppLanguage): McpRegistryStrings = when (lang) {
+    AppLanguage.EN -> McpRegistryStrings(
+        subtitle = "JSON-RPC 2.0 HTTPS client + live Official MCP Registry",
+        registryHeader = "Official MCP Registry (live)",
+        searchPlaceholder = "Search e.g. fetch, time, docs, notion…",
+        searchBtn = "Search",
+        remoteOnlyChip = "HTTPS ready (1-tap)",
+        addOneTap = "Add",
+        addedBadge = "Added",
+        localOnlyBadge = "PC/Docker only",
+        copyRepoDesc = "Copy repository URL",
+        emptyHint = "Tap Search to browse verified servers from registry.modelcontextprotocol.io and add HTTPS remotes with one tap.",
+        noMatches = "No servers matched. Try disabling the HTTPS filter or another term.",
+        manualHeader = "Or add a custom HTTPS endpoint",
+        testBtn = "Test",
+        runToolBtn = "Run",
+        toolDialogTitle = "Run MCP tool (Sentinel)",
+        toolArgsLabel = "JSON arguments",
+        sendSentinelBtn = "Approve in Sentinel",
+        cancelBtn = "Cancel",
+        repoCopiedMsg = "Repository URL copied",
+    )
+    AppLanguage.PT -> McpRegistryStrings(
+        subtitle = "Cliente JSON-RPC 2.0 HTTPS + Registro Oficial MCP ao vivo",
+        registryHeader = "Registro Oficial MCP (ao vivo)",
+        searchPlaceholder = "Buscar ex.: fetch, time, docs, notion…",
+        searchBtn = "Buscar",
+        remoteOnlyChip = "HTTPS prontos (1 toque)",
+        addOneTap = "Adicionar",
+        addedBadge = "Adicionado",
+        localOnlyBadge = "Só PC/Docker",
+        copyRepoDesc = "Copiar URL do repositório",
+        emptyHint = "Toque em Buscar para explorar servidores do registry.modelcontextprotocol.io e adicionar endpoints HTTPS com um toque.",
+        noMatches = "Nenhum servidor encontrado. Tente outro termo ou desative o filtro HTTPS.",
+        manualHeader = "Ou adicionar endpoint HTTPS manual",
+        testBtn = "Testar",
+        runToolBtn = "Executar",
+        toolDialogTitle = "Executar ferramenta MCP (Sentinel)",
+        toolArgsLabel = "Argumentos JSON",
+        sendSentinelBtn = "Aprovar no Sentinel",
+        cancelBtn = "Cancelar",
+        repoCopiedMsg = "URL do repositório copiada",
+    )
+    AppLanguage.FR -> McpRegistryStrings(
+        subtitle = "Client JSON-RPC 2.0 HTTPS + Registre Officiel MCP en direct",
+        registryHeader = "Registre Officiel MCP (en direct)",
+        searchPlaceholder = "Chercher ex. : fetch, time, docs, notion…",
+        searchBtn = "Chercher",
+        remoteOnlyChip = "HTTPS prêts (1 clic)",
+        addOneTap = "Ajouter",
+        addedBadge = "Ajouté",
+        localOnlyBadge = "PC/Docker seul",
+        copyRepoDesc = "Copier l'URL du dépôt",
+        emptyHint = "Appuyez sur Chercher pour parcourir registry.modelcontextprotocol.io et ajouter les serveurs HTTPS en un clic.",
+        noMatches = "Aucun serveur trouvé. Essayez un autre terme ou retirez le filtre HTTPS.",
+        manualHeader = "Ou ajouter un endpoint HTTPS manuel",
+        testBtn = "Tester",
+        runToolBtn = "Lancer",
+        toolDialogTitle = "Exécuter l'outil MCP (Sentinel)",
+        toolArgsLabel = "Arguments JSON",
+        sendSentinelBtn = "Approuver via Sentinel",
+        cancelBtn = "Annuler",
+        repoCopiedMsg = "URL du dépôt copiée",
+    )
+    AppLanguage.ES -> McpRegistryStrings(
+        subtitle = "Cliente JSON-RPC 2.0 HTTPS + Registro Oficial MCP en vivo",
+        registryHeader = "Registro Oficial MCP (en vivo)",
+        searchPlaceholder = "Buscar ej.: fetch, time, docs, notion…",
+        searchBtn = "Buscar",
+        remoteOnlyChip = "HTTPS listos (1 toque)",
+        addOneTap = "Añadir",
+        addedBadge = "Añadido",
+        localOnlyBadge = "Solo PC/Docker",
+        copyRepoDesc = "Copiar URL del repositorio",
+        emptyHint = "Pulsa Buscar para explorar servidores verificados de registry.modelcontextprotocol.io y añadir remotos HTTPS con un toque.",
+        noMatches = "Sin resultados. Prueba otro término o desactiva el filtro HTTPS.",
+        manualHeader = "O añadir endpoint HTTPS manual",
+        testBtn = "Probar",
+        runToolBtn = "Ejecutar",
+        toolDialogTitle = "Ejecutar herramienta MCP (Sentinel)",
+        toolArgsLabel = "Argumentos JSON",
+        sendSentinelBtn = "Aprobar en Sentinel",
+        cancelBtn = "Cancelar",
+        repoCopiedMsg = "URL del repositorio copiada",
+    )
+}
+
 @Composable
 private fun McpHubCard(
     viewModel: EnocViewModel,
-    servers: List<com.example.data.McpServerConfig>,
-    isBusy: Boolean,
+    mcpState: McpHubState,
 ) {
+    val lang = LocalAppLanguage.current
+    val labels = remember(lang) { mcpStringsFor(lang) }
+    val clipboard = LocalClipboardManager.current
+
+    val servers = mcpState.servers
+    val isBusy = mcpState.isBusy
+
     var expanded by remember { mutableStateOf(false) }
+    var showManualForm by remember { mutableStateOf(false) }
+    var registryQuery by remember { mutableStateOf(mcpState.registryQuery) }
     var name by remember { mutableStateOf("") }
     var url by remember { mutableStateOf("") }
     var token by remember { mutableStateOf("") }
+    var expandedServerId by remember { mutableStateOf<String?>(null) }
+    var toolDialogTarget by remember { mutableStateOf<Pair<McpServerConfig, McpToolInfo>?>(null) }
+    var toolArgsInput by remember { mutableStateOf("{}") }
+
+    val configuredUrls = remember(servers) {
+        servers.map { it.endpointUrl.trim().lowercase() }.toSet()
+    }
 
     Surface(
         shape = RoundedCornerShape(18.dp),
@@ -297,7 +435,7 @@ private fun McpHubCard(
                     Column {
                         Text("MCP Hub (${servers.size})", style = MaterialTheme.typography.titleSmall)
                         Text(
-                            text = "Cliente JSON-RPC 2.0 HTTPS + catálogo awesome-mcp-servers",
+                            text = labels.subtitle,
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
@@ -317,92 +455,384 @@ private fun McpHubCard(
             }
 
             AnimatedVisibility(visible = expanded) {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = name,
-                        onValueChange = { name = it },
-                        label = { Text("Nombre servidor MCP") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth().testTag("mcp_name_input"),
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    // ---- Live Official MCP Registry Search & 1-Tap Quick-Add ----
+                    Text(
+                        text = labels.registryHeader,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.primary,
+                        fontWeight = FontWeight.SemiBold,
                     )
-                    OutlinedTextField(
-                        value = url,
-                        onValueChange = { url = it },
-                        label = { Text("Endpoint HTTPS o localhost") },
-                        placeholder = { Text("https://tu-mcp.ejemplo/mcp") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth().testTag("mcp_url_input"),
-                    )
-                    OutlinedTextField(
-                        value = token,
-                        onValueChange = { token = it },
-                        label = { Text("Bearer token opcional") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth().testTag("mcp_token_input"),
-                    )
-                    Button(
-                        onClick = {
-                            if (name.isNotBlank() && url.isNotBlank()) {
-                                viewModel.addMcpServer(name, url, token)
-                                name = ""
-                                url = ""
-                                token = ""
-                            }
-                        },
-                        enabled = !isBusy && name.isNotBlank() && url.isNotBlank(),
-                        modifier = Modifier.fillMaxWidth().testTag("mcp_add_server_btn"),
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text("Añadir servidor MCP")
+                        OutlinedTextField(
+                            value = registryQuery,
+                            onValueChange = { registryQuery = it },
+                            placeholder = { Text(labels.searchPlaceholder, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                            leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f).testTag("mcp_registry_search_input"),
+                        )
+                        Button(
+                            onClick = { viewModel.searchMcpRegistry(registryQuery, mcpState.registryRemoteOnly) },
+                            enabled = !mcpState.isSearchingRegistry,
+                            modifier = Modifier.testTag("mcp_registry_search_btn"),
+                        ) {
+                            if (mcpState.isSearchingRegistry) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.dp,
+                                    color = MaterialTheme.colorScheme.onPrimary,
+                                )
+                            } else {
+                                Text(labels.searchBtn, maxLines = 1)
+                            }
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        FilterChip(
+                            selected = mcpState.registryRemoteOnly,
+                            onClick = { viewModel.setMcpRegistryRemoteOnly(!mcpState.registryRemoteOnly) },
+                            label = { Text(labels.remoteOnlyChip, maxLines = 1) },
+                            modifier = Modifier.testTag("mcp_registry_remote_filter"),
+                        )
                     }
 
-                    servers.forEach { srv ->
+                    if (!mcpState.registryError.isNullOrBlank()) {
                         Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.errorContainer,
                             modifier = Modifier.fillMaxWidth(),
                         ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth().padding(10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(srv.name, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    Text(
-                                        text = "${srv.lastStatus} · ${srv.discoveredTools.size} herramientas",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                                TextButton(
-                                    onClick = { viewModel.discoverMcpTools(srv.id) },
-                                    enabled = !isBusy,
-                                    modifier = Modifier.testTag("mcp_discover_${srv.id}"),
+                            Text(
+                                text = mcpState.registryError,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                                modifier = Modifier.padding(10.dp),
+                            )
+                        }
+                    } else if (!mcpState.hasSearchedRegistry) {
+                        Text(
+                            text = labels.emptyHint,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    } else if (!mcpState.isSearchingRegistry && mcpState.registryResults.isEmpty()) {
+                        Text(
+                            text = labels.noMatches,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    } else {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            mcpState.registryResults.take(20).forEach { item ->
+                                val alreadyAdded = item.remoteUrl.isNotBlank() &&
+                                    configuredUrls.contains(item.remoteUrl.trim().lowercase())
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                    border = BorderStroke(
+                                        0.6.dp,
+                                        if (item.isRemoteConnectable) MaterialTheme.colorScheme.primary.copy(alpha = 0.3f)
+                                        else MaterialTheme.colorScheme.outlineVariant,
+                                    ),
+                                    modifier = Modifier.fillMaxWidth(),
                                 ) {
-                                    Text("Probar")
-                                }
-                                IconButton(
-                                    onClick = { viewModel.deleteMcpServer(srv.id) },
-                                    modifier = Modifier.testTag("mcp_delete_${srv.id}"),
-                                ) {
-                                    Icon(Icons.Outlined.DeleteOutline, contentDescription = "Eliminar servidor MCP")
+                                    Column(
+                                        modifier = Modifier.padding(10.dp),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                        ) {
+                                            Column(modifier = Modifier.weight(1f).padding(end = 6.dp)) {
+                                                Text(
+                                                    text = item.title,
+                                                    style = MaterialTheme.typography.labelLarge,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                                Text(
+                                                    text = item.name,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                            }
+                                            when {
+                                                alreadyAdded -> {
+                                                    MetallicBadge(
+                                                        text = labels.addedBadge,
+                                                        icon = Icons.Outlined.CheckCircle,
+                                                        accentGold = true,
+                                                    )
+                                                }
+                                                item.isRemoteConnectable -> {
+                                                    Button(
+                                                        onClick = { viewModel.quickAddMcpFromRegistry(item) },
+                                                        enabled = !isBusy,
+                                                        shape = RoundedCornerShape(10.dp),
+                                                        modifier = Modifier.testTag("mcp_quick_add_${item.id.take(24)}"),
+                                                    ) {
+                                                        Icon(
+                                                            Icons.Outlined.AddCircleOutline,
+                                                            contentDescription = null,
+                                                            modifier = Modifier.size(16.dp),
+                                                        )
+                                                        Spacer(Modifier.width(4.dp))
+                                                        Text(labels.addOneTap, maxLines = 1)
+                                                    }
+                                                }
+                                                else -> {
+                                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                                        MetallicBadge(text = labels.localOnlyBadge, accentGold = false)
+                                                        if (item.repositoryUrl.isNotBlank()) {
+                                                            IconButton(
+                                                                onClick = {
+                                                                    clipboard.setText(AnnotatedString(item.repositoryUrl))
+                                                                    viewModel.showMessage(labels.repoCopiedMsg)
+                                                                },
+                                                            ) {
+                                                                Icon(
+                                                                    Icons.Outlined.ContentCopy,
+                                                                    contentDescription = labels.copyRepoDesc,
+                                                                    modifier = Modifier.size(16.dp),
+                                                                )
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        if (item.description.isNotBlank()) {
+                                            Text(
+                                                text = item.description,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
+                                        if (item.isRemoteConnectable) {
+                                            Text(
+                                                text = "${item.remoteType.uppercase()} · ${item.remoteUrl}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = EmeraldVerified,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
                     }
 
+                    // ---- Connected MCP Servers List + Tool Execution ----
+                    if (servers.isNotEmpty()) {
+                        GoldSilverDivider()
+                        servers.forEach { srv ->
+                            val showTools = expandedServerId == srv.id
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                onClick = {
+                                    expandedServerId = if (showTools) null else srv.id
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                srv.name,
+                                                style = MaterialTheme.typography.labelLarge,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                            Text(
+                                                text = "${srv.lastStatus} · ${srv.discoveredTools.size} herramientas",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                        }
+                                        TextButton(
+                                            onClick = { viewModel.discoverMcpTools(srv.id) },
+                                            enabled = !isBusy,
+                                            modifier = Modifier.testTag("mcp_discover_${srv.id}"),
+                                        ) {
+                                            Text(labels.testBtn)
+                                        }
+                                        IconButton(
+                                            onClick = { viewModel.deleteMcpServer(srv.id) },
+                                            modifier = Modifier.testTag("mcp_delete_${srv.id}"),
+                                        ) {
+                                            Icon(Icons.Outlined.DeleteOutline, contentDescription = "Eliminar servidor MCP")
+                                        }
+                                    }
+                                    AnimatedVisibility(visible = showTools && srv.discoveredTools.isNotEmpty()) {
+                                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            srv.discoveredTools.forEach { tool ->
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                                ) {
+                                                    Column(modifier = Modifier.weight(1f).padding(end = 6.dp)) {
+                                                        Text(
+                                                            text = tool.name,
+                                                            style = MaterialTheme.typography.labelMedium,
+                                                            color = MaterialTheme.colorScheme.primary,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis,
+                                                        )
+                                                        if (tool.description.isNotBlank()) {
+                                                            Text(
+                                                                text = tool.description,
+                                                                style = MaterialTheme.typography.bodySmall,
+                                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                                maxLines = 2,
+                                                                overflow = TextOverflow.Ellipsis,
+                                                            )
+                                                        }
+                                                    }
+                                                    OutlinedButton(
+                                                        onClick = {
+                                                            toolArgsInput = "{}"
+                                                            toolDialogTarget = srv to tool
+                                                        },
+                                                        modifier = Modifier.testTag("mcp_run_${tool.name.take(20)}"),
+                                                    ) {
+                                                        Icon(Icons.Outlined.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
+                                                        Spacer(Modifier.width(4.dp))
+                                                        Text(labels.runToolBtn, maxLines = 1)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // ---- Manual HTTPS Endpoint Form (collapsible) ----
                     GoldSilverDivider()
-                    Text("Catálogo curado (solo referencia)", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
-                    viewModel.mcpStore.curatedCatalog.forEach { ref ->
-                        Text(
-                            text = "• ${ref.name} (${ref.license}): ${ref.summaryEs}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    TextButton(
+                        onClick = { showManualForm = !showManualForm },
+                        modifier = Modifier.fillMaxWidth().testTag("mcp_toggle_manual_form"),
+                    ) {
+                        Text(labels.manualHeader)
+                        Spacer(Modifier.width(4.dp))
+                        Icon(
+                            imageVector = if (showManualForm) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
                         )
+                    }
+                    AnimatedVisibility(visible = showManualForm) {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedTextField(
+                                value = name,
+                                onValueChange = { name = it },
+                                label = { Text("Nombre servidor MCP") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth().testTag("mcp_name_input"),
+                            )
+                            OutlinedTextField(
+                                value = url,
+                                onValueChange = { url = it },
+                                label = { Text("Endpoint HTTPS o localhost") },
+                                placeholder = { Text("https://tu-mcp.ejemplo/mcp") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth().testTag("mcp_url_input"),
+                            )
+                            OutlinedTextField(
+                                value = token,
+                                onValueChange = { token = it },
+                                label = { Text("Bearer token opcional") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth().testTag("mcp_token_input"),
+                            )
+                            Button(
+                                onClick = {
+                                    if (name.isNotBlank() && url.isNotBlank()) {
+                                        viewModel.addMcpServer(name, url, token)
+                                        name = ""
+                                        url = ""
+                                        token = ""
+                                    }
+                                },
+                                enabled = !isBusy && name.isNotBlank() && url.isNotBlank(),
+                                modifier = Modifier.fillMaxWidth().testTag("mcp_add_server_btn"),
+                            ) {
+                                Text("Añadir servidor MCP")
+                            }
+                        }
                     }
                 }
             }
         }
+    }
+
+    toolDialogTarget?.let { (srv, tool) ->
+        AlertDialog(
+            onDismissRequest = { toolDialogTarget = null },
+            title = { Text("${labels.toolDialogTitle}: ${tool.name}", color = MaterialTheme.colorScheme.primary) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (tool.description.isNotBlank()) {
+                        Text(tool.description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    OutlinedTextField(
+                        value = toolArgsInput,
+                        onValueChange = { toolArgsInput = it },
+                        label = { Text(labels.toolArgsLabel) },
+                        minLines = 3,
+                        maxLines = 6,
+                        modifier = Modifier.fillMaxWidth().testTag("mcp_tool_args_input"),
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        viewModel.requestMcpToolApproval(
+                            serverId = srv.id,
+                            serverName = srv.name,
+                            toolName = tool.name,
+                            argsJson = toolArgsInput,
+                        )
+                        toolDialogTarget = null
+                    },
+                    modifier = Modifier.testTag("mcp_tool_send_sentinel_btn"),
+                ) {
+                    Text(labels.sendSentinelBtn)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { toolDialogTarget = null }) {
+                    Text(labels.cancelBtn)
+                }
+            },
+        )
     }
 }
 

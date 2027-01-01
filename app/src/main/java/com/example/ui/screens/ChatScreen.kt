@@ -105,6 +105,7 @@ import com.example.ui.components.AttachAndCreateSheet
 import com.example.ui.components.AttachmentsPreviewStrip
 import com.example.ui.components.CitedSourcesStrip
 import com.example.ui.components.EnocEmblem
+import com.example.ui.components.EnocMascotAvatar
 import com.example.ui.components.FormattedAiText
 import com.example.ui.components.GeneratedArtifactCard
 import com.example.ui.components.GoldSilverDivider
@@ -300,64 +301,53 @@ fun ChatScreen(
             modifier = Modifier.fillMaxWidth(),
         ) {
             Column {
-                Row(
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 8.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        modifier = Modifier.weight(1f),
+                    // Left: Hamburger menu (ChatGPT / Muse style)
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        border = BorderStroke(0.65.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
+                        modifier = Modifier
+                            .size(48.dp)
+                            .align(Alignment.CenterStart),
                     ) {
-                        Surface(
-                            shape = androidx.compose.foundation.shape.CircleShape,
-                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                            border = BorderStroke(0.65.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
-                            modifier = Modifier.size(48.dp),
+                        IconButton(
+                            onClick = onOpenDrawer,
+                            modifier = Modifier.testTag("open_menu_drawer_button"),
                         ) {
-                            IconButton(
-                                onClick = onOpenDrawer,
-                                modifier = Modifier.testTag("open_menu_drawer_button"),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Menu,
-                                    contentDescription = "Abrir menú",
-                                    tint = MaterialTheme.colorScheme.onSurface,
-                                    modifier = Modifier.size(22.dp),
-                                )
-                            }
-                        }
-                        EnocEmblem(size = 28.dp)
-                        Spacer(Modifier.width(6.dp))
-                        Column {
-                            Text(
-                                text = strings.appName,
-                                style = MaterialTheme.typography.titleMedium.copy(
-                                    fontWeight = FontWeight.SemiBold,
-                                    letterSpacing = 0.6.sp,
-                                ),
-                                color = MaterialTheme.colorScheme.onSurface,
-                            )
-                            Text(
-                                text = if (enabledLibraryCount > 0) {
-                                    "$enabledLibraryCount docs activos"
-                                } else {
-                                    "Multi-IA · Asistente"
-                                },
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
+                            Icon(
+                                imageVector = Icons.Rounded.Menu,
+                                contentDescription = "Abrir menú",
+                                tint = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(22.dp),
                             )
                         }
                     }
 
+                    // Center: Floating Enoc Mascot (open manuscript, quill & inkwell)
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier
+                            .align(Alignment.Center)
+                            .testTag("enoc_header_mascot"),
+                    ) {
+                        EnocMascotAvatar(
+                            size = 40.dp,
+                            showHalo = true,
+                            animateFloat = true,
+                            isActiveThinking = chatUi.isGenerating,
+                        )
+                    }
+
+                    // Right: Network status badge + New Chat button
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(2.dp),
+                        modifier = Modifier.align(Alignment.CenterEnd),
                     ) {
                         NetworkStatusBadge(status = networkStatus)
                         IconButton(
@@ -1181,8 +1171,13 @@ private fun CopilotWelcomeCanvas(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = if (isImeVisible) Arrangement.Top else Arrangement.Center,
     ) {
-        EnocEmblem(size = if (isImeVisible) 40.dp else 56.dp)
-        Spacer(Modifier.height(if (isImeVisible) 8.dp else 14.dp))
+        EnocMascotAvatar(
+            size = if (isImeVisible) 64.dp else 116.dp,
+            showHalo = true,
+            animateFloat = true,
+            modifier = Modifier.testTag("enoc_welcome_mascot"),
+        )
+        Spacer(Modifier.height(if (isImeVisible) 6.dp else 10.dp))
         Text(
             text = strings.emptyChatTitle,
             style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.SemiBold),

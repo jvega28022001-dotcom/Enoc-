@@ -74,6 +74,7 @@ import com.example.data.LightRagGraphEngine
 import com.example.data.LightRagGraphSnapshot
 import com.example.data.McpClientStore
 import com.example.data.McpHubState
+import com.example.data.McpRegistryItem
 import com.example.data.OfflineModelHubState
 import com.example.data.OfflineModelManager
 import com.example.data.OfflineModelSpec
@@ -2814,6 +2815,50 @@ class EnocViewModel(
                     )
                     requestNavigation(EnocNavRequest(destination = EnocNavDestination.TASKS, tasksSubTab = 3))
                 }
+                SentinelActionKind.CALL_MCP_TOOL -> {
+                    val argsObj = runCatching { org.json.JSONObject(proposal.mcpArgsJson.ifBlank { "{}" }) }
+                        .getOrDefault(org.json.JSONObject())
+                    val callRes = mcpStore.callTool(
+                        serverId = proposal.mcpServerId,
+                        toolName = proposal.mcpToolName,
+                        argumentsJson = argsObj,
+                    )
+                    callRes.onSuccess { rawOut ->
+                        repository.addAuditLog(
+                            userId = currentUserId,
+                            actionType = "SENTINEL_MCP",
+                            summary = "Ejecutada herramienta MCP: ${proposal.mcpToolName}",
+                            status = "APPROVED",
+                        )
+                        val convId = proposal.conversationId.ifBlank { _chatUiState.value.activeConversationId.orEmpty() }
+                        val safeOutput = EnocTechnicalDiagnostics.wrapUntrusted(
+                            sourceLabel = "MCP:${proposal.mcpToolName}",
+                            content = rawOut.take(3500),
+                        )
+                        if (convId.isNotBlank()) {
+                            repository.addMessage(
+                                userId = currentUserId,
+                                convId = convId,
+                                role = "MODEL",
+                                content = "Resultado MCP aprobado por Sentinel (**${proposal.mcpToolName}**):\n\n```json\n${safeOutput.take(3200)}\n```",
+                                usedWebSearch = false,
+                                modelUsed = "MCP:${proposal.mcpToolName}",
+                                latencyMs = 0L,
+                                citedSources = emptyList(),
+                                effortLevel = _chatUiState.value.effortLevel,
+                            )
+                        }
+                        showMessage("Herramienta MCP ejecutada: ${proposal.mcpToolName}")
+                    }.onFailure { err ->
+                        repository.addAuditLog(
+                            userId = currentUserId,
+                            actionType = "SENTINEL_MCP",
+                            summary = "Error en MCP ${proposal.mcpToolName}: ${err.localizedMessage}",
+                            status = "ERROR",
+                        )
+                        showMessage(err.localizedMessage ?: "Error ejecutando herramienta MCP")
+                    }
+                }
             }
         }
     }
@@ -3333,6 +3378,65 @@ class EnocViewModel(
     fun deleteMcpServer(serverId: String) {
         mcpStore.deleteServer(serverId)
         showMessage("Servidor MCP eliminado")
+    }
+
+    fun searchMcpRegistry(query: String, remoteOnly: Boolean = mcpState.value.registryRemoteOnly) {
+        viewModelScope.launch {
+            val res = mcpStore.searchOfficialRegistry(query = query, remoteOnly = remoteOnly)
+            res.onSuccess { list ->
+                showMessage("Registro oficial MCP: ${list.size} servidor(es)")
+            }.onFailure { err ->
+                showMessage(err.localizedMessage ?: "No se pudo consultar el Registro MCP")
+            }
+        }
+    }
+
+    fun setMcpRegistryRemoteOnly(remoteOnly: Boolean) {
+        mcpStore.setRegistryRemoteOnly(remoteOnly)
+        if (mcpState.value.hasSearchedRegistry) {
+            searchMcpRegistry(mcpState.value.registryQuery, remoteOnly)
+        }
+    }
+
+    fun quickAddMcpFromRegistry(item: McpRegistryItem) {
+        val res = mcpStore.quickAddFromRegistry(item)
+        res.onSuccess { srv ->
+            showMessage("MCP añadido: ${srv.name}. Descubriendo herramientas…")
+            viewModelScope.launch {
+                val disc = mcpStore.discoverTools(srv.id)
+                disc.onSuccess { tools ->
+                    showMessage("${srv.name} listo (${tools.size} herramientas)")
+                }.onFailure { err ->
+                    showMessage("${srv.name} añadido (aviso: ${err.localizedMessage?.take(60) ?: "requiere auth o prueba"})")
+                }
+            }
+        }.onFailure { err ->
+            showMessage(err.localizedMessage ?: "No se pudo añadir el servidor MCP")
+        }
+    }
+
+    fun requestMcpToolApproval(
+        serverId: String,
+        serverName: String,
+        toolName: String,
+        argsJson: String,
+    ) {
+        val cleanArgs = argsJson.trim().ifBlank { "{}" }
+        val proposal = SentinelActionProposal(
+            kind = SentinelActionKind.CALL_MCP_TOOL,
+            title = "$serverName → $toolName",
+            summary = "Enoc solicita permiso Sentinel para ejecutar esta herramienta MCP externa con los parámetros indicados.",
+            detailLines = listOf(
+                "Servidor" to serverName.take(40),
+                "Herramienta" to toolName.take(40),
+                "Args" to cleanArgs.take(48),
+            ),
+            mcpServerId = serverId,
+            mcpToolName = toolName,
+            mcpArgsJson = cleanArgs,
+            conversationId = _chatUiState.value.activeConversationId.orEmpty(),
+        )
+        _pendingSentinelAction.value = proposal
     }
 
     fun refreshOfflineModels() {
