@@ -68,6 +68,8 @@ import com.example.data.ProjectPage
 import com.example.data.ProjectPageStatus
 import com.example.data.UiState
 import com.example.i18n.AppLanguage
+import com.example.i18n.displayLabel
+import com.example.i18n.extraLabelsFor
 import com.example.viewmodel.EnocViewModel
 
 @Composable
@@ -75,6 +77,7 @@ fun ProjectsScreen(
     viewModel: EnocViewModel,
     currentLanguage: AppLanguage,
 ) {
+    val extra = remember(currentLanguage) { extraLabelsFor(currentLanguage) }
     val pagesState by viewModel.projectPagesState.collectAsStateWithLifecycle()
     val activePageId by viewModel.activeProjectPageId.collectAsStateWithLifecycle()
     val isPlanning by viewModel.isPlanningProjectAction.collectAsStateWithLifecycle()
@@ -133,7 +136,7 @@ fun ProjectsScreen(
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "Proyectos",
+                    text = com.example.core.EnocNavDestination.PROJECTS.displayLabel(currentLanguage),
                     style = MaterialTheme.typography.headlineSmall,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onBackground,
@@ -149,7 +152,7 @@ fun ProjectsScreen(
                         modifier = Modifier.size(14.dp),
                     )
                     Text(
-                        text = "Espacio personal · Enoc pide permiso antes de actuar",
+                        text = extra.projectsSubtitle,
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,

@@ -69,6 +69,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.core.EnocNavDestination
 import com.example.data.Conversation
+import com.example.i18n.LocalAppLanguage
+import com.example.i18n.displayLabel
+import com.example.i18n.extraLabelsFor
 
 @Composable
 fun EnocNavigationDrawer(
@@ -93,6 +96,8 @@ fun EnocNavigationDrawer(
     onUnarchiveConversation: (String) -> Unit,
     onDeleteConversation: (String) -> Unit,
 ) {
+    val currentLanguage = LocalAppLanguage.current
+    val extra = remember(currentLanguage) { extraLabelsFor(currentLanguage) }
     var searchOpen by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
     var showArchivedList by remember { mutableStateOf(false) }
@@ -189,7 +194,7 @@ fun EnocNavigationDrawer(
                     ) {
                         Icon(
                             imageVector = if (searchOpen) Icons.Filled.Close else Icons.Outlined.Search,
-                            contentDescription = "Buscar chats",
+                            contentDescription = extra.drawerSearchChats,
                             tint = MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier.size(20.dp),
                         )
@@ -201,7 +206,7 @@ fun EnocNavigationDrawer(
                 OutlinedTextField(
                     value = searchQuery,
                     onValueChange = { searchQuery = it },
-                    placeholder = { Text("Buscar conversaciones…", maxLines = 1) },
+                    placeholder = { Text(extra.drawerSearchPlaceholder, maxLines = 1) },
                     singleLine = true,
                     shape = RoundedCornerShape(14.dp),
                     colors = OutlinedTextFieldDefaults.colors(
@@ -227,7 +232,7 @@ fun EnocNavigationDrawer(
                 item("nav_sections") {
                     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         DrawerSectionItem(
-                            label = "Chat",
+                            label = EnocNavDestination.CHAT.displayLabel(currentLanguage),
                             icon = Icons.Outlined.AutoAwesome,
                             selected = activeDestination == EnocNavDestination.CHAT && !showArchivedList,
                             badge = null,
@@ -238,7 +243,7 @@ fun EnocNavigationDrawer(
                             },
                         )
                         DrawerSectionItem(
-                            label = "Proyectos",
+                            label = EnocNavDestination.PROJECTS.displayLabel(currentLanguage),
                             icon = Icons.Outlined.FolderSpecial,
                             selected = activeDestination == EnocNavDestination.PROJECTS,
                             badge = projectCount.takeIf { it > 0 }?.toString(),
@@ -246,7 +251,7 @@ fun EnocNavigationDrawer(
                             onClick = { onNavigate(EnocNavDestination.PROJECTS, null) },
                         )
                         DrawerSectionItem(
-                            label = "Biblioteca Viva",
+                            label = EnocNavDestination.LIBRARY.displayLabel(currentLanguage),
                             icon = Icons.Outlined.MenuBook,
                             selected = activeDestination == EnocNavDestination.LIBRARY,
                             badge = libraryCount.takeIf { it > 0 }?.toString(),
@@ -254,7 +259,7 @@ fun EnocNavigationDrawer(
                             onClick = { onNavigate(EnocNavDestination.LIBRARY, null) },
                         )
                         DrawerSectionItem(
-                            label = "Tareas",
+                            label = EnocNavDestination.TASKS.displayLabel(currentLanguage),
                             icon = Icons.Outlined.TaskAlt,
                             selected = activeDestination == EnocNavDestination.TASKS,
                             badge = (tasksCount + triadPendingCount).takeIf { it > 0 }?.toString(),
@@ -262,7 +267,7 @@ fun EnocNavigationDrawer(
                             onClick = { onNavigate(EnocNavDestination.TASKS, 0) },
                         )
 
-                        // Quick sub-jumps inside Tareas (Hoy, Tríada, APIs/Notion, Estudio)
+                        // Quick sub-jumps inside Tareas (Today, Triad, APIs/Notion, Studio)
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -270,11 +275,11 @@ fun EnocNavigationDrawer(
                                 .padding(start = 40.dp, end = 6.dp, bottom = 6.dp, top = 2.dp),
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
-                            DrawerShortcutChip("Hoy", "drawer_jump_hoy") {
+                            DrawerShortcutChip(extra.todayTab, "drawer_jump_hoy") {
                                 onNavigate(EnocNavDestination.TASKS, 1)
                             }
                             DrawerShortcutChip(
-                                label = if (triadPendingCount > 0) "Tríada ($triadPendingCount)" else "Tríada",
+                                label = if (triadPendingCount > 0) "${extra.triadTab} ($triadPendingCount)" else extra.triadTab,
                                 testTag = "drawer_jump_triada",
                             ) {
                                 onNavigate(EnocNavDestination.TASKS, 2)
@@ -282,13 +287,13 @@ fun EnocNavigationDrawer(
                             DrawerShortcutChip("APIs / Notion", "drawer_jump_apis") {
                                 onNavigate(EnocNavDestination.TASKS, 3)
                             }
-                            DrawerShortcutChip("Estudio", "drawer_jump_estudio") {
+                            DrawerShortcutChip(extra.studioTab, "drawer_jump_estudio") {
                                 onNavigate(EnocNavDestination.TASKS, 6)
                             }
                         }
 
                         DrawerSectionItem(
-                            label = "Memoria y Skills",
+                            label = EnocNavDestination.MEMORY.displayLabel(currentLanguage),
                             icon = Icons.Outlined.Psychology,
                             selected = activeDestination == EnocNavDestination.MEMORY,
                             badge = memoryAndSkillsCount.takeIf { it > 0 }?.toString(),
@@ -296,7 +301,7 @@ fun EnocNavigationDrawer(
                             onClick = { onNavigate(EnocNavDestination.MEMORY, null) },
                         )
                         DrawerSectionItem(
-                            label = "Panel y Ajustes",
+                            label = EnocNavDestination.PANEL.displayLabel(currentLanguage),
                             icon = Icons.Outlined.Insights,
                             selected = activeDestination == EnocNavDestination.PANEL,
                             badge = null,
@@ -304,7 +309,7 @@ fun EnocNavigationDrawer(
                             onClick = { onNavigate(EnocNavDestination.PANEL, null) },
                         )
                         DrawerSectionItem(
-                            label = "Chats Archivados",
+                            label = extra.drawerArchivedChats,
                             icon = Icons.Outlined.Archive,
                             selected = showArchivedList,
                             badge = archivedConversations.size.takeIf { it > 0 }?.toString(),
@@ -331,12 +336,12 @@ fun EnocNavigationDrawer(
                             horizontalArrangement = Arrangement.SpaceBetween,
                         ) {
                             Text(
-                                text = "Chats Archivados",
+                                text = extra.drawerArchivedChats,
                                 style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
                                 color = MaterialTheme.colorScheme.primary,
                             )
                             TextButton(onClick = { showArchivedList = false }) {
-                                Text("Ver recientes", style = MaterialTheme.typography.labelMedium)
+                                Text(extra.drawerViewRecent, style = MaterialTheme.typography.labelMedium)
                             }
                         }
                     }
@@ -344,7 +349,7 @@ fun EnocNavigationDrawer(
                     if (archivedConversations.isEmpty()) {
                         item("archived_empty") {
                             Text(
-                                text = "No tienes chats archivados. Usa el menú (⋮) en cualquier conversación para archivarla.",
+                                text = extra.drawerArchivedEmpty,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
@@ -368,7 +373,7 @@ fun EnocNavigationDrawer(
                     if (pinnedConversations.isNotEmpty()) {
                         item("pinned_header") {
                             Text(
-                                text = "Fijados",
+                                text = extra.drawerPinned,
                                 style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
@@ -390,7 +395,7 @@ fun EnocNavigationDrawer(
 
                     item("chats_header") {
                         Text(
-                            text = "Chats",
+                            text = extra.drawerChats,
                             style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
@@ -401,9 +406,9 @@ fun EnocNavigationDrawer(
                         item("chats_empty") {
                             Text(
                                 text = if (normalizedQuery.isNotBlank()) {
-                                    "Sin resultados para «$searchQuery»."
+                                    "${extra.drawerNoResultsPrefix} «$searchQuery»."
                                 } else {
-                                    "Inicia una conversación con Enoc usando «Nuevo chat»."
+                                    extra.drawerStartChatHint
                                 },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,

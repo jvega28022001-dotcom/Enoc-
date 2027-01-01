@@ -22,10 +22,13 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.MenuBook
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.outlined.CloudDownload
+import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.DeleteOutline
-import androidx.compose.material.icons.outlined.MenuBook
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Psychology
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Save
@@ -56,7 +59,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -68,6 +73,8 @@ import com.example.data.MemoryItem
 import com.example.data.UiState
 import com.example.i18n.AppLanguage
 import com.example.i18n.LocalAppStrings
+import com.example.i18n.displayLabel
+import com.example.i18n.extraLabelsFor
 import com.example.ui.components.EnocEmptyState
 import com.example.ui.components.GoldSilverDivider
 import com.example.ui.components.MetallicBadge
@@ -84,6 +91,7 @@ fun MemoryScreen(
     currentLanguage: AppLanguage,
 ) {
     val strings = LocalAppStrings.current
+    val extra = remember(currentLanguage) { extraLabelsFor(currentLanguage) }
     val memoriesUi by viewModel.memoriesState.collectAsStateWithLifecycle()
     val commandsUi by viewModel.commandsState.collectAsStateWithLifecycle()
     val settings by viewModel.userSettings.collectAsStateWithLifecycle()
@@ -99,18 +107,27 @@ fun MemoryScreen(
     var showAddMemoryDialog by remember { mutableStateOf(false) }
     var showAddCommandDialog by remember { mutableStateOf(false) }
     var showImportSkillDialog by remember { mutableStateOf(false) }
+    var inspectedMemory by remember { mutableStateOf<MemoryItem?>(null) }
 
-    // Editable custom instruction fields synced from Firestore settings
+    // Editable custom instruction fields synced from Firestore settings.
+    // Once saved instructions exist, lock them from editing until the user explicitly taps "Edit".
+    val hasSavedInstructions = settings.aboutMe.isNotBlank() || settings.responseStyle.isNotBlank()
+    var isEditingInstructions by remember { mutableStateOf(!hasSavedInstructions) }
     var aboutMe by remember { mutableStateOf(settings.aboutMe) }
     var responseStyle by remember { mutableStateOf(settings.responseStyle) }
     var epistemologicalMode by remember { mutableStateOf(settings.epistemologicalMode) }
     var webSearchDefault by remember { mutableStateOf(settings.webSearchDefault) }
 
     LaunchedEffect(settings.updatedAt, settings.aboutMe, settings.responseStyle, settings.epistemologicalMode, settings.webSearchDefault) {
-        aboutMe = settings.aboutMe
-        responseStyle = settings.responseStyle
-        epistemologicalMode = settings.epistemologicalMode
-        webSearchDefault = settings.webSearchDefault
+        if (!isEditingInstructions) {
+            aboutMe = settings.aboutMe
+            responseStyle = settings.responseStyle
+            epistemologicalMode = settings.epistemologicalMode
+            webSearchDefault = settings.webSearchDefault
+            if (settings.aboutMe.isNotBlank() || settings.responseStyle.isNotBlank()) {
+                isEditingInstructions = false
+            }
+        }
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
@@ -133,7 +150,7 @@ fun MemoryScreen(
                             overflow = TextOverflow.Ellipsis,
                         )
                         Text(
-                            text = "Preferencias · Comandos / · LightRAG",
+                            text = extra.memorySubtitle,
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
@@ -149,7 +166,7 @@ fun MemoryScreen(
                         ) {
                             Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(4.dp))
-                            Text("Añadir", maxLines = 1)
+                            Text(extra.addShort, maxLines = 1)
                         }
                         1 -> Button(
                             onClick = { showAddCommandDialog = true },
@@ -159,7 +176,7 @@ fun MemoryScreen(
                         ) {
                             Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(4.dp))
-                            Text("Nuevo", maxLines = 1)
+                            Text(extra.newShort, maxLines = 1)
                         }
                         3 -> Button(
                             onClick = {
@@ -179,7 +196,7 @@ fun MemoryScreen(
                                 modifier = Modifier.size(18.dp),
                             )
                             Spacer(Modifier.width(4.dp))
-                            Text(if (wikiState.downloadedPacks.isEmpty()) "Descargar" else "Actualizar")
+                            Text(if (wikiState.downloadedPacks.isEmpty()) extra.downloadLabel else extra.updateLabel)
                         }
                         4 -> Button(
                             onClick = { showImportSkillDialog = true },
@@ -188,7 +205,7 @@ fun MemoryScreen(
                         ) {
                             Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(4.dp))
-                            Text("Importar")
+                            Text(extra.importLabel)
                         }
                     }
                 }
@@ -217,7 +234,7 @@ fun MemoryScreen(
                         onClick = { selectedTab = 3 },
                         text = {
                             val badge = if (wikiState.totalArticles > 0) " (${wikiState.totalArticles})" else ""
-                            Text("Wikipedia Local$badge", maxLines = 1)
+                            Text("${extra.localWikipediaTab}$badge", maxLines = 1)
                         },
                         modifier = Modifier.testTag("tab_local_wikipedia"),
                     )
@@ -226,7 +243,7 @@ fun MemoryScreen(
                         onClick = { selectedTab = 4 },
                         text = {
                             val badge = if (skillsState.installedSkills.isNotEmpty()) " (${skillsState.installedSkills.size})" else ""
-                            Text("Skills Hub$badge", maxLines = 1)
+                            Text("${extra.skillsTab}$badge", maxLines = 1)
                         },
                         modifier = Modifier.testTag("tab_skills_hub"),
                     )
@@ -261,9 +278,19 @@ fun MemoryScreen(
                             )
                         }
                     } else {
+                        item(key = "memories_inspect_hint") {
+                            Text(
+                                text = extra.memoryTapToInspectHint,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
+                            )
+                        }
                         items(memories, key = { it.id }) { mem ->
                             MemoryCard(
                                 item = mem,
+                                currentLanguage = currentLanguage,
+                                onInspect = { inspectedMemory = mem },
                                 onToggle = { viewModel.toggleMemory(mem) },
                                 onDelete = { viewModel.deleteMemory(mem.id) },
                             )
@@ -276,8 +303,8 @@ fun MemoryScreen(
                 if (commands.isEmpty()) {
                     EnocEmptyState(
                         icon = Icons.Outlined.Terminal,
-                        title = "Comandos personalizados /",
-                        subtitle = "Crea comandos como /resumir, /auditar o /traducir para modificar instantáneamente cómo responde Enoc en el chat.",
+                        title = extra.emptyCommandsTitle,
+                        subtitle = extra.emptyCommandsSubtitle,
                     )
                 } else {
                     LazyColumn(
@@ -301,13 +328,20 @@ fun MemoryScreen(
                         .fillMaxSize()
                         .verticalScroll(rememberScrollState())
                         .padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
+                    MetallicBadge(
+                        text = if (isEditingInstructions) extra.editingUnlockedBadge else extra.lockedReadOnlyBadge,
+                        icon = if (isEditingInstructions) Icons.Outlined.Edit else Icons.Outlined.Lock,
+                        accentGold = !isEditingInstructions,
+                    )
+
                     OutlinedTextField(
                         value = aboutMe,
-                        onValueChange = { aboutMe = it },
+                        onValueChange = { if (isEditingInstructions) aboutMe = it },
+                        readOnly = !isEditingInstructions,
                         label = { Text(strings.aboutMeLabel) },
-                        placeholder = { Text("Ej.: Soy investigador, prefiero respuestas claras en español con rigor en fuentes...") },
+                        placeholder = { Text(extra.aboutMePlaceholder) },
                         minLines = 3,
                         maxLines = 6,
                         shape = RoundedCornerShape(14.dp),
@@ -318,9 +352,10 @@ fun MemoryScreen(
 
                     OutlinedTextField(
                         value = responseStyle,
-                        onValueChange = { responseStyle = it },
+                        onValueChange = { if (isEditingInstructions) responseStyle = it },
+                        readOnly = !isEditingInstructions,
                         label = { Text(strings.responseStyleLabel) },
-                        placeholder = { Text("Ej.: Estructura con encabezados breves, tono natural como ChatGPT y señala siempre qué falta comprobar...") },
+                        placeholder = { Text(extra.responseStylePlaceholder) },
                         minLines = 4,
                         maxLines = 8,
                         shape = RoundedCornerShape(14.dp),
@@ -358,7 +393,8 @@ fun MemoryScreen(
                                 Spacer(Modifier.width(12.dp))
                                 Switch(
                                     checked = epistemologicalMode,
-                                    onCheckedChange = { epistemologicalMode = it },
+                                    enabled = isEditingInstructions,
+                                    onCheckedChange = { if (isEditingInstructions) epistemologicalMode = it },
                                 )
                             }
                             GoldSilverDivider()
@@ -369,11 +405,11 @@ fun MemoryScreen(
                             ) {
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = "Búsqueda web activa por defecto",
+                                        text = extra.webSearchDefaultTitle,
                                         style = MaterialTheme.typography.titleSmall,
                                     )
                                     Text(
-                                        text = "Enoc consultará información en vivo de forma predeterminada al abrir un chat.",
+                                        text = extra.webSearchDefaultDesc,
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
@@ -381,31 +417,71 @@ fun MemoryScreen(
                                 Spacer(Modifier.width(12.dp))
                                 Switch(
                                     checked = webSearchDefault,
-                                    onCheckedChange = { webSearchDefault = it },
+                                    enabled = isEditingInstructions,
+                                    onCheckedChange = { if (isEditingInstructions) webSearchDefault = it },
                                 )
                             }
                         }
                     }
 
-                    Button(
-                        onClick = {
-                            viewModel.savePersonalization(
-                                aboutMe = aboutMe,
-                                responseStyle = responseStyle,
-                                epistemologicalMode = epistemologicalMode,
-                                webSearchDefault = webSearchDefault,
-                                languageCode = currentLanguage.code,
-                            )
-                        },
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(52.dp)
-                            .testTag("save_personalization_button"),
-                    ) {
-                        Icon(Icons.Outlined.Save, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text(strings.saveChanges)
+                    if (!isEditingInstructions) {
+                        Button(
+                            onClick = { isEditingInstructions = true },
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(52.dp)
+                                .testTag("edit_personalization_button"),
+                        ) {
+                            Icon(Icons.Outlined.Edit, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text(extra.editLabel)
+                        }
+                    } else {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            if (hasSavedInstructions) {
+                                OutlinedButton(
+                                    onClick = {
+                                        aboutMe = settings.aboutMe
+                                        responseStyle = settings.responseStyle
+                                        epistemologicalMode = settings.epistemologicalMode
+                                        webSearchDefault = settings.webSearchDefault
+                                        isEditingInstructions = false
+                                    },
+                                    shape = RoundedCornerShape(14.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(52.dp)
+                                        .testTag("cancel_personalization_button"),
+                                ) {
+                                    Text(strings.cancel)
+                                }
+                            }
+                            Button(
+                                onClick = {
+                                    viewModel.savePersonalization(
+                                        aboutMe = aboutMe,
+                                        responseStyle = responseStyle,
+                                        epistemologicalMode = epistemologicalMode,
+                                        webSearchDefault = webSearchDefault,
+                                        languageCode = currentLanguage.code,
+                                    )
+                                    isEditingInstructions = false
+                                },
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(52.dp)
+                                    .testTag("save_personalization_button"),
+                            ) {
+                                Icon(Icons.Outlined.Save, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text(strings.saveChanges, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
                     }
                 }
             }
@@ -435,6 +511,7 @@ fun MemoryScreen(
 
     if (showAddMemoryDialog) {
         AddMemoryDialog(
+            currentLanguage = currentLanguage,
             onDismiss = { showAddMemoryDialog = false },
             onSave = { title, content, cat ->
                 viewModel.addMemory(title, content, cat)
@@ -445,6 +522,7 @@ fun MemoryScreen(
 
     if (showAddCommandDialog) {
         AddCommandDialog(
+            currentLanguage = currentLanguage,
             onDismiss = { showAddCommandDialog = false },
             onSave = { trigger, label, instruction ->
                 viewModel.addCommand(trigger, label, instruction)
@@ -452,15 +530,29 @@ fun MemoryScreen(
             },
         )
     }
+
+    inspectedMemory?.let { mem ->
+        MemoryInspectionDialog(
+            item = mem,
+            currentLanguage = currentLanguage,
+            onCopy = { viewModel.showMessage(extra.copiedMsg) },
+            onDismiss = { inspectedMemory = null },
+        )
+    }
 }
 
 @Composable
 private fun MemoryCard(
     item: MemoryItem,
+    currentLanguage: AppLanguage,
+    onInspect: () -> Unit,
     onToggle: () -> Unit,
     onDelete: () -> Unit,
 ) {
     val strings = LocalAppStrings.current
+    val categoryLabel = remember(item.category, currentLanguage) {
+        MemoryCategory.fromRaw(item.category).displayLabel(currentLanguage)
+    }
     Surface(
         shape = RoundedCornerShape(16.dp),
         color = MaterialTheme.colorScheme.surfaceContainer,
@@ -469,45 +561,104 @@ private fun MemoryCard(
             if (item.active) MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
             else MaterialTheme.colorScheme.outlineVariant,
         ),
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onInspect)
+            .testTag("memory_item_${item.id}"),
     ) {
-        Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 10.dp),
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-                modifier = Modifier.fillMaxWidth(),
+            Column(
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(end = 8.dp),
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.weight(1f),
-                ) {
-                    MetallicBadge(text = item.category, accentGold = true)
-                    Text(
-                        text = item.title,
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                }
-                Switch(checked = item.active, onCheckedChange = { onToggle() })
-                IconButton(onClick = onDelete) {
-                    Icon(
-                        imageVector = Icons.Outlined.DeleteOutline,
-                        contentDescription = strings.delete,
-                        tint = MaterialTheme.colorScheme.error,
-                    )
-                }
+                MetallicBadge(text = categoryLabel, accentGold = true)
+                Text(
+                    text = item.title,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
-            Text(
-                text = item.content,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            Switch(checked = item.active, onCheckedChange = { onToggle() })
+            IconButton(onClick = onDelete) {
+                Icon(
+                    imageVector = Icons.Outlined.DeleteOutline,
+                    contentDescription = strings.delete,
+                    tint = MaterialTheme.colorScheme.error,
+                )
+            }
         }
     }
+}
+
+@Composable
+private fun MemoryInspectionDialog(
+    item: MemoryItem,
+    currentLanguage: AppLanguage,
+    onCopy: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val strings = LocalAppStrings.current
+    val extra = remember(currentLanguage) { extraLabelsFor(currentLanguage) }
+    val clipboard = LocalClipboardManager.current
+    val categoryLabel = remember(item.category, currentLanguage) {
+        MemoryCategory.fromRaw(item.category).displayLabel(currentLanguage)
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = item.title,
+                    style = MaterialTheme.typography.titleLarge,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    MetallicBadge(text = categoryLabel, accentGold = true)
+                    MetallicBadge(text = if (item.active) extra.activeLabel else extra.inactiveLabel)
+                }
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    text = item.content,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = {
+                    clipboard.setText(AnnotatedString("${item.title}\n\n${item.content}"))
+                    onCopy()
+                },
+            ) {
+                Icon(Icons.Outlined.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(4.dp))
+                Text(extra.copyLabel)
+            }
+        },
+        confirmButton = {
+            Button(onClick = onDismiss) {
+                Text(strings.close)
+            }
+        },
+    )
 }
 
 @Composable
@@ -568,10 +719,12 @@ private fun CommandCard(
 
 @Composable
 private fun AddMemoryDialog(
+    currentLanguage: AppLanguage,
     onDismiss: () -> Unit,
     onSave: (String, String, MemoryCategory) -> Unit,
 ) {
     val strings = LocalAppStrings.current
+    val extra = remember(currentLanguage) { extraLabelsFor(currentLanguage) }
     var title by remember { mutableStateOf("") }
     var content by remember { mutableStateOf("") }
     var category by remember { mutableStateOf(MemoryCategory.PREFERENCE) }
@@ -584,7 +737,7 @@ private fun AddMemoryDialog(
                 OutlinedTextField(
                     value = title,
                     onValueChange = { title = it },
-                    label = { Text("Título breve") },
+                    label = { Text(extra.memoryTitleField) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -596,14 +749,14 @@ private fun AddMemoryDialog(
                         FilterChip(
                             selected = category == cat,
                             onClick = { category = cat },
-                            label = { Text(cat.name) },
+                            label = { Text(cat.displayLabel(currentLanguage)) },
                         )
                     }
                 }
                 OutlinedTextField(
                     value = content,
                     onValueChange = { content = it },
-                    label = { Text("¿Qué debe recordar Enoc?") },
+                    label = { Text(extra.memoryContentField) },
                     minLines = 3,
                     maxLines = 6,
                     modifier = Modifier.fillMaxWidth(),
@@ -626,10 +779,12 @@ private fun AddMemoryDialog(
 
 @Composable
 private fun AddCommandDialog(
+    currentLanguage: AppLanguage,
     onDismiss: () -> Unit,
     onSave: (String, String, String) -> Unit,
 ) {
     val strings = LocalAppStrings.current
+    val extra = remember(currentLanguage) { extraLabelsFor(currentLanguage) }
     var trigger by remember { mutableStateOf("/") }
     var label by remember { mutableStateOf("") }
     var instruction by remember { mutableStateOf("") }
@@ -642,21 +797,21 @@ private fun AddCommandDialog(
                 OutlinedTextField(
                     value = trigger,
                     onValueChange = { trigger = it },
-                    label = { Text("Comando (ej.: /sintesis)") },
+                    label = { Text(extra.commandTriggerField) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
                 OutlinedTextField(
                     value = label,
                     onValueChange = { label = it },
-                    label = { Text("Nombre descriptivo") },
+                    label = { Text(extra.commandLabelField) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
                 OutlinedTextField(
                     value = instruction,
                     onValueChange = { instruction = it },
-                    label = { Text("Indicación que modifica la respuesta de Enoc") },
+                    label = { Text(extra.commandInstructionField) },
                     minLines = 3,
                     maxLines = 6,
                     modifier = Modifier.fillMaxWidth(),
@@ -684,17 +839,20 @@ private fun WikipediaLocalTabContent(
     localWikiEnabled: Boolean,
     isOnline: Boolean,
 ) {
+    val strings = LocalAppStrings.current
+    val extra = remember(currentLanguage) { extraLabelsFor(currentLanguage) }
+    val clipboard = LocalClipboardManager.current
     val wikiState by viewModel.localWikiState.collectAsStateWithLifecycle()
     val curatedPacks = remember { viewModel.localWikiStore.curatedPacks }
 
     var customTopic by remember { mutableStateOf("") }
     var searchQuery by remember { mutableStateOf("") }
     var searchResults by remember { mutableStateOf<List<LocalWikiArticle>>(emptyList()) }
-    var expandedArticleId by remember { mutableStateOf<Long?>(null) }
+    var inspectedArticle by remember { mutableStateOf<LocalWikiArticle?>(null) }
 
     LaunchedEffect(searchQuery, wikiState.totalArticles) {
         searchResults = if (wikiState.totalArticles > 0) {
-            viewModel.searchLocalWikipediaArticles(searchQuery, limit = 10)
+            viewModel.searchLocalWikipediaArticles(searchQuery, limit = 15)
         } else {
             emptyList()
         }
@@ -702,11 +860,11 @@ private fun WikipediaLocalTabContent(
 
     val isCurrentlyActiveOffline = !isOnline && localWikiEnabled && wikiState.totalArticles > 0
     val autoModeLabel = when {
-        !localWikiEnabled -> "Desactivada manualmente"
-        isCurrentlyActiveOffline -> "ACTIVA automáticamente (Modo sin conexión)"
-        isOnline && wikiState.totalArticles > 0 -> "En espera · Desactivada automáticamente (estás Online)"
-        isOnline -> "Lista para descargar · Se activará solo cuando estés Offline"
-        else -> "Sin paquetes aún · Descarga cuando tengas internet"
+        !localWikiEnabled -> extra.wikiStatusDisabled
+        isCurrentlyActiveOffline -> extra.wikiStatusActiveOffline
+        isOnline && wikiState.totalArticles > 0 -> extra.wikiStatusStandbyOnline
+        isOnline -> extra.wikiStatusReadyDownload
+        else -> extra.wikiStatusNoPacks
     }
 
     val dateFormatter = remember { SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.getDefault()) }
@@ -742,12 +900,12 @@ private fun WikipediaLocalTabContent(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "Búsqueda de Enoc en Wikipedia Local",
+                                text = extra.wikiSearchTitle,
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold,
                             )
                             Text(
-                                text = "Se activa automáticamente cuando estás sin conexión y se desactiva automáticamente al volver a estar online.",
+                                text = extra.wikiSearchDesc,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -762,20 +920,14 @@ private fun WikipediaLocalTabContent(
 
                     GoldSilverDivider()
 
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        MetallicBadge(
-                            text = autoModeLabel,
-                            icon = Icons.Outlined.MenuBook,
-                            accentGold = isCurrentlyActiveOffline || localWikiEnabled,
-                        )
-                    }
+                    MetallicBadge(
+                        text = autoModeLabel,
+                        icon = Icons.AutoMirrored.Outlined.MenuBook,
+                        accentGold = isCurrentlyActiveOffline || localWikiEnabled,
+                    )
 
                     Text(
-                        text = "${wikiState.totalArticles} artículos en el dispositivo · ${formatWikiBytes(wikiState.dbSizeBytes)}",
+                        text = "${wikiState.totalArticles} ${extra.wikiArticlesOnDevice} · ${formatWikiBytes(wikiState.dbSizeBytes)}",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.primary,
                     )
@@ -787,7 +939,7 @@ private fun WikipediaLocalTabContent(
                                 modifier = Modifier.fillMaxWidth(),
                             )
                             Text(
-                                text = wikiState.progressLabel.ifBlank { "Descargando artículos de Wikipedia..." },
+                                text = wikiState.progressLabel.ifBlank { extra.wikiDownloading },
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -815,7 +967,7 @@ private fun WikipediaLocalTabContent(
                         ) {
                             Icon(Icons.Outlined.CloudDownload, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(5.dp))
-                            Text("Descargar", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                            Text(extra.downloadLabel, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                         }
                         OutlinedButton(
                             onClick = { viewModel.updateAllWikipediaPacks(currentLanguage) },
@@ -826,7 +978,7 @@ private fun WikipediaLocalTabContent(
                         ) {
                             Icon(Icons.Outlined.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(5.dp))
-                            Text("Actualizar", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                            Text(extra.updateLabel, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                         }
                     }
                 }
@@ -845,7 +997,7 @@ private fun WikipediaLocalTabContent(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Text(
-                        text = "Descargar paquete por tema específico",
+                        text = extra.wikiCustomTopicTitle,
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.SemiBold,
                     )
@@ -857,7 +1009,7 @@ private fun WikipediaLocalTabContent(
                         OutlinedTextField(
                             value = customTopic,
                             onValueChange = { customTopic = it },
-                            placeholder = { Text("Ej.: Inteligencia artificial, Anime, Medicina…") },
+                            placeholder = { Text(extra.wikiCustomTopicPlaceholder) },
                             singleLine = true,
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier.weight(1f),
@@ -873,7 +1025,7 @@ private fun WikipediaLocalTabContent(
                             enabled = !wikiState.isDownloading && customTopic.trim().length >= 2,
                             shape = RoundedCornerShape(12.dp),
                         ) {
-                            Text("Bajar")
+                            Text(extra.downloadShort)
                         }
                     }
                 }
@@ -882,7 +1034,7 @@ private fun WikipediaLocalTabContent(
 
         item(key = "wiki_packs_header") {
             Text(
-                text = "Paquetes de enciclopedia (${wikiState.downloadedPacks.size} descargados)",
+                text = "${extra.wikiPacksHeader} (${wikiState.downloadedPacks.size})",
                 style = MaterialTheme.typography.titleSmall,
                 color = MaterialTheme.colorScheme.primary,
                 fontWeight = FontWeight.Bold,
@@ -910,23 +1062,17 @@ private fun WikipediaLocalTabContent(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = spec.title,
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold,
-                            )
-                            Text(
-                                text = spec.description,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
+                        Text(
+                            text = spec.title,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.weight(1f),
+                        )
                         if (installed != null) {
                             IconButton(onClick = { viewModel.deleteWikipediaPack(installed.packId) }) {
                                 Icon(
                                     imageVector = Icons.Outlined.DeleteOutline,
-                                    contentDescription = "Eliminar paquete",
+                                    contentDescription = extra.wikiDeletePackDesc,
                                     tint = MaterialTheme.colorScheme.error,
                                 )
                             }
@@ -940,9 +1086,9 @@ private fun WikipediaLocalTabContent(
                     ) {
                         Text(
                             text = if (installed != null) {
-                                "${installed.articleCount} artículos (${installed.lang}) · ${dateFormatter.format(Date(installed.updatedAtMs))}"
+                                "${installed.articleCount} ${extra.wikiArticlesSuffix} (${installed.lang}) · ${dateFormatter.format(Date(installed.updatedAtMs))}"
                             } else {
-                                "${spec.topicsEs.size} artículos listos para descargar"
+                                "${spec.topicsEs.size} ${extra.wikiReadyToDownloadSuffix}"
                             },
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -960,7 +1106,7 @@ private fun WikipediaLocalTabContent(
                                 modifier = Modifier.size(16.dp),
                             )
                             Spacer(Modifier.width(4.dp))
-                            Text(if (installed != null) "Actualizar" else "Descargar")
+                            Text(if (installed != null) extra.updateLabel else extra.downloadLabel)
                         }
                     }
                 }
@@ -984,7 +1130,7 @@ private fun WikipediaLocalTabContent(
                         Column(modifier = Modifier.weight(1f)) {
                             Text(pack.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                             Text(
-                                "${pack.articleCount} artículos (${pack.lang}) · ${dateFormatter.format(Date(pack.updatedAtMs))}",
+                                "${pack.articleCount} ${extra.wikiArticlesSuffix} (${pack.lang}) · ${dateFormatter.format(Date(pack.updatedAtMs))}",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -996,12 +1142,12 @@ private fun WikipediaLocalTabContent(
                             },
                             enabled = !wikiState.isDownloading,
                         ) {
-                            Icon(Icons.Outlined.Refresh, contentDescription = "Actualizar tema")
+                            Icon(Icons.Outlined.Refresh, contentDescription = extra.wikiUpdateTopicDesc)
                         }
                         IconButton(onClick = { viewModel.deleteWikipediaPack(pack.packId) }) {
                             Icon(
                                 Icons.Outlined.DeleteOutline,
-                                contentDescription = "Eliminar tema",
+                                contentDescription = extra.wikiDeleteTopicDesc,
                                 tint = MaterialTheme.colorScheme.error,
                             )
                         }
@@ -1019,75 +1165,119 @@ private fun WikipediaLocalTabContent(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
-                            text = "Explorar Wikipedia Local",
+                            text = extra.wikiExploreHeader,
                             style = MaterialTheme.typography.titleSmall,
                             color = MaterialTheme.colorScheme.primary,
                             fontWeight = FontWeight.Bold,
                         )
                         TextButton(onClick = { viewModel.clearAllWikipedia() }) {
-                            Text("Vaciar base", color = MaterialTheme.colorScheme.error)
+                            Text(extra.wikiClearDb, color = MaterialTheme.colorScheme.error)
                         }
                     }
                     OutlinedTextField(
                         value = searchQuery,
                         onValueChange = { searchQuery = it },
-                        placeholder = { Text("Buscar artículos descargados sin conexión…") },
+                        placeholder = { Text(extra.wikiSearchPlaceholder) },
                         leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
                         singleLine = true,
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier.fillMaxWidth(),
                     )
+                    Text(
+                        text = extra.wikiTapToInspectHint,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
             }
 
+            // Title-only list for downloaded topics; full content opens in an inspection dialog on tap.
             items(searchResults, key = { "art_${it.id}" }) { article ->
-                val expanded = expandedArticleId == article.id
                 Surface(
                     shape = RoundedCornerShape(14.dp),
                     color = MaterialTheme.colorScheme.surfaceContainerLow,
                     border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable {
-                            expandedArticleId = if (expanded) null else article.id
-                        },
+                        .clickable { inspectedArticle = article }
+                        .testTag("wiki_article_${article.id}"),
                 ) {
-                    Column(
-                        modifier = Modifier.padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 14.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                text = article.title,
-                                style = MaterialTheme.typography.titleSmall,
-                                color = MaterialTheme.colorScheme.primary,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier.weight(1f),
-                            )
-                            MetallicBadge(text = article.lang)
-                        }
                         Text(
-                            text = if (expanded) article.body else article.summary,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = if (expanded) Int.MAX_VALUE else 3,
+                            text = article.title,
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(end = 8.dp),
                         )
-                        if (expanded && article.url.isNotBlank()) {
-                            Text(
-                                text = article.url,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.secondary,
-                            )
-                        }
+                        MetallicBadge(text = article.lang)
                     }
                 }
             }
         }
+    }
+
+    inspectedArticle?.let { article ->
+        val fullBody = article.body.ifBlank { article.summary }
+        AlertDialog(
+            onDismissRequest = { inspectedArticle = null },
+            title = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = article.title,
+                        style = MaterialTheme.typography.titleLarge,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                    MetallicBadge(text = article.lang, accentGold = true)
+                }
+            },
+            text = {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = fullBody,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    if (article.url.isNotBlank()) {
+                        Text(
+                            text = article.url,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.secondary,
+                        )
+                    }
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        clipboard.setText(AnnotatedString("${article.title}\n\n$fullBody"))
+                        viewModel.showMessage(extra.copiedMsg)
+                    },
+                ) {
+                    Icon(Icons.Outlined.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text(extra.copyLabel)
+                }
+            },
+            confirmButton = {
+                Button(onClick = { inspectedArticle = null }) {
+                    Text(strings.close)
+                }
+            },
+        )
     }
 }
 

@@ -81,6 +81,7 @@ import com.example.data.TaskType
 import com.example.data.UiState
 import com.example.i18n.AppLanguage
 import com.example.i18n.LocalAppStrings
+import com.example.i18n.extraLabelsFor
 import com.example.ui.components.AgenticApiCatalogSection
 import com.example.ui.components.EnocEmptyState
 import com.example.ui.components.FormattedAiText
@@ -104,6 +105,7 @@ fun TasksScreen(
     onConsumeInitialSubTab: () -> Unit = {},
 ) {
     val strings = LocalAppStrings.current
+    val extra = remember(currentLanguage) { extraLabelsFor(currentLanguage) }
     val context = LocalContext.current
 
     val tasksUi by viewModel.tasksState.collectAsStateWithLifecycle()
@@ -159,7 +161,7 @@ fun TasksScreen(
                             color = MaterialTheme.colorScheme.primary,
                         )
                         Text(
-                            text = "Muse Persistent Engine · Sentinel Governance",
+                            text = extra.tasksSubtitle,
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.secondary,
                         )
@@ -192,7 +194,7 @@ fun TasksScreen(
                         ) {
                             Icon(Icons.Outlined.CloudQueue, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(4.dp))
-                            Text(if (localPrefs.driveBridgeConfig.isConfigured) "Ajustes" else "Conectar")
+                            Text(if (localPrefs.driveBridgeConfig.isConfigured) extra.settingsShort else extra.connectShort)
                         }
                     }
                 }
@@ -211,7 +213,7 @@ fun TasksScreen(
                         onClick = { selectedTab = 1 },
                         text = {
                             val waitingCount = tasks.count { it.status == TaskStatus.AWAITING_APPROVAL.name }
-                            val label = if (waitingCount > 0) "Hoy ($waitingCount!)" else "Hoy"
+                            val label = if (waitingCount > 0) "${extra.todayTab} ($waitingCount!)" else extra.todayTab
                             Text(label, maxLines = 1)
                         },
                         modifier = Modifier.testTag("tab_today_inbox"),
@@ -222,7 +224,7 @@ fun TasksScreen(
                         text = {
                             val pendingCount = localTriadState.pendingTasks.size
                             val doneCount = localTriadState.completedTasks.size
-                            Text("Tríada ($pendingCount/$doneCount)", maxLines = 1)
+                            Text("${extra.triadTab} ($pendingCount/$doneCount)", maxLines = 1)
                         },
                         modifier = Modifier.testTag("tab_local_triad_tasks"),
                     )
@@ -248,7 +250,7 @@ fun TasksScreen(
                     Tab(
                         selected = selectedTab == 6,
                         onClick = { selectedTab = 6 },
-                        text = { Text("Estudio", maxLines = 1) },
+                        text = { Text(extra.studioTab, maxLines = 1) },
                         modifier = Modifier.testTag("tab_stickman_studio"),
                     )
                 }

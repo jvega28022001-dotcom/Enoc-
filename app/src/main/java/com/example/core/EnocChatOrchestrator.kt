@@ -32,6 +32,20 @@ enum class SentinelActionKind(val labelEs: String, val badgeEs: String) {
     OPEN_ZOTERO_SETUP("Configurar integración con Zotero", "SENTINEL · ZOTERO"),
 }
 
+enum class ChatIntentKind {
+    CONVERSATION,
+    IDENTITY_OR_CAPABILITIES,
+    EXPLANATORY_QUESTION,
+    WEB_SEARCH,
+    DEEP_RESEARCH,
+    LOCAL_TRIAD_TASK,
+    PERSISTENT_TASK,
+    CONNECTOR_SETUP,
+    MEDIA_GENERATION,
+    NAVIGATION,
+    UNSUPPORTED,
+}
+
 data class SentinelActionProposal(
     val id: String = UUID.randomUUID().toString(),
     val kind: SentinelActionKind,
@@ -57,15 +71,92 @@ sealed interface ChatAutoAction {
     data class GenerateVoiceInChat(val title: String, val script: String) : ChatAutoAction
     data class GenerateMusicInChat(val prompt: String, val durationSec: Int) : ChatAutoAction
     data class CapabilityReport(val requestedAction: String, val reportMarkdown: String) : ChatAutoAction
+    data object DirectIdentityReply : ChatAutoAction
     data object None : ChatAutoAction
 }
 
 /**
- * Autonomous chat orchestrator giving Enoc live awareness of every section and routing
- * natural-language commands into real actions (with mandatory Sentinel approval for tasks/connectors),
- * direct in-chat media generation (video, voice, music), navigation, or honest capability reports.
+ * Autonomous chat orchestrator giving Enoc live awareness of every section and rigorously
+ * separating conversational/explanatory questions, web/research requests, direct identity queries,
+ * navigation commands, media generation, and explicit task/connector commands requiring Sentinel.
  */
 object EnocChatOrchestrator {
+
+    private val INFORMATIONAL_START_REGEX = Regex(
+        "^(¿|\\s)*(c[oó]mo|como|qu[eé]|que\\s+(es|son|significa|hace|sirve|puedes|sabes|tienes|tal)|cu[aá]l|cu[aá]les|por\\s+qu[eé]|para\\s+qu[eé]|d[oó]nde|cu[aá]ndo|qui[eé]n|quien|explica|expl[ií]came|explicame|dime|cu[eé]ntame|cuentame|h[aá]blame|hablame|describe|resumen\\s+de|funcionamiento|diferencia\\s+entre|how\\s+does|how\\s+do|how\\s+is|what\\s+is|what\\s+are|who\\s+are|why\\s+does|explain|tell\\s+me|describe)\\b",
+        RegexOption.IGNORE_CASE,
+    )
+
+    private val EXPLICIT_IMPERATIVE_PREFIX_REGEX = Regex(
+        "^(por\\s+favor\\s+)?(programa(?:r)?|programame|progr[aá]mame|crea(?:r)?\\s+una\\s+tarea|crea\\s+tarea|encola(?:r)?|enc[oó]lame|deja(?:r)?\\s+una\\s+tarea|recu[eé]rdame|recordarme|agenda(?:r)?|ag[eé]ndame|añade\\s+un\\s+conector|agrega\\s+un\\s+conector|conecta(?:r)?|vincula(?:r)?|integra(?:r)?|configura(?:r)?|abre|ir\\s+a|ll[eé]vame|genera(?:r)?|gen[eé]rame|crea(?:r)?\\s+un\\s+(v[ií]deo|audio|video)|hazme\\s+un\\s+(v[ií]deo|audio|video|beat|instrumental)|/(video|explainer|audio|voz|musica|deep|pdf|doc|zip|imagen))\\b",
+        RegexOption.IGNORE_CASE,
+    )
+
+    private val IDENTITY_DIRECT_REGEX = Regex(
+        "\\b(qui[eé]n\\s+eres|quien\\s+eres|qu[eé]\\s+eres|que\\s+eres|qu[eé]\\s+modelo\\s+(usas|eres|tienes|ejecutas)|que\\s+modelo\\s+(usas|eres|tienes|ejecutas)|qui[eé]n\\s+te\\s+(hizo|cre[oó]|desarroll[oó]|entren[oó]|construy[oó])|quien\\s+te\\s+(hizo|creo|desarrollo|entreno|construyo)|eres\\s+(nemotron|gemini|gpt|llama|claude|nvidia)|te\\s+hizo\\s+nvidia|hecho\\s+por\\s+nvidia|tu\\s+identidad\\b|who\\s+are\\s+you|who\\s+(made|created|built|trained)\\s+you|what\\s+model\\s+are\\s+you|are\\s+you\\s+(nemotron|nvidia|gemini|gpt)|cu[aá]les\\s+son\\s+tus\\s+(funciones|capacidades|integraciones)|qu[eé]\\s+(funciones|integraciones)\\s+tienes)\\b",
+        RegexOption.IGNORE_CASE,
+    )
+
+    fun isInformationalQuestion(lower: String): Boolean {
+        val trimmed = lower.trim()
+        if (trimmed.isBlank()) return false
+        // If user explicitly starts with a clear imperative action verb, do NOT treat as pure question
+        if (EXPLICIT_IMPERATIVE_PREFIX_REGEX.containsMatchIn(trimmed)) return false
+        if (INFORMATIONAL_START_REGEX.containsMatchIn(trimmed)) return true
+        // Trailing question mark without explicit command prefix means conversational/explanatory question
+        if (trimmed.endsWith("?") && !Regex("\\b(puedes\\s+(crear|programar|encolar|conectar|añadir|agregar))\\b").containsMatchIn(trimmed)) {
+            return true
+        }
+        return false
+    }
+
+    fun isDirectIdentityOrCapabilitiesQuery(lower: String): Boolean {
+        val trimmed = lower.trim()
+        if (trimmed.length > 180) return false
+        // Do not intercept if user is asking about someone else or attaching a long prompt
+        if (trimmed.startsWith("/")) return false
+        return IDENTITY_DIRECT_REGEX.containsMatchIn(trimmed)
+    }
+
+    fun classifyIntent(rawPrompt: String, isOnline: Boolean): ChatIntentKind {
+        val trimmed = rawPrompt.trim()
+        if (trimmed.isBlank()) return ChatIntentKind.CONVERSATION
+        val lower = trimmed.lowercase()
+        if (detectUnsupportedRequest(lower) != null) return ChatIntentKind.UNSUPPORTED
+        if (isDirectIdentityOrCapabilitiesQuery(lower)) return ChatIntentKind.IDENTITY_OR_CAPABILITIES
+        if (lower.startsWith("/deep") || Regex("\\b(investiga\\s+a\\s+fondo|investigaci[oó]n\\s+profunda|deep\\s+research|dossier\\s+completo)\\b").containsMatchIn(lower)) {
+            return ChatIntentKind.DEEP_RESEARCH
+        }
+        if (Regex("\\b(busca\\s+en\\s+(la\\s+)?web|buscar\\s+en\\s+internet|últimas\\s+noticias|ultimas\\s+noticias|en\\s+tiempo\\s+real|search\\s+the\\s+web)\\b").containsMatchIn(lower)) {
+            return ChatIntentKind.WEB_SEARCH
+        }
+        if (isInformationalQuestion(lower)) return ChatIntentKind.EXPLANATORY_QUESTION
+        if (Regex("^(abre|ir a|ll[eé]vame a|mu[eé]strame|ver)\\s+").containsMatchIn(lower)) return ChatIntentKind.NAVIGATION
+        if (Regex("\\b(conecta|conectar|vincula|vincular|integra|integrar|configura|configurar|agrega|agregar|añade|anade)\\b.{0,28}\\b(notion|zotero|conector|api|endpoint|mcp)\\b").containsMatchIn(lower)) {
+            return ChatIntentKind.CONNECTOR_SETUP
+        }
+        if (isExplicitLocalTriadTaskCommand(lower)) return ChatIntentKind.LOCAL_TRIAD_TASK
+        if (isExplicitPersistentTaskCommand(lower)) return ChatIntentKind.PERSISTENT_TASK
+        if (Regex("^(/(video|explainer|audio|voz|musica)\\b)").containsMatchIn(lower)) return ChatIntentKind.MEDIA_GENERATION
+        return if (!isOnline) ChatIntentKind.EXPLANATORY_QUESTION else ChatIntentKind.CONVERSATION
+    }
+
+    private fun isExplicitLocalTriadTaskCommand(lower: String): Boolean {
+        if (isInformationalQuestion(lower)) return false
+        val mentionsTriadOrOffline = Regex("\\b(tr[ií]ada|offline|sin\\s+conexi[oó]n|modo\\s+local|cola\\s+local)\\b").containsMatchIn(lower)
+        if (!mentionsTriadOrOffline) return false
+        // Requires a genuine imperative verb directing Enoc to schedule/create/queue a task
+        val hasActionCommand = Regex("\\b(programa(?:r)?|programame|progr[aá]mame|encola(?:r)?|enc[oó]lame|crea(?:r)?\\s+(una\\s+)?tarea|deja(?:r)?\\s+(una\\s+)?tarea|añade\\s+(una\\s+)?tarea|agrega\\s+(una\\s+)?tarea|guarda\\s+(una\\s+)?tarea)\\b")
+            .containsMatchIn(lower)
+        return hasActionCommand
+    }
+
+    private fun isExplicitPersistentTaskCommand(lower: String): Boolean {
+        if (isInformationalQuestion(lower)) return false
+        if (Regex("\\b(video|v[ií]deo|audio|m[uú]sica|canci[oó]n|cancion|pdf|zip|imagen|pptx)\\b").containsMatchIn(lower)) return false
+        return Regex("\\b(programa(?:r)?|programame|progr[aá]mame|recu[eé]rdame|agenda(?:r)?|ag[eé]ndame|crea(?:r)?\\s+(una\\s+)?tarea|deja(?:r)?\\s+(una\\s+)?tarea|añade\\s+(una\\s+)?tarea|agrega\\s+(una\\s+)?tarea|automatiza(?:r)?)\\b")
+            .containsMatchIn(lower)
+    }
 
     fun buildAwarenessContext(
         projectCount: Int,
@@ -96,14 +187,13 @@ object EnocChatOrchestrator {
             val triggers = activeSkills.take(16).joinToString(", ") { it.trigger }
             appendLine("- Skills activas (${activeSkills.size}): $triggers.")
         }
-        appendLine("- Acciones directas que SÍ puedes ejecutar o proponer desde este chat:")
-        appendLine("  * Rigor documental: Archivos Primarios (Internet Archive, Library of Congress, OpenAIRE, Google Books), verificador DOI (Crossref + OpenAlex), lectores IIIF/OAI-PMH, fichas Dublin Core y mapa Afirmación ↔ Evidencia.")
-        appendLine("  * Generar archivos reales: PDF (/pdf), Documento (.md/.docx), Presentación (/pptx), ZIP (/zip), Imagen (/imagen).")
-        appendLine("  * Generar multimedia en Estudio o chat: Video MP4/HTML5 (Stickman/Explainer), Voz (.m4a, Kokoro/Qwen3/MOSS/VoxCPM2), Música (.m4a, ACE-Step), recorte PNG (BiRefNet).")
-        appendLine("  * Programar tareas persistentes o tareas offline de la Tríada Local (con aprobación Sentinel).")
-        appendLine("  * Añadir o abrir conectores API HTTPS / Notion / Zotero (con aprobación Sentinel).")
-        appendLine("  * Escribir `/identidad` lleva al informe técnico honesto en Panel y Ajustes.")
-        appendLine("- Si el usuario pide algo fuera de tus permisos o del dispositivo (ej. controlar ajustes del sistema, abrir WhatsApp/SMS, instalar programas de PC como Ghidra/Blender o publicar directo en redes sin API), responde honestamente indicando qué NO puedes hacer y ofrece 2-3 alternativas concretas que SÍ puedes ejecutar ahora mismo.")
+        appendLine("- Diferenciación de intención y continuidad:")
+        appendLine("  * Si el usuario hace una **pregunta o charla** (ej. \"cómo funciona la tríada offline\", \"explícame qué es...\"), respóndela naturalmente en el chat sin sugerir innecesariamente crear tareas ni conectores.")
+        appendLine("  * Si pide **buscar en la web o investigar**, usa y cita las fuentes en vivo distinguiendo [TEXTO LEÍDO] vs [SOLO METADATO/RESUMEN].")
+        appendLine("  * Solo propón crear una **tarea persistente**, una **tarea offline de la Tríada Local** o un **conector API/Notion/Zotero** cuando el usuario lo ordene explícitamente.")
+        appendLine("  * Cómo explicar la **Tríada Local offline**: cuando no hay internet, Enoc combina 3 fuentes locales del dispositivo (Proyectos, Biblioteca Viva y Wikipedia Local) para responder, generar resúmenes, PDFs o Markdown sin depender de la nube, y además permite encolar tareas offline en Tareas → Tríada.")
+        appendLine("- Acciones reales disponibles en la app: PDF (/pdf), Documento (.md), PPTX (/pptx), ZIP (/zip), Imagen (/imagen), Video/Voz/Música en chat o Estudio, Tareas/Sentinel, Notion/Zotero/APIs y `/identidad`.")
+        appendLine("- Si piden algo fuera de tus permisos (ajustes del sistema, WhatsApp/SMS, programas de PC como Ghidra/Blender o publicar directo en redes), dilo con honestidad y ofrece 2-3 alternativas reales.")
     }
 
     fun detectAction(
@@ -119,14 +209,25 @@ object EnocChatOrchestrator {
 
         // 1) Explicit honest out-of-capability report
         val unsupported = detectUnsupportedRequest(lower)
-        if (unsupported != null) {
+        if (unsupported != null && !isInformationalQuestion(lower)) {
             return ChatAutoAction.CapabilityReport(
                 requestedAction = unsupported.first,
                 reportMarkdown = unsupported.second,
             )
         }
 
-        // 2) Direct navigation requests inside chat
+        // 2) Deterministic verified identity / self-awareness answer (zero NVIDIA hallucinations!)
+        if (isDirectIdentityOrCapabilitiesQuery(lower)) {
+            return ChatAutoAction.DirectIdentityReply
+        }
+
+        // 3) Hard guard: pure informational/explanatory questions STAY in chat conversation!
+        // e.g. "cómo funciona la tríada offline", "qué es una tarea persistente", "explícame Notion"
+        if (isInformationalQuestion(lower)) {
+            return ChatAutoAction.None
+        }
+
+        // 4) Direct navigation requests inside chat
         if (Regex("^(abre|ir a|llévame a|llevame a|muéstrame|muestrame|ver)\\s+(los\\s+|las\\s+|el\\s+|la\\s+|mi\\s+|mis\\s+)?(chats?\\s+archivados?|archivados?)\\b").containsMatchIn(lower)) {
             return ChatAutoAction.OpenSection(
                 EnocNavRequest(destination = EnocNavDestination.CHAT, openArchivedChats = true),
@@ -139,10 +240,10 @@ object EnocChatOrchestrator {
                 "Abriendo el **Estudio audiovisual** (Video, Voces, Música, OTIO y BiRefNet).",
             )
         }
-        if (Regex("^(abre|ir a|llévame a|llevame a|muéstrame|muestrame)\\s+(las\\s+|los\\s+)?(apis|conectores|notion)\\b").containsMatchIn(lower)) {
+        if (Regex("^(abre|ir a|llévame a|llevame a|muéstrame|muestrame)\\s+(las\\s+|los\\s+)?(apis|conectores|notion|zotero)\\b").containsMatchIn(lower)) {
             return ChatAutoAction.OpenSection(
                 EnocNavRequest(destination = EnocNavDestination.TASKS, tasksSubTab = 3),
-                "Abriendo **Tareas → APIs y Notion**.",
+                "Abriendo **Tareas → APIs, Notion y Zotero**.",
             )
         }
         if (Regex("^(abre|ir a|llévame a|llevame a|muéstrame|muestrame)\\s+(la\\s+)?(biblioteca|biblioteca viva)\\b").containsMatchIn(lower)) {
@@ -154,7 +255,7 @@ object EnocChatOrchestrator {
         if (Regex("^(abre|ir a|llévame a|llevame a|muéstrame|muestrame)\\s+(la\\s+)?(memoria|skills|habilidades)\\b").containsMatchIn(lower)) {
             return ChatAutoAction.OpenSection(
                 EnocNavRequest(destination = EnocNavDestination.MEMORY),
-                "Abriendo **Memoria y Skills**.",
+                "Abriendo **Memoria y Habilidades**.",
             )
         }
         if (Regex("^(abre|ir a|llévame a|llevame a|muéstrame|muestrame)\\s+(el\\s+)?(panel|ajustes|configuración|configuracion|estadísticas|estadisticas)\\b").containsMatchIn(lower)) {
@@ -170,14 +271,14 @@ object EnocChatOrchestrator {
             )
         }
 
-        if (lower == "/identidad" || lower.contains("identidad técnica") || lower.contains("identidad tecnica") || lower.contains("pruebas de aceptación") || lower.contains("pruebas de aceptacion")) {
+        if (lower == "/identidad" || lower.contains("pruebas de aceptación") || lower.contains("pruebas de aceptacion")) {
             return ChatAutoAction.OpenSection(
                 EnocNavRequest(destination = EnocNavDestination.PANEL),
                 "Abriendo **Panel y Ajustes → Identidad técnica verificada y Pruebas de aceptación**.",
             )
         }
 
-        // 3) Zotero connector request (opens Sentinel approval -> navigates to APIs tab)
+        // 5) Zotero connector request (explicit imperative command -> Sentinel approval)
         if (Regex("\\b(conecta|conectar|vincula|vincular|integra|integrar|configura|configurar)\\b.{0,24}\\bzotero\\b").containsMatchIn(lower)) {
             val proposal = SentinelActionProposal(
                 kind = SentinelActionKind.OPEN_ZOTERO_SETUP,
@@ -196,7 +297,7 @@ object EnocChatOrchestrator {
             )
         }
 
-        // 3b) Notion connector request (opens Sentinel approval -> navigates to Notion config)
+        // 6) Notion connector request (explicit imperative command -> Sentinel approval)
         if (Regex("\\b(conecta|conectar|vincula|vincular|integra|integrar|configura|configurar)\\b.{0,24}\\bnotion\\b").containsMatchIn(lower)) {
             val proposal = SentinelActionProposal(
                 kind = SentinelActionKind.OPEN_NOTION_SETUP,
@@ -215,7 +316,7 @@ object EnocChatOrchestrator {
             )
         }
 
-        // 4) API Connector / MCP request from Chat (with mandatory Sentinel approval)
+        // 7) API Connector / MCP request from Chat (explicit imperative command -> Sentinel approval)
         val wantsConnector = Regex("\\b(conecta|conectar|agrega|agregar|añade|anade|crea|crear|vincula|vincular|instala|instalar)\\b.{0,30}\\b(conector|api|endpoint|mcp|integraci[oó]n|integracion)\\b").containsMatchIn(lower)
         if (wantsConnector) {
             val httpsUrl = Regex("https://[\\w\\-._~:/?#\\[\\]@!$&'()*+,;=%]+").find(trimmed)?.value.orEmpty()
@@ -273,17 +374,15 @@ object EnocChatOrchestrator {
                     appendLine("Para crear un conector real necesito una de estas dos cosas:")
                     appendLine("1. **Una URL HTTPS concreta**, por ejemplo: *«Agrega un conector API https://api.ejemplo.com/v1»*.")
                     appendLine("2. **Elegir uno del catálogo** en **Tareas → APIs → Explorar catálogo APIs & MCP**.")
-                    appendLine("3. Para **Notion**, escribe: *«Conecta Notion»*.")
+                    appendLine("3. Para **Notion** o **Zotero**, escribe: *«Conecta Notion»* o *«Conecta Zotero»*.")
                     if (!isOnline) appendLine("\n*(Nota: estás offline; podrás probar la conexión al recuperar red.)*")
                 }
                 return ChatAutoAction.CapabilityReport("Conector sin URL/nombre exacto", report)
             }
         }
 
-        // 5) Local Triad Offline Task request from Chat (Sentinel approval)
-        val wantsLocalTriad = Regex("\\b(tr[ií]ada|offline|sin conexi[oó]n|modo local|cola local)\\b").containsMatchIn(lower) &&
-            Regex("\\b(tarea|programa|programar|encola|encolar|crea|crear|deja|dejar|pendiente|ejecuta)\\b").containsMatchIn(lower)
-        if (wantsLocalTriad) {
+        // 8) Local Triad Offline Task request (ONLY on explicit imperative command!)
+        if (isExplicitLocalTriadTaskCommand(lower)) {
             val cleanTitle = extractShortTitle(trimmed, "Tarea Tríada Local")
             val proposal = SentinelActionProposal(
                 kind = SentinelActionKind.CREATE_LOCAL_TRIAD_TASK,
@@ -303,10 +402,8 @@ object EnocChatOrchestrator {
             )
         }
 
-        // 6) Persistent Cloud Task request from Chat (Sentinel approval)
-        val wantsPersistentTask = Regex("\\b(programa(?:r)?|recu[eé]rdame|agenda(?:r)?|crea(?:r)?\\s+una\\s+tarea|deja(?:r)?\\s+una\\s+tarea|tarea\\s+persistente|automatiza(?:r)?)\\b").containsMatchIn(lower) &&
-            !Regex("\\b(video|v[ií]deo|audio|m[uú]sica|cancion|canci[oó]n|pdf|zip|imagen|pptx)\\b").containsMatchIn(lower)
-        if (wantsPersistentTask) {
+        // 9) Persistent Cloud Task request (ONLY on explicit imperative command!)
+        if (isExplicitPersistentTaskCommand(lower)) {
             val (type, recurrence) = when {
                 lower.contains("semanal") || lower.contains("cada semana") -> TaskType.RECURRING to TaskRecurrence.WEEKLY
                 lower.contains("diari") || lower.contains("cada día") || lower.contains("cada dia") || lower.contains("todos los días") ->
@@ -337,7 +434,7 @@ object EnocChatOrchestrator {
             )
         }
 
-        // 7) Direct Video generation inside Chat
+        // 10) Direct Video generation inside Chat
         val wantsVideo = Regex("^(/(video|explainer)\\b)|\\b(crea|créame|creame|genera|generame|genérame|hazme|arma|produce)\\b.{0,30}\\b(v[ií]deo|explainer|animaci[oó]n|stickman|short|reel)\\b").containsMatchIn(lower)
         if (wantsVideo) {
             val dur = when {
@@ -351,7 +448,7 @@ object EnocChatOrchestrator {
             return ChatAutoAction.GenerateVideoInChat(topic = cleanTopic, durationSec = dur)
         }
 
-        // 8) Direct Music generation inside Chat
+        // 11) Direct Music generation inside Chat
         val wantsMusic = Regex("^/musica\\b|\\b(crea|créame|creame|genera|generame|genérame|comp[oó]n|hazme)\\b.{0,28}\\b(m[uú]sica|pista musical|melod[ií]a|banda sonora|lo-?fi|instrumental|beat)\\b").containsMatchIn(lower)
         if (wantsMusic) {
             val dur = when {
@@ -363,7 +460,7 @@ object EnocChatOrchestrator {
             return ChatAutoAction.GenerateMusicInChat(prompt = cleanPrompt, durationSec = dur)
         }
 
-        // 9) Direct Voice / Audio generation inside Chat
+        // 12) Direct Voice / Audio generation inside Chat
         val wantsVoice = Regex("^/(audio|voz)\\b|\\b(crea|créame|creame|genera|generame|genérame|graba|hazme|narra)\\b.{0,28}\\b(audio|voz|narraci[oó]n|locuci[oó]n|podcast|grabaci[oó]n)\\b").containsMatchIn(lower)
         if (wantsVoice) {
             val cleanScript = trimmed.removePrefix("/audio").removePrefix("/voz").trim().ifBlank { trimmed }

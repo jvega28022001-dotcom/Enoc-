@@ -5,6 +5,7 @@ import android.util.Base64
 import android.util.Log
 import com.example.core.AttachmentKind
 import com.example.core.ChatAttachment
+import com.example.core.EnocTechnicalDiagnostics
 import com.example.core.SecretKeyResolver
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -440,8 +441,9 @@ class ExternalAiProviderClient(
                 }
                 if (hordeReply.isNotBlank()) {
                     cooldownUntil.remove("ai_horde_text")
-                    onDelta(hordeReply)
-                    return@withContext hordeReply to hordeModel
+                    val safeReply = EnocTechnicalDiagnostics.sanitizeAndGuardIdentityResponse(hordeReply, hordeModel)
+                    onDelta(safeReply)
+                    return@withContext safeReply to hordeModel
                 }
             } catch (hordeErr: Exception) {
                 currentCoroutineContext().ensureActive()
@@ -629,7 +631,11 @@ class ExternalAiProviderClient(
                         }
                     }
                 }
-                return stripReasoningTags(buffer.toString()) to reportedModel
+                val safeStreamed = EnocTechnicalDiagnostics.sanitizeAndGuardIdentityResponse(
+                    stripReasoningTags(buffer.toString()),
+                    reportedModel.ifBlank { target.displayLabel },
+                )
+                return safeStreamed to reportedModel
             }
 
             val rawStr = body.string().trim()
@@ -652,7 +658,10 @@ class ExternalAiProviderClient(
             } else {
                 rawStr
             }
-            val cleaned = stripReasoningTags(parsed)
+            val cleaned = EnocTechnicalDiagnostics.sanitizeAndGuardIdentityResponse(
+                stripReasoningTags(parsed),
+                reportedModel.ifBlank { target.displayLabel },
+            )
             if (cleaned.isNotBlank()) {
                 onDelta(cleaned)
             }
@@ -665,15 +674,30 @@ class ExternalAiProviderClient(
      */
     private fun compactSystemPrompt(systemPrompt: String, maxChars: Int): String {
         if (systemPrompt.length <= maxChars) return systemPrompt
-        val webMarker = "[Búsqueda Web Multi-Fuente"
-        val webIdx = systemPrompt.indexOf(webMarker)
-        if (webIdx > 0) {
-            val webSection = systemPrompt.substring(webIdx).take((maxChars * 0.55).toInt())
-            val headBudget = (maxChars - webSection.length - 12).coerceAtLeast(500)
-            val head = systemPrompt.substring(0, webIdx).take(headBudget)
-            return "$head\n\n$webSection".take(maxChars)
+        val idStart = systemPrompt.indexOf(EnocTechnicalDiagnostics.IDENTITY_OPEN)
+        val idEndRaw = systemPrompt.indexOf(EnocTechnicalDiagnostics.IDENTITY_CLOSE)
+        val identityBlock = if (idStart >= 0 && idEndRaw > idStart) {
+            systemPrompt.substring(idStart, idEndRaw + EnocTechnicalDiagnostics.IDENTITY_CLOSE.length).trim()
+        } else {
+            EnocTechnicalDiagnostics.verifiedIdentityPromptBlock().trim()
         }
-        return systemPrompt.take(maxChars)
+        val remainingBudget = (maxChars - identityBlock.length - 8).coerceAtLeast(300)
+        val bodyWithoutId = if (idStart >= 0 && idEndRaw > idStart) {
+            (systemPrompt.substring(0, idStart) + "\n" + systemPrompt.substring(idEndRaw + EnocTechnicalDiagnostics.IDENTITY_CLOSE.length)).trim()
+        } else {
+            systemPrompt
+        }
+        val webMarker = "[Búsqueda Web Multi-Fuente"
+        val webIdx = bodyWithoutId.indexOf(webMarker)
+        val compactedBody = if (webIdx > 0) {
+            val webSection = bodyWithoutId.substring(webIdx).take((remainingBudget * 0.55).toInt())
+            val headBudget = (remainingBudget - webSection.length - 8).coerceAtLeast(200)
+            val head = bodyWithoutId.substring(0, webIdx).take(headBudget)
+            "$head\n\n$webSection"
+        } else {
+            bodyWithoutId.take(remainingBudget)
+        }
+        return "$identityBlock\n\n$compactedBody".take(maxChars)
     }
 
     /**

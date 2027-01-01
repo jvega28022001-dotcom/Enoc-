@@ -88,6 +88,7 @@ import com.example.data.EnocAiService
 import com.example.data.EnocRepository
 import com.example.data.UiState
 import com.example.i18n.AppLanguage
+import com.example.i18n.LocalAppLanguage
 import com.example.i18n.LocalAppStrings
 import com.example.i18n.stringsFor
 import com.example.ui.components.EnocNavigationDrawer
@@ -154,7 +155,10 @@ private fun EnocRootApp() {
 
     val appStrings = remember(localPrefs.language) { stringsFor(localPrefs.language) }
 
-    CompositionLocalProvider(LocalAppStrings provides appStrings) {
+    CompositionLocalProvider(
+        LocalAppStrings provides appStrings,
+        LocalAppLanguage provides localPrefs.language,
+    ) {
         EnocTheme(themeMode = localPrefs.themeMode) {
             Surface(
                 modifier = Modifier.fillMaxSize(),

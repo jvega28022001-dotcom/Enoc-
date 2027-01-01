@@ -2932,6 +2932,54 @@ class EnocViewModel(
                             )
                         }
                     }
+                    ChatAutoAction.DirectIdentityReply -> {
+                        val projectCount = (projectPagesState.value as? UiState.Success)?.data?.size ?: 0
+                        val enabledLibraryCount = (libraryState.value as? UiState.Success)?.data?.count { it.enabledForAi } ?: 0
+                        val pendingTasksCount = (tasksState.value as? UiState.Success)?.data?.count {
+                            it.status != TaskStatus.COMPLETED.name
+                        } ?: 0
+                        val activeMemoriesCount = (memoriesState.value as? UiState.Success)?.data?.count { it.active } ?: 0
+                        val connectorsCount = (connectorsState.value as? UiState.Success)?.data?.size ?: 0
+                        val lastRealModel = (activeMessagesState.value as? UiState.Success)?.data
+                            ?.lastOrNull {
+                                (it.role == "MODEL" || it.role == "ASSISTANT") &&
+                                    it.modelUsed.isNotBlank() &&
+                                    !it.modelUsed.startsWith("Enoc ·")
+                            }
+                            ?.modelUsed.orEmpty()
+                        val reply = EnocTechnicalDiagnostics.buildVerifiedIdentityChatReply(
+                            language = language,
+                            projectCount = projectCount,
+                            enabledLibraryCount = enabledLibraryCount,
+                            localWikiArticles = localWikiStore.state.value.totalArticles,
+                            pendingTasksCount = pendingTasksCount,
+                            localTriadPending = localTriadQueueState.value.pendingTasks.size,
+                            activeMemoriesCount = activeMemoriesCount,
+                            activeSkillsCount = skillsStore.state.value.installedSkills.count { it.active },
+                            connectorsCount = connectorsCount,
+                            notionConnected = _notionState.value.isConfigured,
+                            notionPermissionLabel = _notionState.value.permissionLevel.labelEs,
+                            zoteroConnected = _zoteroState.value.isConfigured,
+                            zoteroPermissionLabel = _zoteroState.value.permissionLevel.labelEs,
+                            isOnline = isOnline,
+                            lastModelUsed = lastRealModel,
+                        )
+                        if (convId != null) {
+                            repository.addMessage(
+                                userId = currentUserId,
+                                convId = convId,
+                                role = "ASSISTANT",
+                                content = reply,
+                                usedWebSearch = false,
+                                modelUsed = "Enoc · Identidad verificada",
+                                latencyMs = 15L,
+                                citedSources = emptyList(),
+                                commandUsed = null,
+                                updatedTitle = null,
+                                effortLevel = effort,
+                            )
+                        }
+                    }
                     is ChatAutoAction.GenerateVideoInChat -> {
                         _chatUiState.value = _chatUiState.value.copy(
                             streamingText = "Planificando guion y escenas para el video…",

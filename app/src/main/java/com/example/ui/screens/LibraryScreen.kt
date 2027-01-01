@@ -58,7 +58,10 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.LibraryCategory
 import com.example.data.LibraryDocument
 import com.example.data.UiState
+import com.example.i18n.LocalAppLanguage
 import com.example.i18n.LocalAppStrings
+import com.example.i18n.displayLabel
+import com.example.i18n.extraLabelsFor
 import com.example.ui.components.EnocEmptyState
 import com.example.ui.components.GoldSilverDivider
 import com.example.ui.components.MetallicBadge
@@ -70,6 +73,8 @@ fun LibraryScreen(
     viewModel: EnocViewModel,
 ) {
     val strings = LocalAppStrings.current
+    val currentLanguage = LocalAppLanguage.current
+    val extra = remember(currentLanguage) { extraLabelsFor(currentLanguage) }
 
     val libraryUi by viewModel.libraryState.collectAsStateWithLifecycle()
     val uploadState by viewModel.libraryUploadState.collectAsStateWithLifecycle()
@@ -157,7 +162,7 @@ fun LibraryScreen(
                                 color = MaterialTheme.colorScheme.onPrimary,
                             )
                             Spacer(Modifier.width(6.dp))
-                            Text("Subiendo…", maxLines = 1)
+                            Text(extra.uploadingLabel, maxLines = 1)
                         } else {
                             Icon(Icons.Outlined.UploadFile, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
@@ -194,13 +199,13 @@ fun LibraryScreen(
                     FilterChip(
                         selected = selectedCategory == null,
                         onClick = { selectedCategory = null },
-                        label = { Text("Todos (${docs.size})") },
+                        label = { Text("${extra.allLabel} (${docs.size})") },
                     )
                     LibraryCategory.entries.forEach { cat ->
                         FilterChip(
                             selected = selectedCategory == cat,
                             onClick = { selectedCategory = if (selectedCategory == cat) null else cat },
-                            label = { Text(cat.name) },
+                            label = { Text(cat.displayLabel(currentLanguage)) },
                         )
                     }
                 }
@@ -468,7 +473,11 @@ private fun LibraryDocCard(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    MetallicBadge(text = doc.category, accentGold = false)
+                    val lang = LocalAppLanguage.current
+                    val localizedCategory = runCatching {
+                        LibraryCategory.valueOf(doc.category).displayLabel(lang)
+                    }.getOrDefault(doc.category)
+                    MetallicBadge(text = localizedCategory, accentGold = false)
                     if (doc.readOnly) {
                         MetallicBadge(
                             text = strings.readOnlySeal,
@@ -500,6 +509,8 @@ private fun CreateLibraryNoteDialog(
     onSave: (String, LibraryCategory, String) -> Unit,
 ) {
     val strings = LocalAppStrings.current
+    val currentLanguage = com.example.i18n.LocalAppLanguage.current
+    val extra = remember(currentLanguage) { extraLabelsFor(currentLanguage) }
     var title by remember { mutableStateOf("") }
     var content by remember { mutableStateOf("") }
     var category by remember { mutableStateOf(LibraryCategory.REFERENCE) }
@@ -512,7 +523,7 @@ private fun CreateLibraryNoteDialog(
                 OutlinedTextField(
                     value = title,
                     onValueChange = { title = it },
-                    label = { Text("Título del documento") },
+                    label = { Text(extra.docTitleField) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -524,14 +535,14 @@ private fun CreateLibraryNoteDialog(
                         FilterChip(
                             selected = category == cat,
                             onClick = { category = cat },
-                            label = { Text(cat.name) },
+                            label = { Text(cat.displayLabel(currentLanguage)) },
                         )
                     }
                 }
                 OutlinedTextField(
                     value = content,
                     onValueChange = { content = it },
-                    label = { Text("Texto fuente (solo lectura para Enoc)") },
+                    label = { Text(extra.docContentField) },
                     minLines = 5,
                     maxLines = 10,
                     modifier = Modifier.fillMaxWidth(),

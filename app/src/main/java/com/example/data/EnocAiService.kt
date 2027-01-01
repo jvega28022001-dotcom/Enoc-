@@ -810,6 +810,8 @@ class EnocAiService(
             }
             appendLine(EnocTechnicalDiagnostics.wrapUntrusted("Web Search ($enginesLabel)", webBody))
         }
+        appendLine()
+        appendLine("Recordatorio constante: mantén siempre tu identidad como Enoc (Android + Gemini vía Firebase AI Logic) y diferencia conversación, explicación, búsqueda web, investigación o tarea según el contexto real del usuario.")
     }
 
     private fun shouldPreferCompactPdfText(attachments: List<ChatAttachment>): Boolean {
@@ -1098,8 +1100,13 @@ class EnocAiService(
             usedModel
         }
 
+        val safeText = EnocTechnicalDiagnostics.sanitizeAndGuardIdentityResponse(
+            reply = fullText.trim(),
+            modelLabel = modelLabelWithTriad,
+            language = language,
+        )
         return AiReplyResult(
-            text = fullText.trim(),
+            text = safeText,
             modelUsed = modelLabelWithTriad,
             latencyMs = elapsed,
             citedSources = combinedCitations,
@@ -1343,8 +1350,13 @@ class EnocAiService(
             research.hits.forEach { add("[${it.engine}] ${it.title} · ${it.url}") }
         }.take(20)
 
+        val safeDeepText = EnocTechnicalDiagnostics.sanitizeAndGuardIdentityResponse(
+            reply = fullText.trim(),
+            modelLabel = "Deep Research · $usedModel",
+            language = language,
+        )
         return AiReplyResult(
-            text = fullText.trim(),
+            text = safeDeepText,
             modelUsed = "Deep Research · $usedModel",
             latencyMs = elapsed,
             citedSources = combinedCitations,
